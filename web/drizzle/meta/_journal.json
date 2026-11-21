@@ -57,6 +57,34 @@
       "when": 1795263197386,
       "tag": "0007_invitations_as_roster",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795277738867,
+      "tag": "0008_create_problems",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795278136242,
+      "tag": "0009_create_assignments",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795279036214,
+      "tag": "0010_assignment_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795283999269,
+      "tag": "0011_testcases_and_reference",
+      "breakpoints": true
     }
   ]
 }

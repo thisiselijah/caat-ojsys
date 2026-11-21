@@ -264,7 +264,6 @@ export default defineConfig({
 // src/db/schema.ts
 import { sql } from "drizzle-orm";
 import {
-  boolean,
   check,
   index,
   integer,
@@ -333,17 +332,72 @@ export const courseMembers = pgTable(
   ],
 );
 
-// ⏳ 以下為規劃中的資料表，尚未建立
+// ✅ 已建立（drizzle/0008_create_problems.sql）
+// 題庫：題目沒有 course_id，同一題可以被多門課、多個學期重複使用
+// （之後用另一張關聯表把題目掛到課程或作業上）。修改題目會影響所有使用它的地方。
+export const problems = pgTable(
+  "problems",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""), // Markdown：題敘、輸入輸出格式、範例
+    timeLimitMs: integer("time_limit_ms").notNull().default(1000),
+    memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }), // 出題者，帳號刪除後保留題目
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),                      // 透過 Drizzle update 時自動更新
+  },
+  (t) => [
+    check("problems_time_limit_check", sql`${t.timeLimitMs} > 0`),
+    check("problems_memory_limit_check", sql`${t.memoryLimitKb} > 0`),
+  ],
+);
 
-export const problems = pgTable("problems", {
-  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-  title: text("title").notNull(),
-  description: text("description").notNull(),        // Markdown
-  timeLimitMs: integer("time_limit_ms").notNull().default(1000),
-  memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
-  isPublic: boolean("is_public").notNull().default(false),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+// ✅ 已建立（drizzle/0009_create_assignments.sql，0010 加上 kind）
+// 作業／考試：屬於某門課，在 starts_at ～ ends_at 之間開放。
+export const assignmentKindEnum = pgEnum("assignment_kind", ["homework", "exam"]);
+
+export const assignments = pgTable(
+  "assignments",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    courseId: integer("course_id").notNull().references(() => courses.id, { onDelete: "cascade" }),
+    kind: assignmentKindEnum("kind").notNull().default("homework"), // 作業 / 考試
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""), // Markdown
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check("assignments_time_range_check", sql`${t.endsAt} > ${t.startsAt}`), // 截止時間必須晚於開始時間
+    index("assignments_course_idx").on(t.courseId),
+  ],
+);
+
+// ✅ 已建立（drizzle/0009_create_assignments.sql）
+// 作業 ↔ 題目 的多對多關聯：同一題可出現在多份作業。順序與配分屬於「這份作業裡的這題」，不屬於題目本身。
+export const assignmentProblems = pgTable(
+  "assignment_problems",
+  {
+    assignmentId: integer("assignment_id").notNull().references(() => assignments.id, { onDelete: "cascade" }),
+    problemId: integer("problem_id").notNull().references(() => problems.id, { onDelete: "restrict" }), // 還被作業使用的題目不能刪
+    position: integer("position").notNull(),           // 顯示順序（A、B、C…）
+    score: integer("score").notNull().default(100),
+  },
+  (t) => [
+    primaryKey({ columns: [t.assignmentId, t.problemId] }), // 同一份作業同一題只出現一次
+    index("assignment_problems_problem_idx").on(t.problemId), // 查「這題被哪些作業用到」
+    check("assignment_problems_score_check", sql`${t.score} >= 0`),
+  ],
+);
+
+// ⏳ 以下為規劃中的資料表，尚未建立
 
 export const testcases = pgTable(
   "testcases",
@@ -369,6 +423,10 @@ export const submissions = pgTable(
     problemId: integer("problem_id")
       .notNull()
       .references(() => problems.id),
+    // 在哪份作業交的：同一題會被多份作業使用，要靠這欄區分成績。
+    assignmentId: integer("assignment_id")
+      .notNull()
+      .references(() => assignments.id),
     language: languageEnum("language").notNull(),
     code: text("code").notNull(),
     verdict: verdictEnum("verdict").notNull().default("PENDING"),
@@ -832,7 +890,10 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 
 ### 帳號與登入
 
-- 登入頁：`/login`（`src/app/(auth)/login/`），登入／登出的 Server Action 在 `src/app/actions/auth.ts`。
+- 登入在首頁的 TUI 視窗：選「登入」後依序輸入 `login:`（帳號／學號）與 `Password:`（不回顯），
+  錯誤會顯示訊息並回到 `login:`，`Esc`／`Ctrl+C` 取消（`src/app/tui-login.tsx`）。
+  舊的 `/login` 會轉址到 `/`（`next.config.ts` 的 `redirects`，保留 `?joined=1` 等參數）；未登入存取後台也會導回 `/`。
+- 登入／登出的 Server Action 在 `src/app/actions/auth.ts`。
 - Session：登入後在 httpOnly cookie 存放簽章過的 JWT（只含 `userId`，7 天有效）。
 - 取得目前使用者：`await getCurrentUser()`（`@/lib/auth`），會讀 cookie，所以要放在 `<Suspense>` 內。
 - 密碼：以 Node 內建 scrypt 雜湊（`src/lib/password.ts`）。
@@ -869,6 +930,57 @@ npm run user:create -- <account> [student|teacher|ta]
 ```bash
 docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 ```
+
+### 題目管理（題庫）
+
+後台「題目管理」（`src/app/dashboard/problems/`），教師與助教可用：
+
+- `/dashboard/problems`：題庫列表（題號、名稱、限制、測資數、參考解答語言、使用中的作業、出題者），右上「新增題目」。
+- `/dashboard/problems/new`：填寫基本資料（名稱、時間 100–10000 ms、記憶體 16–1024 MB、Markdown 敘述），建立後進入編輯頁。
+- `/dashboard/problems/<id>`：題目編輯頁
+  - **基本資料**：修改上述欄位。
+  - **測資**（`testcases` 表，每題最多 100 筆）：貼上文字或上傳 `.in`／`.out` 檔（UTF-8，輸入與輸出各 3 MB 以內，
+    CRLF 轉為 LF）、刪除、切換「範例」。範例測資會顯示在學生題目頁，其餘測資不會送到瀏覽器。
+  - **參考解答**（`problems.reference_language`／`reference_code`）：CodeMirror 撰寫、儲存、清除；只有教師與助教看得到。
+  - **刪除題目**：連同測資一起刪除；仍被作業使用時不能刪（`ON DELETE RESTRICT`）。
+- 上限設定在 `src/app/dashboard/problems/constants.ts`；為了上傳測資，`next.config.ts` 把 Server Action 的
+  `bodySizeLimit` 調為 8 MB。測資目前存在資料庫，日後若需要更大的檔案，再改為磁碟／物件儲存。
+- 出題者帳號被刪除時題目會保留，出題者顯示為「帳號已刪除」。
+
+### 學生端：課程與作業
+
+登入後的頁面（`src/app/(app)/`）共用一個可收合的側邊欄：總覽、我的課程（每門課可展開，列出作業／考試與狀態）、
+所有題目、帳號與登出；教師／助教另有「管理後台」。桌面版可收合成窄欄，手機版從左側滑出。
+
+- 學生登入（或透過邀請連結註冊）後進入 `/courses`（總覽：進行中、即將開始、我的課程）；教師／助教登入後回到首頁 TUI。
+- `/courses/<id>`：該課程的作業與考試列表。只有課程成員能看（教師／助教可預覽任何課程），其他人得到 404。
+- `/courses/<id>/assignments/<id>`：說明與題目列表（A、B、C…、配分）。**開始前不顯示題目**，只顯示開始時間。
+- 資料查詢與權限在 `src/lib/student.ts`。
+
+### 題目頁
+
+- `/problems`：題目列表；`/problems/<id>`：題目內容（`src/app/problems/`）。
+- 誰看得到（`src/lib/problems.ts`）：
+  - 教師／助教：題庫中所有題目。
+  - 學生：自己修的課中、**已開始**的作業／考試所包含的題目（考試開始前看不到題目）。
+    看不到的題目與不存在的題目一樣回傳 404，避免被猜出題號。
+- 題目敘述以 Markdown 顯示（`src/components/markdown.tsx`）：支援 GFM（表格等）與數學式
+  `$...$`／`$$...$$`（KaTeX）。原始 HTML 不會被執行，會以純文字顯示。
+- 題目頁下方有程式碼編輯器（CodeMirror 6，`src/app/(app)/problems/[id]/editor-panel.tsx`）：
+  C／C++／Python 3／Java（`src/lib/languages.ts`，含預設範本），草稿依「題目 × 語言」自動存在瀏覽器 localStorage，
+  並記住上次選的語言；深淺色跟隨系統。編輯器只在瀏覽器載入（`next/dynamic` + `ssr: false`），不影響頁面首次載入。
+- 提交與評測尚未實作（提交按鈕目前停用）。
+
+### 作業與考試
+
+課程管理 → 展開課程 →「管理作業與考試」（`/dashboard/courses/<id>/assignments`）：
+
+- 新增作業或考試：類型、名稱、開始／截止時間、說明（Markdown）。時間一律以**台灣時間**輸入與顯示，DB 存 UTC
+  （轉換在 `assignments/constants.ts` 的 `toTaipeiInput` / `parseTaipeiInput`）。
+- 列表依開始時間排序，顯示狀態（未開始／進行中／已結束，由 DB 的 `now()` 判斷）、題數與總分。
+- 點進作業（`/dashboard/courses/<id>/assignments/<assignmentId>`）可從題庫加入題目並設定配分，
+  題號依加入順序顯示為 A、B、C…；移除只會解除關聯，題目仍留在題庫。
+- 刪除作業會一併刪除它的題目關聯；刪除課程會一併刪除其作業。
 
 ---
 

@@ -41,19 +41,17 @@ export function isStaff(identity: string): boolean {
 
 /**
  * Use at the top of every dashboard page and staff-only Server Action.
- * Redirects to /login when logged out, and to / for students.
+ * Redirects to / (which shows the login form) when logged out or a student.
  */
 export async function requireStaff() {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  if (!isStaff(user.identity)) redirect("/");
+  if (!user || !isStaff(user.identity)) redirect("/");
   return user;
 }
 
-/** Teachers only (e.g. system settings). Logged out → /login, others → /. */
+/** Teachers only (e.g. system settings). Everyone else → /. */
 export async function requireTeacher() {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  if (user.identity !== "teacher") redirect("/");
+  if (!user || user.identity !== "teacher") redirect("/");
   return user;
 }

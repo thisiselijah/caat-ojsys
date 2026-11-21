@@ -1,0 +1,103 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
+import { getCurrentUser } from "@/lib/auth";
+import { dateTimeFormat, problemLabel } from "@/lib/assignments";
+import { getAssignmentForViewer } from "@/lib/student";
+import { Markdown } from "@/components/markdown";
+import { KindBadge, StatusBadge } from "../../../../assignment-badges";
+import { Narrow } from "../../../../narrow";
+
+export default function AssignmentPage(props: PageProps<"/courses/[courseId]/assignments/[assignmentId]">) {
+  return (
+    <Narrow>
+      <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
+        <Assignment params={props.params} />
+      </Suspense>
+    </Narrow>
+  );
+}
+
+async function Assignment({ params }: { params: Promise<{ courseId: string; assignmentId: string }> }) {
+  const user = await getCurrentUser();
+  if (!user) redirect("/");
+
+  const { courseId: c, assignmentId: a } = await params;
+  const courseId = Number(c);
+  const assignmentId = Number(a);
+  if (!Number.isInteger(courseId) || courseId <= 0 || !Number.isInteger(assignmentId) || assignmentId <= 0) {
+    notFound();
+  }
+
+  const data = await getAssignmentForViewer(user, courseId, assignmentId);
+  if (!data) notFound();
+  const { course, assignment, problems } = data;
+  const totalScore = problems?.reduce((sum, p) => sum + p.score, 0) ?? 0;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <Link href={`/courses/${course.id}`} className="self-start text-sm text-zinc-500 hover:underline">
+        ← {course.nameZh}
+      </Link>
+
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <KindBadge kind={assignment.kind} />
+          <h1 className="text-2xl font-semibold tracking-tight">{assignment.title}</h1>
+          <StatusBadge status={assignment.status} />
+        </div>
+        <p className="text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
+          {dateTimeFormat.format(assignment.startsAt)} 至 {dateTimeFormat.format(assignment.endsAt)}
+        </p>
+      </header>
+
+      {assignment.description && <Markdown>{assignment.description}</Markdown>}
+
+      <section className="flex flex-col gap-3">
+        {problems === null ? (
+          <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
+            尚未開始，題目將於 {dateTimeFormat.format(assignment.startsAt)} 開放。
+          </p>
+        ) : (
+          <>
+            <h2 className="font-medium">
+              題目 <span className="text-sm font-normal text-zinc-500">（{problems.length} 題，共 {totalScore} 分）</span>
+            </h2>
+            {problems.length === 0 ? (
+              <p className="text-sm text-zinc-500">這份{assignment.kind === "exam" ? "考試" : "作業"}還沒有題目。</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+                    <tr>
+                      <th className="w-14 px-4 py-2 font-medium">題號</th>
+                      <th className="px-4 py-2 font-medium">題目</th>
+                      <th className="px-4 py-2 font-medium whitespace-nowrap">限制</th>
+                      <th className="px-4 py-2 text-right font-medium">配分</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {problems.map((p, i) => (
+                      <tr key={p.problemId}>
+                        <td className="px-4 py-3 font-semibold">{problemLabel(i)}</td>
+                        <td className="px-4 py-3">
+                          <Link href={`/problems/${p.problemId}`} className="font-medium underline-offset-4 hover:underline">
+                            {p.title}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
+                          {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">{p.score}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

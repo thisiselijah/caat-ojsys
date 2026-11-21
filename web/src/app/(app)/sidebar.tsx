@@ -1,0 +1,33 @@
+import { getCurrentUser, identityLabels, isStaff } from "@/lib/auth";
+import { getMyCourses } from "@/lib/student";
+import { SidebarShell } from "./sidebar-shell";
+
+/** Loads the viewer's courses + assignments for the sidebar. Reads cookies: render inside <Suspense>. */
+export async function Sidebar() {
+  const user = await getCurrentUser();
+  if (!user) return null; // pages redirect logged-out visitors themselves
+
+  const courses = await getMyCourses(user);
+
+  return (
+    <SidebarShell
+      account={user.account}
+      identityLabel={identityLabels[user.identity]}
+      staff={isStaff(user.identity)}
+      courses={courses.map((c) => ({
+        id: c.id,
+        name: c.nameZh,
+        term: `${c.year}-${c.semester}`,
+        role: c.role,
+        assignments: c.assignments.map((a) => ({ id: a.id, title: a.title, kind: a.kind, status: a.status })),
+      }))}
+    />
+  );
+}
+
+/** Same footprint as the real sidebar while it loads (desktop only). */
+export function SidebarSkeleton() {
+  return (
+    <aside className="sticky top-0 hidden h-screen w-72 shrink-0 border-r border-zinc-200 bg-zinc-50 md:block dark:border-zinc-800 dark:bg-zinc-950" />
+  );
+}

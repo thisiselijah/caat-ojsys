@@ -1,0 +1,170 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { asc, count, eq, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { assignmentProblems, assignments, courses } from "@/db/schema";
+import { requireStaff } from "@/lib/auth";
+import { DeleteButton } from "@/components/delete-button";
+import { semesterLabels } from "../../constants";
+import { createAssignment, deleteAssignment } from "./actions";
+import {
+  dateTimeFormat,
+  kindLabels,
+  statusLabels,
+  toTaipeiInput,
+} from "@/lib/assignments";
+import { CreateAssignmentForm } from "./create-assignment-form";
+import { assignmentStatusSql } from "@/lib/assignment-status";
+
+export default function CourseAssignmentsPage(props: PageProps<"/dashboard/courses/[id]/assignments">) {
+  return (
+    <div className="flex flex-col gap-6">
+      <Link
+        href="/dashboard/courses"
+        className="self-start text-sm text-zinc-500 hover:underline dark:text-zinc-400"
+      >
+        ← 返回課程列表
+      </Link>
+      {/* params and the session are request-time data, so they stream in. */}
+      <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
+        <Assignments params={props.params} />
+      </Suspense>
+    </div>
+  );
+}
+
+/** Form defaults: start at the next full hour, due 7 days later at 23:59 (Taiwan time). */
+function defaultSchedule(): { startsAt: string; endsAt: string } {
+  const start = new Date();
+  start.setUTCMinutes(60, 0, 0);
+  const startsAt = toTaipeiInput(start);
+  const endDay = toTaipeiInput(new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000)).slice(0, 10);
+  return { startsAt, endsAt: `${endDay}T23:59` };
+}
+
+async function Assignments({ params }: { params: Promise<{ id: string }> }) {
+  await requireStaff();
+
+  const { id } = await params;
+  const courseId = Number(id);
+  if (!Number.isInteger(courseId) || courseId <= 0) notFound();
+
+  const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
+  if (!course) notFound();
+
+  const list = await db
+    .select({
+      id: assignments.id,
+      kind: assignments.kind,
+      title: assignments.title,
+      startsAt: assignments.startsAt,
+      endsAt: assignments.endsAt,
+      status: assignmentStatusSql,
+      problemCount: count(assignmentProblems.problemId),
+      totalScore: sql<number>`coalesce(sum(${assignmentProblems.score}), 0)::int`,
+    })
+    .from(assignments)
+    .leftJoin(assignmentProblems, eq(assignmentProblems.assignmentId, assignments.id))
+    .where(eq(assignments.courseId, courseId))
+    .groupBy(assignments.id)
+    .orderBy(asc(assignments.startsAt), asc(assignments.id));
+
+  const defaults = defaultSchedule();
+
+  return (
+    <>
+      <header className="flex flex-col gap-1">
+        <h2 className="text-xl font-semibold tracking-tight">{course.nameZh}</h2>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          {course.nameEn} · {course.year} 學年度 {semesterLabels[course.semester]}
+        </p>
+      </header>
+
+      <CreateAssignmentForm
+        action={createAssignment.bind(null, course.id)}
+        defaultStartsAt={defaults.startsAt}
+        defaultEndsAt={defaults.endsAt}
+      />
+
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">
+          作業與考試 <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
+        </h3>
+        {list.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+            尚無作業或考試，用上方表單新增。
+          </p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+                <tr>
+                  <th className="px-4 py-2 font-medium">類型</th>
+                  <th className="px-4 py-2 font-medium">名稱</th>
+                  <th className="px-4 py-2 font-medium">開放時間</th>
+                  <th className="px-4 py-2 font-medium">狀態</th>
+                  <th className="px-4 py-2 text-right font-medium">題數／總分</th>
+                  <th className="px-4 py-2" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {list.map((a) => (
+                  <tr key={a.id} className="align-top">
+                    <td className="px-4 py-3">
+                      <span
+                        className={
+                          "rounded-full px-2 py-0.5 text-xs font-medium " +
+                          (a.kind === "exam"
+                            ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                            : "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300")
+                        }
+                      >
+                        {kindLabels[a.kind]}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
+                        className="font-medium underline-offset-4 hover:underline"
+                      >
+                        {a.title}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 tabular-nums text-zinc-600 dark:text-zinc-300">
+                      {dateTimeFormat.format(a.startsAt)}
+                      <br />
+                      <span className="text-zinc-400">至</span> {dateTimeFormat.format(a.endsAt)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${statusLabels[a.status].className}`}>
+                        {statusLabels[a.status].label}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {a.problemCount} 題／{a.totalScore} 分
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="flex flex-col items-end gap-1">
+                        <Link
+                          href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
+                          className="text-sm font-medium underline-offset-4 hover:underline"
+                        >
+                          管理題目 →
+                        </Link>
+                        <DeleteButton
+                          action={deleteAssignment.bind(null, course.id, a.id)}
+                          confirmText={`刪除「${a.title}」？`}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}

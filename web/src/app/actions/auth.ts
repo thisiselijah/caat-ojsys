@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { isStaff } from "@/lib/auth";
 import { getDummyHash, verifyPassword } from "@/lib/password";
 import { createSession, deleteSession } from "@/lib/session";
 
@@ -23,7 +24,7 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   }
 
   const [user] = await db
-    .select({ id: users.id, password: users.password })
+    .select({ id: users.id, password: users.password, identity: users.identity })
     .from(users)
     .where(eq(users.account, account))
     .limit(1);
@@ -35,10 +36,11 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
   }
 
   await createSession(user.id);
-  redirect("/");
+  // Staff land on the TUI menu (管理後台); students go to their course overview.
+  redirect(isStaff(user.identity) ? "/" : "/courses");
 }
 
 export async function logout(): Promise<void> {
   await deleteSession();
-  redirect("/login");
+  redirect("/"); // the homepage shows the login form when logged out
 }

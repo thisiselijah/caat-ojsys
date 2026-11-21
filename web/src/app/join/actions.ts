@@ -181,8 +181,8 @@ export async function completeJoin(
 
   if (newUserId) {
     await createSession(newUserId); // just proved the mailbox and set a password
-    redirect("/");
+    redirect("/courses"); // new accounts are always students
   }
   // Existing accounts still log in with their own password.
-  redirect("/login?joined=1");
+  redirect("/?joined=1");
 }

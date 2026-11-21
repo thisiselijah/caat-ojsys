@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { asc, count, desc, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { courseMembers, courses, users, type CourseRole } from "@/db/schema";
+import { assignments, courseMembers, courses } from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
 import { DeleteButton } from "@/components/delete-button";
 import { deleteCourse } from "./actions";
-import { compareMembers, dateFormat, roleLabels, semesterLabels } from "./constants";
+import { semesterLabels } from "./constants";
 import { CreateCourseForm } from "./create-course-form";
 
 export default function CoursesPage() {
@@ -35,8 +35,6 @@ function currentTerm(): { year: number; semester: 1 | 2 } {
   return { year: year - 1912, semester: 2 };
 }
 
-type Member = { userId: number; account: string; role: CourseRole; joinAt: Date };
-
 async function Courses() {
   await requireStaff(); // reads the session, so everything below is request-time
 
@@ -45,28 +43,29 @@ async function Courses() {
     .from(courses)
     .orderBy(desc(courses.year), desc(courses.semester), asc(courses.nameZh));
 
-  // All members of the listed courses in one query, grouped by course below.
-  const memberRows = list.length
-    ? await db
-        .select({
-          courseId: courseMembers.courseId,
-          userId: users.id,
-          account: users.account,
-          role: courseMembers.role,
-          joinAt: courseMembers.joinAt,
-        })
-        .from(courseMembers)
-        .innerJoin(users, eq(courseMembers.userId, users.id))
-        .where(inArray(courseMembers.courseId, list.map((c) => c.id)))
-    : [];
+  // Only counts here; member details live on /dashboard/courses/<id>/members.
+  const courseIds = list.map((c) => c.id);
+  const memberCounts = new Map(
+    (courseIds.length
+      ? await db
+          .select({ courseId: courseMembers.courseId, n: count() })
+          .from(courseMembers)
+          .where(inArray(courseMembers.courseId, courseIds))
+          .groupBy(courseMembers.courseId)
+      : []
+    ).map((r) => [r.courseId, r.n]),
+  );
 
-  const membersByCourse = new Map<number, Member[]>();
-  for (const { courseId, ...m } of memberRows) {
-    const arr = membersByCourse.get(courseId) ?? [];
-    arr.push(m);
-    membersByCourse.set(courseId, arr);
-  }
-  for (const arr of membersByCourse.values()) arr.sort(compareMembers);
+  const assignmentCounts = new Map(
+    (courseIds.length
+      ? await db
+          .select({ courseId: assignments.courseId, n: count() })
+          .from(assignments)
+          .where(inArray(assignments.courseId, courseIds))
+          .groupBy(assignments.courseId)
+      : []
+    ).map((r) => [r.courseId, r.n]),
+  );
 
   const term = currentTerm();
 
@@ -85,7 +84,12 @@ async function Courses() {
         ) : (
           <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {list.map((c) => (
-              <CourseItem key={c.id} course={c} members={membersByCourse.get(c.id) ?? []} />
+              <CourseItem
+                key={c.id}
+                course={c}
+                memberCount={memberCounts.get(c.id) ?? 0}
+                assignmentCount={assignmentCounts.get(c.id) ?? 0}
+              />
             ))}
           </div>
         )}
@@ -96,10 +100,12 @@ async function Courses() {
 
 function CourseItem({
   course,
-  members,
+  memberCount,
+  assignmentCount,
 }: {
   course: typeof courses.$inferSelect;
-  members: Member[];
+  memberCount: number;
+  assignmentCount: number;
 }) {
   return (
     <details className="group">
@@ -124,7 +130,7 @@ function CourseItem({
           {course.year} {semesterLabels[course.semester]}
         </span>
         <span className="hidden w-16 shrink-0 text-right text-xs tabular-nums text-zinc-500 sm:block">
-          {members.length} 人
+          {memberCount} 人
         </span>
       </summary>
 
@@ -142,47 +148,31 @@ function CourseItem({
           </dd>
         </dl>
 
-        <div className="flex flex-col gap-2">
-          <div className="flex items-baseline justify-between gap-4">
-            <h3 className="font-medium">修課名單（{members.length}）</h3>
-            <Link
-              href={`/dashboard/courses/${course.id}/members`}
-              className="font-medium underline underline-offset-4"
-            >
-              管理成員 →
-            </Link>
-          </div>
-          {members.length === 0 ? (
-            <p className="text-zinc-500 dark:text-zinc-400">尚無成員。</p>
-          ) : (
-            <table className="w-full max-w-2xl text-left">
-              <thead className="text-zinc-500">
-                <tr>
-                  <th className="py-1 pr-4 font-medium">帳號</th>
-                  <th className="py-1 pr-4 font-medium">角色</th>
-                  <th className="py-1 font-medium">加入日期</th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.userId}>
-                    <td className="py-1 pr-4">{m.account}</td>
-                    <td className="py-1 pr-4">{roleLabels[m.role]}</td>
-                    <td className="py-1 tabular-nums text-zinc-500">
-                      {dateFormat.format(m.joinAt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+        <div className="flex items-baseline justify-between gap-4">
+          <h3 className="font-medium">作業與考試（{assignmentCount}）</h3>
+          <Link
+            href={`/dashboard/courses/${course.id}/assignments`}
+            className="font-medium underline underline-offset-4"
+          >
+            管理作業與考試 →
+          </Link>
+        </div>
+
+        <div className="flex items-baseline justify-between gap-4">
+          <h3 className="font-medium">修課名單（{memberCount} 人）</h3>
+          <Link
+            href={`/dashboard/courses/${course.id}/members`}
+            className="font-medium underline underline-offset-4"
+          >
+            管理成員 →
+          </Link>
         </div>
 
         <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
           <DeleteButton
             action={deleteCourse.bind(null, course.id)}
             label="刪除課程"
-            confirmText={`刪除「${course.nameZh}」及其修課名單？`}
+            confirmText={`刪除「${course.nameZh}」及其修課名單、作業與考試？`}
           />
         </div>
       </div>

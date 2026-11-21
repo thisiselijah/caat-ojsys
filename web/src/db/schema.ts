@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -98,6 +99,113 @@ export const systemSettings = pgTable("system_settings", {
   updatedBy: integer("updated_by").references(() => users.id, { onDelete: "set null" }),
 });
 
+// Languages for reference answers and (later) submissions. Keep in sync with src/lib/languages.ts.
+export const languageEnum = pgEnum("language", ["c", "cpp", "python", "java"]);
+
+/**
+ * Problem bank. A problem has no course_id: the same problem can be used in
+ * several courses / semesters through a separate link table, so editing a
+ * problem changes it everywhere it is used.
+ */
+export const problems = pgTable(
+  "problems",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    title: text("title").notNull(),
+    // Markdown: statement, input/output format, samples.
+    description: text("description").notNull().default(""),
+    timeLimitMs: integer("time_limit_ms").notNull().default(1000),
+    memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
+    // Staff-only reference answer (never sent to students). Both NULL = none yet.
+    referenceLanguage: languageEnum("reference_language"),
+    referenceCode: text("reference_code"),
+    // Author; kept as NULL if the account is deleted so the problem survives.
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check("problems_time_limit_check", sql`${t.timeLimitMs} > 0`),
+    check("problems_memory_limit_check", sql`${t.memoryLimitKb} > 0`),
+  ],
+);
+
+/**
+ * Test data of a problem, judged in `position` order. Sample cases are also
+ * shown to students on the problem page; the rest stay hidden.
+ */
+export const testcases = pgTable(
+  "testcases",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    input: text("input").notNull(),
+    output: text("output").notNull(),
+    isSample: boolean("is_sample").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("testcases_problem_idx").on(t.problemId, t.position)],
+);
+
+export const assignmentKindEnum = pgEnum("assignment_kind", ["homework", "exam"]);
+
+/** Homework / exam of one course, open from starts_at to ends_at. */
+export const assignments = pgTable(
+  "assignments",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    kind: assignmentKindEnum("kind").notNull().default("homework"),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""), // Markdown
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check("assignments_time_range_check", sql`${t.endsAt} > ${t.startsAt}`),
+    index("assignments_course_idx").on(t.courseId),
+  ],
+);
+
+/**
+ * Problems used in an assignment. The same problem can appear in many
+ * assignments; order and score belong to this link, not to the problem.
+ */
+export const assignmentProblems = pgTable(
+  "assignment_problems",
+  {
+    assignmentId: integer("assignment_id")
+      .notNull()
+      .references(() => assignments.id, { onDelete: "cascade" }),
+    // RESTRICT: a problem still used by an assignment can't be deleted.
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "restrict" }),
+    position: integer("position").notNull(), // display order: A, B, C…
+    score: integer("score").notNull().default(100),
+  },
+  (t) => [
+    primaryKey({ columns: [t.assignmentId, t.problemId] }),
+    // For "which assignments use this problem" (and the RESTRICT check).
+    index("assignment_problems_problem_idx").on(t.problemId),
+    check("assignment_problems_score_check", sql`${t.score} >= 0`),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Identity = (typeof identityEnum.enumValues)[number];
@@ -105,3 +213,11 @@ export type Course = typeof courses.$inferSelect;
 export type NewCourse = typeof courses.$inferInsert;
 export type CourseMember = typeof courseMembers.$inferSelect;
 export type CourseRole = (typeof courseRoleEnum.enumValues)[number];
+export type Problem = typeof problems.$inferSelect;
+export type NewProblem = typeof problems.$inferInsert;
+export type Testcase = typeof testcases.$inferSelect;
+export type Language = (typeof languageEnum.enumValues)[number];
+export type Assignment = typeof assignments.$inferSelect;
+export type NewAssignment = typeof assignments.$inferInsert;
+export type AssignmentKind = (typeof assignmentKindEnum.enumValues)[number];
+export type AssignmentProblem = typeof assignmentProblems.$inferSelect;

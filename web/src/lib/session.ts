@@ -15,6 +15,16 @@ function getKey(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
+// The same attributes must be used when deleting: browsers refuse to let a
+// cookie without `Secure` overwrite an existing `Secure` one (e.g. production
+// build served over http://localhost), which would make logout a no-op.
+const COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax",
+  path: "/",
+} as const;
+
 export async function createSession(userId: number): Promise<void> {
   const token = await new SignJWT({ userId } satisfies SessionPayload)
     .setProtectedHeader({ alg: "HS256" })
@@ -22,13 +32,7 @@ export async function createSession(userId: number): Promise<void> {
     .setExpirationTime(`${MAX_AGE_SECONDS}s`)
     .sign(getKey());
 
-  (await cookies()).set(COOKIE_NAME, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: MAX_AGE_SECONDS,
-  });
+  (await cookies()).set(COOKIE_NAME, token, { ...COOKIE_OPTIONS, maxAge: MAX_AGE_SECONDS });
 }
 
 export async function getSession(): Promise<SessionPayload | null> {
@@ -44,5 +48,5 @@ export async function getSession(): Promise<SessionPayload | null> {
 }
 
 export async function deleteSession(): Promise<void> {
-  (await cookies()).delete(COOKIE_NAME);
+  (await cookies()).set(COOKIE_NAME, "", { ...COOKIE_OPTIONS, maxAge: 0 });
 }

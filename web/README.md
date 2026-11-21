@@ -1,0 +1,900 @@
+# CAAT OJ — Web（Next.js）
+
+CAAT OJ 的前端與 BFF（Backend for Frontend），以 Next.js App Router 建置，資料存放於 PostgreSQL（透過 Drizzle ORM 存取），評測則交由同 repo 的 [`go-judge`](../go-judge) 處理。
+
+本文件同時是一份 **Next.js 快速複習教學**，範例都以 OJ 的情境（題目、提交、評測）撰寫。
+
+> ⚠️ 本專案使用 **Next.js 16.4**，部分 API 與舊版（13/14）不同。官方文件已隨套件安裝在
+> `node_modules/next/dist/docs/`，有疑問時以那份為準。
+
+---
+
+## 0. 開始
+
+```bash
+npm install
+cp .env.example .env.local   # 填入 DATABASE_URL 等設定（見第 4 節）
+npm run dev                  # 開發模式 http://localhost:3000
+npm run lint                 # ESLint
+npm run build                # 正式建置
+npm run start                # 執行正式建置結果
+```
+
+技術棧：Next.js 16（App Router + Turbopack）、React 19、TypeScript、Tailwind CSS v4、PostgreSQL + Drizzle ORM。
+
+`next.config.ts` 已開啟 `cacheComponents` 與 `partialPrefetching`，這會影響資料快取的寫法，見[第 6 節](#6-快取cache-components)。
+
+---
+
+## 1. 專案結構
+
+```
+web/
+├── public/              # 靜態檔案，以 / 開頭直接存取
+├── drizzle/             # Drizzle 產生的 migration SQL（要進版控）
+├── src/
+│   ├── app/             # App Router：資料夾 = 路由
+│   │   ├── layout.tsx   # 根 layout（<html>、<body>）
+│   │   ├── page.tsx     # 首頁 /
+│   │   └── globals.css  # 全域樣式（Tailwind）
+│   └── db/
+│       ├── index.ts     # DB 連線（db 物件）
+│       └── schema.ts    # 資料表定義
+├── drizzle.config.ts    # drizzle-kit 設定
+├── next.config.ts
+└── tsconfig.json        # 已設定 @/* → src/*
+```
+
+建議的 OJ 路由規劃：
+
+```
+src/app/
+├── page.tsx                          # /
+├── problems/
+│   ├── page.tsx                      # /problems          題目列表
+│   └── [id]/
+│       ├── page.tsx                  # /problems/123      題目內容 + 提交
+│       ├── actions.ts                # 提交程式碼的 Server Action
+│       ├── loading.tsx               # 載入中畫面
+│       └── not-found.tsx             # 題目不存在
+├── submissions/
+│   ├── page.tsx                      # /submissions       提交紀錄
+│   └── [id]/page.tsx                 # /submissions/456   單筆結果
+├── (auth)/                           # Route group：括號不會出現在網址
+│   ├── login/page.tsx                # /login
+│   └── register/page.tsx             # /register
+└── api/
+    └── submissions/route.ts          # /api/submissions   REST API
+src/db/                               # 資料庫連線與 schema
+src/lib/                              # 共用邏輯（資料查詢、go-judge client…）
+src/components/                       # 共用元件
+```
+
+---
+
+## 2. 路由與特殊檔案
+
+App Router 中，**資料夾決定網址，特殊檔名決定用途**：
+
+| 檔案 | 用途 |
+| --- | --- |
+| `page.tsx` | 該路由的頁面（有它才能被訪問） |
+| `layout.tsx` | 包住子路由的共用外框，切換頁面時不會重新掛載 |
+| `loading.tsx` | 自動包成 `<Suspense>` 的載入畫面 |
+| `error.tsx` | 錯誤邊界（必須是 Client Component） |
+| `not-found.tsx` | 呼叫 `notFound()` 時顯示 |
+| `route.ts` | API 端點（不能與 `page.tsx` 放在同一層） |
+
+### 2.1 頁面
+
+```tsx
+// src/app/problems/page.tsx
+export default function ProblemsPage() {
+  return <h1>題目列表</h1>;
+}
+```
+
+### 2.2 Layout
+
+```tsx
+// src/app/problems/layout.tsx
+export default function ProblemsLayout({ children }: LayoutProps<"/problems">) {
+  return (
+    <section className="mx-auto max-w-5xl px-6">
+      <nav>題庫導覽列</nav>
+      {children}
+    </section>
+  );
+}
+```
+
+### 2.3 動態路由：`params` 是 Promise
+
+Next.js 15 起 `params`、`searchParams` 都是 **Promise**，要 `await`：
+
+```tsx
+// src/app/problems/[id]/page.tsx
+import { notFound } from "next/navigation";
+import { getProblem } from "@/lib/problems";
+
+export default async function ProblemPage(props: PageProps<"/problems/[id]">) {
+  const { id } = await props.params;          // 網址參數一律是字串
+  const problemId = Number(id);
+  if (!Number.isInteger(problemId)) notFound();
+
+  const problem = await getProblem(problemId);
+  if (!problem) notFound();
+
+  return (
+    <article>
+      <h1>{problem.title}</h1>
+      <p>時間限制：{problem.timeLimitMs} ms</p>
+    </article>
+  );
+}
+```
+
+> `PageProps<"/路由">`、`LayoutProps<"/路由">`、`RouteContext<"/路由">` 是全域型別，不需 import，
+> 會在 `next dev` / `next build` 時自動產生。
+
+### 2.4 頁面切換
+
+```tsx
+import Link from "next/link";
+
+<Link href={`/problems/${p.id}`}>{p.title}</Link>
+```
+
+在 Client Component 中用程式導頁：`useRouter()`、`usePathname()`、`useSearchParams()`（從 `next/navigation` 匯入）。
+在 Server 端導頁：`redirect("/login")`。
+
+---
+
+## 3. Server Component vs Client Component
+
+**預設所有元件都是 Server Component**：在伺服器執行、可以直接 `await` 資料庫／API、不會把程式碼送到瀏覽器。
+
+需要互動（`useState`、`onClick`、瀏覽器 API）時，在檔案最上方加 `"use client"`：
+
+```tsx
+// src/components/code-editor.tsx
+"use client";
+
+import { useState } from "react";
+
+export function CodeEditor({ defaultCode = "" }: { defaultCode?: string }) {
+  const [code, setCode] = useState(defaultCode);
+  return (
+    <textarea
+      name="code"
+      value={code}
+      onChange={(e) => setCode(e.target.value)}
+      className="h-80 w-full font-mono"
+    />
+  );
+}
+```
+
+原則：
+
+- 盡量讓 `"use client"` 的範圍**越小越好**（例如只有編輯器、按鈕），頁面本體保持 Server Component。
+- Server Component 可以 import Client Component；反過來不行，但可以透過 `children` 傳入。
+- 從 Server 傳給 Client 的 props 必須可序列化（不能傳函式，Server Action 例外）。
+- 機密（DB 連線、go-judge 位址、token）只放在 Server 端。在檔案開頭 `import "server-only"`，被 Client Component 誤用時建置就會報錯。
+- **Client Component 不能直接 import `@/db`**，要讀寫資料請透過 Server Component、Server Action 或 Route Handler。
+
+---
+
+## 4. 連接資料庫（PostgreSQL + Drizzle）
+
+### 4.1 啟動 PostgreSQL
+
+本機開發用 Docker Compose，設定檔在 repo 根目錄的 [`compose.yaml`](../compose.yaml)：
+
+```bash
+# 在 repo 根目錄執行
+docker compose up -d --wait db   # 啟動並等到 DB 可以連線
+docker compose ps                # 查看狀態
+docker compose logs -f db        # 看 log
+docker compose exec db psql -U oj -d oj   # 進入 psql
+docker compose down              # 停止（資料保留在 volume）
+docker compose down -v           # 停止並「刪除所有資料」
+```
+
+預設帳號／密碼／資料庫皆為 `oj`，只綁定在 `127.0.0.1:5432`，外部連不到。
+可在 repo 根目錄的 `.env` 用 `POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`、`POSTGRES_PORT` 覆寫。
+
+在 `web/.env.local` 設定連線字串（此檔已被 git 忽略）：
+
+```bash
+DATABASE_URL=postgres://oj:oj@localhost:5432/oj
+```
+
+建議另外提交一份不含密碼的 `.env.example`，讓其他人知道需要哪些變數。
+注意 `web/.gitignore` 預設忽略所有 `.env*`，需加一行 `!.env.example` 才能把它 commit 進去。
+
+### 4.2 安裝套件
+
+```bash
+npm install drizzle-orm pg
+npm install -D drizzle-kit @types/pg
+```
+
+- `drizzle-orm`：查詢 API（執行期使用）
+- `pg`：PostgreSQL driver（node-postgres）
+- `drizzle-kit`：產生／執行 migration 的 CLI（只在開發時使用）
+
+在 `package.json` 加入常用指令：
+
+```json
+{
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio"
+  }
+}
+```
+
+### 4.3 drizzle-kit 設定
+
+drizzle-kit 不會自動讀 `.env.local`，用 Next.js 內建的 `@next/env` 載入，讓它和 Next 讀到同一份設定：
+
+```ts
+// drizzle.config.ts
+import { loadEnvConfig } from "@next/env";
+import { defineConfig } from "drizzle-kit";
+
+loadEnvConfig(process.cwd());
+
+export default defineConfig({
+  schema: "./src/db/schema.ts",
+  out: "./drizzle",
+  dialect: "postgresql",
+  dbCredentials: { url: process.env.DATABASE_URL! },
+});
+```
+
+### 4.4 定義 Schema
+
+用 TypeScript 定義資料表，型別會自動推導出來：
+
+```ts
+// src/db/schema.ts
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
+
+export const identityEnum = pgEnum("identity", ["student", "teacher", "ta"]);
+
+export const languageEnum = pgEnum("language", ["c", "cpp", "python", "java"]);
+
+export const verdictEnum = pgEnum("verdict", [
+  "PENDING", // 等待評測
+  "JUDGING", // 評測中
+  "AC",      // Accepted
+  "WA",      // Wrong Answer
+  "TLE",     // Time Limit Exceeded
+  "MLE",     // Memory Limit Exceeded
+  "RE",      // Runtime Error
+  "CE",      // Compile Error
+  "SE",      // System Error
+]);
+
+// ✅ 已建立（drizzle/0000_create_users.sql）。"user" 是 PostgreSQL 保留字，所以表名用 users。
+export const users = pgTable("users", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  account: text("account").notNull().unique(),
+  password: text("password").notNull(),               // scrypt 雜湊值（src/lib/password.ts），不可存明文
+  identity: identityEnum("identity").notNull().default("student"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ✅ 已建立（drizzle/0002_create_courses.sql，0004 將 name 拆成 name_zh / name_en）
+export const courses = pgTable(
+  "courses",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    nameZh: text("name_zh").notNull(),                 // 中文課程名稱
+    nameEn: text("name_en").notNull(),                 // 英文課程名稱
+    year: integer("year").notNull(),
+    semester: smallint("semester").notNull(),          // 1 = 上學期, 2 = 下學期
+  },
+  (t) => [check("courses_semester_check", sql`${t.semester} IN (1, 2)`)],
+);
+
+// ✅ 已建立（drizzle/0003_create_course_members.sql）
+// 修課名單：學生、助教、授課教師都在這張表，用 role 區分。
+// role 是「在這門課」的角色，與全系統的 users.identity 無關（例如某學生可以在別門課當助教）。
+export const courseRoleEnum = pgEnum("course_role", ["student", "ta", "teacher"]);
+
+export const courseMembers = pgTable(
+  "course_members",
+  {
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    courseId: integer("course_id").notNull().references(() => courses.id, { onDelete: "cascade" }),
+    role: courseRoleEnum("role").notNull().default("student"),
+    joinAt: timestamp("join_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.courseId, t.userId] }), // 同一人在同一門課只有一筆
+    index("course_members_user_idx").on(t.userId),   // 查「某人修了哪些課」
+  ],
+);
+
+// ⏳ 以下為規劃中的資料表，尚未建立
+
+export const problems = pgTable("problems", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  title: text("title").notNull(),
+  description: text("description").notNull(),        // Markdown
+  timeLimitMs: integer("time_limit_ms").notNull().default(1000),
+  memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
+  isPublic: boolean("is_public").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const testcases = pgTable(
+  "testcases",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "cascade" }),
+    order: integer("order").notNull(),
+    input: text("input").notNull(),
+    output: text("output").notNull(),
+  },
+  (t) => [index("testcases_problem_idx").on(t.problemId)],
+);
+
+export const submissions = pgTable(
+  "submissions",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id),
+    language: languageEnum("language").notNull(),
+    code: text("code").notNull(),
+    verdict: verdictEnum("verdict").notNull().default("PENDING"),
+    timeMs: integer("time_ms"),       // 評測完才有值
+    memoryKb: integer("memory_kb"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("submissions_user_idx").on(t.userId),
+    index("submissions_problem_idx").on(t.problemId),
+  ],
+);
+
+// 從 schema 推導型別，給其他檔案使用
+export type Problem = typeof problems.$inferSelect;
+export type NewSubmission = typeof submissions.$inferInsert;
+export type Verdict = (typeof verdictEnum.enumValues)[number];
+```
+
+> 測資若很大（數 MB 以上），建議只在 DB 存檔案路徑，實際檔案放在磁碟或物件儲存，再交給 go-judge 讀取。
+
+### 4.5 建立 DB 連線
+
+```ts
+// src/db/index.ts
+import "server-only";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+
+// 開發模式下熱重載會重新執行模組，存在 globalThis 避免一直開新的連線池
+const globalForDb = globalThis as unknown as { pool?: Pool };
+
+const pool =
+  globalForDb.pool ?? new Pool({ connectionString: process.env.DATABASE_URL });
+
+if (process.env.NODE_ENV !== "production") globalForDb.pool = pool;
+
+export const db = drizzle({ client: pool });
+```
+
+### 4.6 Migration 流程
+
+```bash
+# 修改 src/db/schema.ts 後：
+npm run db:generate   # 比對 schema，在 drizzle/ 產生新的 SQL migration
+npm run db:migrate    # 把尚未執行的 migration 套用到資料庫
+
+# 其他
+npm run db:push       # 不產生 migration，直接把 schema 同步到 DB（只建議用在本機快速實驗）
+npm run db:studio     # 開啟網頁版資料瀏覽器
+```
+
+`drizzle/` 裡的 migration 檔要 commit 進 git，部署時在啟動前執行 `npm run db:migrate`。
+
+### 4.7 常用查詢
+
+把查詢集中在 `src/lib/` 內，頁面與 action 只呼叫函式，不直接寫 SQL：
+
+```ts
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { problems, submissions } from "@/db/schema";
+
+// 查一筆（沒有時是 undefined）
+const [problem] = await db.select().from(problems).where(eq(problems.id, 1)).limit(1);
+
+// 只取需要的欄位 + 條件 + 排序
+const list = await db
+  .select({ id: problems.id, title: problems.title })
+  .from(problems)
+  .where(eq(problems.isPublic, true))
+  .orderBy(problems.id);
+
+// JOIN：提交紀錄附上題目名稱
+const mySubmissions = await db
+  .select({
+    id: submissions.id,
+    verdict: submissions.verdict,
+    problemTitle: problems.title,
+    createdAt: submissions.createdAt,
+  })
+  .from(submissions)
+  .innerJoin(problems, eq(submissions.problemId, problems.id))
+  .where(eq(submissions.userId, userId))
+  .orderBy(desc(submissions.createdAt))
+  .limit(50);
+
+// 新增並取回 id
+const [created] = await db
+  .insert(submissions)
+  .values({ userId, problemId, language: "cpp", code })
+  .returning({ id: submissions.id });
+
+// 更新
+await db
+  .update(submissions)
+  .set({ verdict: "AC", timeMs: 12, memoryKb: 3456 })
+  .where(eq(submissions.id, created.id));
+
+// 交易：全部成功或全部失敗
+await db.transaction(async (tx) => {
+  const [p] = await tx.insert(problems).values({ title, description }).returning();
+  await tx.insert(testcases).values(
+    cases.map((c, i) => ({ problemId: p.id, order: i, input: c.input, output: c.output })),
+  );
+});
+```
+
+Drizzle 一律使用參數化查詢，不會有 SQL injection；但**權限檢查**（例如只能看自己的提交）仍要自己加在 `where` 條件裡。
+
+---
+
+## 5. 讀取資料
+
+在 Server Component 裡直接 `async/await`：
+
+```tsx
+// src/app/problems/page.tsx
+import Link from "next/link";
+import { Suspense } from "react";
+import { listProblems } from "@/lib/problems";
+
+export default function ProblemsPage() {
+  return (
+    <>
+      <h1>題目列表</h1>
+      <Suspense fallback={<p>載入中…</p>}>
+        <ProblemList />
+      </Suspense>
+    </>
+  );
+}
+
+async function ProblemList() {
+  const problems = await listProblems();
+  return (
+    <ul>
+      {problems.map((p) => (
+        <li key={p.id}>
+          <Link href={`/problems/${p.id}`}>{p.title}</Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+開啟 Cache Components 後的規則：**沒有快取的非同步資料（包含 DB 查詢），必須包在 `<Suspense>` 裡**。
+否則 dev overlay 會出現 *blocking-route* 提示。`<Suspense>` 外的部分會被預先算好成「靜態外殼」，裡面的資料在請求時串流進來。
+
+`cookies()`、`headers()`、`params`、`searchParams` 這些「請求時才知道」的值也一樣要包在 `<Suspense>` 中。
+
+---
+
+## 6. 快取（Cache Components）
+
+用 `"use cache"` 指令把函式或元件的結果快取起來，並搭配 `cacheLife` 設定存活時間、`cacheTag` 標記以便之後失效：
+
+```ts
+// src/lib/problems.ts
+import "server-only";
+import { cacheLife, cacheTag } from "next/cache";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { problems } from "@/db/schema";
+
+export async function getProblem(id: number) {
+  "use cache";
+  cacheLife("hours");          // seconds / minutes / hours / days / weeks / max
+  cacheTag(`problem-${id}`);
+
+  const [problem] = await db.select().from(problems).where(eq(problems.id, id)).limit(1);
+  return problem;
+}
+
+export async function listProblems() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("problems");
+
+  return db
+    .select({ id: problems.id, title: problems.title })
+    .from(problems)
+    .where(eq(problems.isPublic, true))
+    .orderBy(problems.id);
+}
+```
+
+注意事項：
+
+- 函式參數會成為快取 key 的一部分，所以 `getProblem(1)` 與 `getProblem(2)` 是不同的快取。
+- `"use cache"` 函式內**不能**呼叫 `cookies()`、`headers()`；需要使用者身分時，在外面讀好再當參數傳入。
+- 回傳值必須可序列化（`Date`、一般物件、陣列都可以）。
+
+何時要快取、何時不要：
+
+| 資料 | 作法 |
+| --- | --- |
+| 題目內容、題目列表 | `"use cache"` + `cacheLife("hours")` |
+| 排行榜 | `"use cache"` + `cacheLife("minutes")` |
+| 評測結果、個人提交紀錄 | 不快取，包在 `<Suspense>` |
+
+> `new Date()`、`Math.random()` 這類同步值，若要每次請求重新產生，先 `await io()`（`next/cache`）再讀取。
+
+---
+
+## 7. 寫入資料：Server Actions
+
+用 `"use server"` 宣告的函式可以直接從表單呼叫，不必自己寫 API：
+
+```ts
+// src/app/problems/[id]/actions.ts
+"use server";
+
+import { redirect } from "next/navigation";
+import { db } from "@/db";
+import { languageEnum, submissions } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
+import { enqueueJudge } from "@/lib/judge";
+
+export async function submitCode(problemId: number, formData: FormData) {
+  const user = await getCurrentUser();     // ⚠️ 一定要在 action 內驗證身分
+  if (!user) redirect("/login");
+
+  // ⚠️ FormData 來自使用者，必須驗證
+  const code = String(formData.get("code") ?? "");
+  const language = String(formData.get("language") ?? "");
+  if (!code || code.length > 64 * 1024) throw new Error("程式碼為空或超過 64 KB");
+  if (!languageEnum.enumValues.includes(language as never)) throw new Error("不支援的語言");
+
+  const [submission] = await db
+    .insert(submissions)
+    .values({
+      userId: user.id,
+      problemId,
+      language: language as (typeof languageEnum.enumValues)[number],
+      code,
+    })
+    .returning({ id: submissions.id });
+
+  await enqueueJudge(submission.id);       // 丟給評測佇列 / go-judge
+
+  redirect(`/submissions/${submission.id}`);
+}
+```
+
+```tsx
+// src/app/problems/[id]/page.tsx（節錄）
+import { submitCode } from "./actions";
+import { CodeEditor } from "@/components/code-editor";
+
+<form action={submitCode.bind(null, problemId)}>
+  <select name="language">
+    <option value="cpp">C++17</option>
+    <option value="python">Python 3</option>
+  </select>
+  <CodeEditor />
+  <button type="submit">送出</button>
+</form>
+```
+
+> 驗證規則變多時，可以引入 [Zod](https://zod.dev) 等 schema 驗證套件。
+
+顯示「送出中…」狀態可在 Client Component 用 React 的 `useActionState`：
+
+```tsx
+"use client";
+import { useActionState } from "react";
+
+const [state, formAction, pending] = useActionState(action, initialState);
+// <button disabled={pending}>{pending ? "送出中…" : "送出"}</button>
+```
+
+資料更新後的快取處理（例如管理員修改題目後）：
+
+```ts
+"use server";
+import { updateTag } from "next/cache";
+
+export async function updateProblem(id: number, formData: FormData) {
+  // ...權限檢查、db.update(problems)...
+  updateTag(`problem-${id}`);   // 第 6 節 getProblem 的快取
+  updateTag("problems");        // 題目列表的快取
+}
+```
+
+- `updateTag(tag)`：只能在 Server Action 用，立即失效（使用者馬上看到自己的修改）。
+- `revalidateTag(tag)` / `revalidatePath(path)`：可在 Route Handler 等其他地方用。
+- `refresh()`：在 Server Action 中刷新目前頁面。
+
+---
+
+## 8. API：Route Handlers
+
+需要給外部呼叫（例如 go-judge 回呼、CLI 工具）時，用 `route.ts`：
+
+```ts
+// src/app/api/submissions/[id]/route.ts
+import { NextResponse, type NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { submissions } from "@/db/schema";
+
+export async function GET(_req: NextRequest, ctx: RouteContext<"/api/submissions/[id]">) {
+  const { id } = await ctx.params;
+  const [submission] = await db
+    .select({ id: submissions.id, verdict: submissions.verdict, timeMs: submissions.timeMs })
+    .from(submissions)
+    .where(eq(submissions.id, Number(id)))
+    .limit(1);
+
+  if (!submission) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  return NextResponse.json(submission);
+}
+```
+
+支援 `GET`、`POST`、`PUT`、`PATCH`、`DELETE`、`HEAD`、`OPTIONS`。
+
+> 自家頁面要改資料，優先用 Server Action；Route Handler 留給對外的 API。
+
+### 呼叫 go-judge
+
+go-judge 預設在 `http://localhost:5050` 提供 HTTP API（`POST /run` 等，詳見 [go-judge README](../go-judge/README.md)）。
+位址放在環境變數，只在 Server 端呼叫：
+
+```ts
+// src/lib/judge.ts
+import "server-only";
+
+const GO_JUDGE_URL = process.env.GO_JUDGE_URL ?? "http://localhost:5050";
+
+export async function runJudge(payload: unknown) {
+  const res = await fetch(`${GO_JUDGE_URL}/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`go-judge error: ${res.status}`);
+  return res.json();
+}
+```
+
+典型評測流程：
+
+1. Server Action 寫入 `submissions`（`verdict = PENDING`）並把 id 放進佇列。
+2. 背景 worker 取出 id，將 `verdict` 改為 `JUDGING`，讀取程式碼與 `testcases`。
+3. 呼叫 go-judge 編譯、逐筆執行測資並比對輸出。
+4. 把最終結果（`AC` / `WA` / `TLE`…、`timeMs`、`memoryKb`）寫回 `submissions`。
+5. 前端在結果頁輪詢 `GET /api/submissions/[id]` 直到結果不是 `PENDING` / `JUDGING`。
+
+---
+
+## 9. 載入、錯誤與 404
+
+```tsx
+// src/app/problems/[id]/loading.tsx
+export default function Loading() {
+  return <p>題目載入中…</p>;
+}
+```
+
+```tsx
+// src/app/problems/[id]/error.tsx
+"use client";
+
+export default function Error({ error, retry }: { error: unknown; retry: () => void }) {
+  return (
+    <div>
+      <h2>發生錯誤</h2>
+      <p>{error instanceof Error ? error.message : String(error)}</p>
+      <button onClick={() => retry()}>重試</button>
+    </div>
+  );
+}
+```
+
+> 注意：16.x 的 `error.tsx` 參數是 `retry`（舊版是 `reset`），`error` 型別為 `unknown`。
+> 若想在任意元件包錯誤邊界，可用 `next/error` 的 `catchError()`。
+
+```tsx
+// src/app/problems/[id]/not-found.tsx
+export default function NotFound() {
+  return <p>找不到這道題目。</p>;
+}
+```
+
+---
+
+## 10. Proxy（原 Middleware）
+
+Next.js 16 起 `middleware.ts` 改名為 **`proxy.ts`**，放在 `src/` 下，用來在請求前做轉址、改 header，例如未登入就導去登入頁：
+
+```ts
+// src/proxy.ts
+import { NextResponse, type NextRequest } from "next/server";
+
+export function proxy(request: NextRequest) {
+  const session = request.cookies.get("session");
+  if (!session) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+}
+
+export const config = {
+  matcher: ["/submissions/:path*"],
+};
+```
+
+> Proxy 只適合做輕量檢查（例如有沒有 cookie），每個符合 matcher 的請求都會執行，避免在這裡查 DB。
+> 真正的權限驗證仍要在 Server Action / Route Handler / 資料層再做一次。
+
+---
+
+## 11. Metadata、樣式、環境變數
+
+**Metadata**（頁面標題、SEO）：
+
+```tsx
+// 靜態
+export const metadata = { title: "題目列表 | CAAT OJ" };
+
+// 動態
+export async function generateMetadata(props: PageProps<"/problems/[id]">) {
+  const { id } = await props.params;
+  const problem = await getProblem(Number(id));   // 與頁面共用同一份快取
+  return { title: `${problem?.title ?? "題目"} | CAAT OJ` };
+}
+```
+
+**樣式**：Tailwind v4，直接寫 `className`。全域樣式與主題變數在 `src/app/globals.css`（v4 不需要 `tailwind.config.js`）。
+
+**環境變數**：放在 `web/.env.local`（已被 git 忽略）。
+
+```bash
+DATABASE_URL=postgres://oj:oj@localhost:5432/oj
+GO_JUDGE_URL=http://localhost:5050
+SESSION_SECRET=...              # 登入 cookie 的簽章金鑰，用 `openssl rand -base64 32` 產生
+APP_URL=http://localhost:3000   # 信件中連結的網址前綴（正式環境填對外網址）
+SMTP_URL=smtp://localhost:1025  # 寄信伺服器；開發時指向 Mailpit
+MAIL_FROM="CAAT OJ <no-reply@caat-oj.local>"
+STUDENT_EMAIL_DOMAIN=...        # 學校信箱網域，驗證信寄往 <學號>@<網域>
+NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到瀏覽器
+```
+
+> `DATABASE_URL`、`SESSION_SECRET` 絕對不要加 `NEXT_PUBLIC_` 前綴。
+
+**系統設定頁**（`/dashboard/settings`，僅教師）可以覆寫下列環境變數，存在 `system_settings` 表；欄位留空即改回使用環境變數：
+
+| 設定 | 對應環境變數 |
+| --- | --- |
+| 網站網址 | `APP_URL` |
+| 學校信箱網域 | `STUDENT_EMAIL_DOMAIN` |
+| SMTP 主機／連接埠／TLS／帳號／密碼 | `SMTP_URL`（拆成各欄位） |
+| 寄件者 | `MAIL_FROM` |
+| go-judge 網址 | `GO_JUDGE_URL` |
+
+程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。
+`DATABASE_URL`、`SESSION_SECRET` 刻意不開放在網頁修改：前者是讀設定本身的前提，後者外流就能偽造任何人的登入。
+
+### 帳號與登入
+
+- 登入頁：`/login`（`src/app/(auth)/login/`），登入／登出的 Server Action 在 `src/app/actions/auth.ts`。
+- Session：登入後在 httpOnly cookie 存放簽章過的 JWT（只含 `userId`，7 天有效）。
+- 取得目前使用者：`await getCurrentUser()`（`@/lib/auth`），會讀 cookie，所以要放在 `<Suspense>` 內。
+- 密碼：以 Node 內建 scrypt 雜湊（`src/lib/password.ts`）。
+- 教師／助教帳號：在後台「帳號管理」建立，或用指令（密碼會在執行後提示輸入）：
+
+```bash
+npm run user:create -- <account> [student|teacher|ta]
+```
+
+> 正式環境 cookie 會加上 `Secure`，必須透過 HTTPS 連線才能登入。
+
+### 學生註冊：課程邀請連結
+
+1. 教師／助教在「課程管理 → 管理成員」：
+   - 把學號加入**邀請名單**（角色為學生或助教），存在 `course_invitations`。兩種方式：
+     - 單筆新增：輸入學號、選角色。
+     - CSV 匯入：第一欄學號、第二欄角色（學生／助教，留空為學生）；有標題列時依「學號」「角色」欄名對應。
+       支援 UTF-8 與 Big5，上限 512 KB／2000 筆，任何一列錯誤則整份不匯入。範本：`public/templates/invite-list.csv`。
+   - 產生**邀請連結**（`/join/<token>`）發給學生，可重新產生或停用。
+2. 學生開啟連結、輸入學號。**只有名單上的學號**會收到寄往 `<學號>@<學校信箱網域>` 的驗證信
+   （24 小時有效，同一學號每分鐘最多寄一次）；不在名單上的學號會被拒絕。
+3. 學生開啟信中連結（`/join/verify/<token>`）：
+   - 新學號：設定密碼 → 建立學生帳號、依名單角色加入課程、自動登入。
+   - 已有帳號：按「確認加入」→ 依名單角色加入課程，之後用原密碼登入。
+4. 加入後該學號即從名單移除。名單上的學號可隨時移除，已寄出的驗證連結會隨之失效。
+
+沒有「直接把帳號加進課程」的功能：所有人都必須在名單上並通過信箱驗證才會成為成員。
+
+安全設計：資料庫只存 token 的 SHA-256；開啟驗證連結不會改變任何資料，要送出表單才生效
+（避免信箱的連結掃描器自動觸發）；學號一律轉成大寫；寄信失敗時保留名單、只清掉 token。
+
+開發時信件由 Mailpit 攔截，不會真的寄出，可在 <http://localhost:8025> 查看：
+
+```bash
+docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
+```
+
+---
+
+## 12. 速查表
+
+| 想做的事 | 用什麼 |
+| --- | --- |
+| 新增頁面 | `app/xxx/page.tsx` |
+| 共用外框 | `layout.tsx` |
+| 動態網址 | `[id]` 資料夾 + `await props.params` |
+| 互動元件 | `"use client"` |
+| 新增資料表／欄位 | 改 `src/db/schema.ts` → `db:generate` → `db:migrate` |
+| 查 DB | `db.select().from(table).where(...)` |
+| 寫 DB | `db.insert()` / `db.update()` / `db.delete()` / `db.transaction()` |
+| 讀資料 | Server Component 中 `await` + `<Suspense>` |
+| 快取資料 | `"use cache"` + `cacheLife` + `cacheTag` |
+| 表單送出 / 改資料 | Server Action（`"use server"`） |
+| 改完資料更新畫面 | `updateTag` / `revalidatePath` / `refresh` |
+| 對外 API | `route.ts` |
+| 請求前攔截 | `proxy.ts` |
+| 載入 / 錯誤 / 404 | `loading.tsx` / `error.tsx` / `not-found.tsx` |
+| 導頁 | `<Link>`、`redirect()`、`useRouter()` |
+
+## 延伸閱讀
+
+- Next.js 本機文件：`node_modules/next/dist/docs/01-app/01-getting-started/`（與本專案版本一致）
+- Next.js 線上文件：<https://nextjs.org/docs>
+- Drizzle ORM：<https://orm.drizzle.team/docs/overview>
+- go-judge：[`../go-judge/README.md`](../go-judge/README.md)

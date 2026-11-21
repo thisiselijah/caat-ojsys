@@ -1,0 +1,35 @@
+# Local development services for CAAT OJ.
+#   docker compose up -d        # start PostgreSQL + Mailpit
+#   docker compose down         # stop (data is kept in the volume)
+#   docker compose down -v      # stop and DELETE all data
+name: caat-ojsys
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oj}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj}
+      POSTGRES_DB: ${POSTGRES_DB:-oj}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Catches all outgoing mail in development (nothing is really delivered).
+  # Web UI: http://localhost:8025   SMTP: localhost:1025
+  mail:
+    image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+
+volumes:
+  pgdata:

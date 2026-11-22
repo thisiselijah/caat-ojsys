@@ -43,7 +43,33 @@ stderr 和編譯警告超量不影響判定；只有 **stdout** 超量才是 OLE
 
 SE 的原因只寫在 worker 的 log（`docker compose logs judge`），學生只會看到通用訊息。
 
-測資內容、輸出都不會寫回資料庫；`submission_results` 只存每筆的結果、時間、記憶體。
+學生提交的輸出不會寫回資料庫；`submission_results` 只存每筆的結果、時間、記憶體（驗證例外，見下）。
+
+## 題型
+
+| 題型 | 提交的內容 | 編譯 |
+|---|---|---|
+| `program` | 完整程式 | `main.cpp` |
+| `function` | 只有函式（`solution.cpp`） | 題目的評測 main（`main.cpp`，以 `#include "solution.cpp"` 引入），兩邊都自動引入 bits/stdc++.h 與 `namespace std` |
+
+函式題編譯失敗時，g++ 的訊息會引用評測 main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
+
+- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有評測 main）。
+- 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式簽名、不要自己寫 main。
+- 單獨成功、題目還沒驗證過：SE（可能是評測 main 的錯），不扣分。
+
+> 題目頁的「測試」不經過 worker（`web/src/lib/sample-test.ts`，只比對範例、不看時間），但編譯參數與輸出比對要和這裡一致：
+> 改 `src/judge.rs` 的這兩部分時請一起改，`e2e/test-run.test.mjs` 會比對兩邊。
+
+## 參考解驗證
+
+題目工作台的「執行驗證」就是一筆 `submissions`（`check_revision` 不是 NULL），和學生走同一個佇列、編譯方式與限制：
+
+- 函式題會先確認「學生起始碼」能和評測 main 一起編譯。
+- 沒有答案的測資也會跑：`verdict` 為 NULL，完整輸出存在 `actual_output`，讓助教確認後填成答案
+  （每次最多共 32 MB）。評測學生時會跳過這些測資。
+- 沒過的測資會留下輸出開頭與 stderr。這些欄位只有工作台會讀。
+- `problems.judge_revision` 由 trigger 維護：題型、程式、限制、測資一改就加一，舊的驗證隨即失效。
 
 ## 執行
 

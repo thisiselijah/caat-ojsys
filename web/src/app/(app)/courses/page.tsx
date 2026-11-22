@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isTeacher } from "@/lib/auth";
 import { dateTimeFormat } from "@/lib/assignments";
-import { getMyCourses } from "@/lib/student";
+import { getListedCourses } from "@/lib/student";
 import { roleLabels, semesterLabels } from "@/app/dashboard/courses/constants";
 import { KindBadge, StatusBadge } from "../assignment-badges";
 import { Narrow } from "../narrow";
@@ -21,12 +21,16 @@ export default function OverviewPage() {
   );
 }
 
-/** Landing page after a student logs in: what's due, what's coming, and their courses. */
+/**
+ * What's due, what's coming and the courses: where students land after logging
+ * in, and 課程 in the TUI menu. Teachers get this for every course.
+ */
 async function Overview() {
   const user = await getCurrentUser();
   if (!user) redirect("/");
 
-  const courses = await getMyCourses(user);
+  const teacher = isTeacher(user);
+  const courses = await getListedCourses(user);
   const all = courses.flatMap((c) => c.assignments.map((a) => ({ ...a, courseName: c.nameZh })));
   const open = all.filter((a) => a.status === "open").sort((a, b) => +a.endsAt - +b.endsAt);
   const upcoming = all.filter((a) => a.status === "upcoming").sort((a, b) => +a.startsAt - +b.startsAt);
@@ -48,10 +52,10 @@ async function Overview() {
       </Section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-medium">我的課程</h2>
+        <h2 className="font-medium">{teacher ? "所有課程" : "我的課程"}</h2>
         {courses.length === 0 ? (
           <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
-            尚未加入任何課程。請向授課教師索取課程邀請連結。
+            {teacher ? "還沒有任何課程，請到管理後台的課程管理建立。" : "尚未加入任何課程。請向授課教師索取課程邀請連結。"}
           </p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
@@ -63,7 +67,7 @@ async function Overview() {
                 >
                   <span className="font-medium">
                     {c.nameZh}
-                    {c.role !== "student" && <span className="ml-2 text-xs text-amber-600">{roleLabels[c.role]}</span>}
+                    {c.role && c.role !== "student" && <span className="ml-2 text-xs text-amber-600">{roleLabels[c.role]}</span>}
                   </span>
                   <span className="text-sm text-zinc-500">{c.nameEn}</span>
                   <span className="mt-1 text-xs text-zinc-400">

@@ -1,34 +1,19 @@
 // Create a user from the command line.
-//   npm run user:create -- <account> [student|teacher|ta]
+//   npm run user:create -- <account> [student|teacher]
 // The password is prompted for (hidden), so it never lands in shell history.
-import { argv, exit, stdin, stdout } from "node:process";
-import { createInterface } from "node:readline/promises";
+import { argv, exit } from "node:process";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { identityEnum, users, type Identity } from "../src/db/schema.ts";
 import { hashPassword } from "../src/lib/password.ts";
 import { isUniqueViolation } from "../src/db/errors.ts";
-
-async function promptPassword(question: string): Promise<string> {
-  const rl = createInterface({ input: stdin, output: stdout, terminal: stdin.isTTY });
-  if (stdin.isTTY) {
-    stdout.write(question);
-    // Hide what the user types.
-    (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = () => {};
-    const answer = await rl.question("");
-    stdout.write("\n");
-    rl.close();
-    return answer;
-  }
-  const answer = await rl.question(question);
-  rl.close();
-  return answer;
-}
+import { normalizeStudentId } from "../src/lib/students.ts";
+import { promptPassword } from "./prompt-password.ts";
 
 const [account, identity = "student"] = argv.slice(2);
 
 if (!account) {
-  console.error("Usage: npm run user:create -- <account> [student|teacher|ta]");
+  console.error("Usage: npm run user:create -- <account> [student|teacher]");
   exit(1);
 }
 if (!(identityEnum.enumValues as readonly string[]).includes(identity)) {
@@ -48,7 +33,11 @@ const db = drizzle({ client: pool });
 try {
   const [user] = await db
     .insert(users)
-    .values({ account, password: await hashPassword(password), identity: identity as Identity })
+    .values({
+      account: (identity === "student" && normalizeStudentId(account)) || account,
+      password: await hashPassword(password),
+      identity: identity as Identity,
+    })
     .returning({ id: users.id, account: users.account, identity: users.identity });
   console.log(`Created user #${user.id}: ${user.account} (${user.identity})`);
 } catch (err) {

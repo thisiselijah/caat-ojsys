@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   assignmentProblems,
@@ -11,24 +11,30 @@ import {
   submissions,
   testcases,
   users,
-  type Identity,
+  type Verdict,
 } from "@/db/schema";
-import { isStaff } from "@/lib/auth";
+import { canManageCourse, isStaff, isTeacher, type CurrentUser } from "@/lib/auth";
 import { assignmentStatusSql } from "@/lib/assignment-status";
 import type { AssignmentStatus } from "@/lib/assignments";
 
-type Viewer = { id: number; identity: Identity };
+type Viewer = CurrentUser;
 
-export type SubmitTarget = { assignmentId: number; label: string; status: AssignmentStatus };
+export type SubmitTarget = {
+  assignmentId: number;
+  label: string;
+  status: AssignmentStatus;
+  /** false: the viewer is the course's TA, who submits there only on purpose. */
+  asStudent: boolean;
+};
 
 /**
  * Where the viewer may submit this problem:
- * - students: assignments of their courses that contain it (only `open` ones
- *   accept submissions; the others are listed so the UI can say why);
- * - staff: practice submissions (no assignment), for checking the problem.
+ * - members of a course, its TAs included: its assignments that contain it (only
+ *   `open` ones accept submissions; the others are listed so the UI can say why);
+ * - staff: also practice submissions (no assignment), for checking the problem.
  */
 export async function getSubmitTargets(viewer: Viewer, problemId: number) {
-  if (isStaff(viewer.identity)) return { targets: [] as SubmitTarget[], practice: true };
+  if (isTeacher(viewer)) return { targets: [] as SubmitTarget[], practice: true };
 
   const rows = await db
     .select({
@@ -36,6 +42,7 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
       title: assignments.title,
       courseName: courses.nameZh,
       status: assignmentStatusSql,
+      role: courseMembers.role,
     })
     .from(assignmentProblems)
     .innerJoin(assignments, eq(assignments.id, assignmentProblems.assignmentId))
@@ -48,8 +55,15 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
     .orderBy(desc(assignments.startsAt));
 
   return {
-    targets: rows.map((r) => ({ assignmentId: r.assignmentId, label: `${r.courseName} · ${r.title}`, status: r.status })),
-    practice: false,
+    targets: rows.map(
+      (r): SubmitTarget => ({
+        assignmentId: r.assignmentId,
+        label: `${r.courseName} · ${r.title}`,
+        status: r.status,
+        asStudent: r.role === "student",
+      }),
+    ),
+    practice: isStaff(viewer),
   };
 }
 
@@ -76,6 +90,7 @@ export async function listMySubmissions(viewer: Viewer, opts: { problemId?: numb
     .where(
       and(
         eq(submissions.userId, viewer.id),
+        isNull(submissions.checkRevision),
         opts.problemId ? eq(submissions.problemId, opts.problemId) : undefined,
       ),
     )
@@ -85,7 +100,7 @@ export async function listMySubmissions(viewer: Viewer, opts: { problemId?: numb
 
 export type SubmissionListItem = Awaited<ReturnType<typeof listMySubmissions>>[number];
 
-/** A submission with per-case results, for its owner or staff; null otherwise (→ 404). */
+/** A submission with per-case results, for its owner, teachers and the TAs of its course; null otherwise (→ 404). */
 export async function getSubmissionForViewer(viewer: Viewer, submissionId: number) {
   const [row] = await db
     .select({
@@ -102,14 +117,18 @@ export async function getSubmissionForViewer(viewer: Viewer, submissionId: numbe
     .innerJoin(problems, eq(problems.id, submissions.problemId))
     .innerJoin(users, eq(users.id, submissions.userId))
     .leftJoin(assignments, eq(assignments.id, submissions.assignmentId))
-    .where(eq(submissions.id, submissionId))
+    // Checks hold test data and the reference: only the workbench shows them.
+    .where(and(eq(submissions.id, submissionId), isNull(submissions.checkRevision)))
     .limit(1);
-  if (!row || (row.userId !== viewer.id && !isStaff(viewer.identity))) return null;
+  if (!row) return null;
+  // Practice has no course: only its author and teachers see it.
+  const manages = row.courseId === null ? isTeacher(viewer) : canManageCourse(viewer, row.courseId);
+  if (row.userId !== viewer.id && !manages) return null;
 
   const results = await db
     .select({
       position: submissionResults.position,
-      verdict: submissionResults.verdict,
+      verdict: sql<Verdict>`${submissionResults.verdict}`, // NULL only in checks
       timeMs: submissionResults.timeMs,
       memoryKb: submissionResults.memoryKb,
       // Students learn which cases are samples, nothing about hidden ones.
@@ -137,6 +156,7 @@ export async function bestScores(userId: number, assignmentId: number, problemId
       and(
         eq(submissions.userId, userId),
         eq(submissions.assignmentId, assignmentId),
+        isNull(submissions.checkRevision),
         inArray(submissions.problemId, problemIds),
       ),
     )

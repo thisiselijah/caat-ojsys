@@ -3,19 +3,22 @@
 import { startTransition, useActionState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { login } from "@/app/actions/auth";
+import { requestPasswordReset } from "@/app/reset/actions";
 import { TuiWindow } from "@/components/tui-frame";
 import { TuiMenu, TuiMenuHint } from "@/components/tui-menu";
 
-type Line = { text: string; tone?: "error" };
+type Line = { text: string; tone?: "error" | "success" };
 
 type Term = {
-  step: "menu" | "account" | "password";
+  step: "menu" | "account" | "password" | "forgot";
   account: string;
   lines: Line[]; // scrollback above the current prompt
 };
 
 type Input =
   | { type: "start" }
+  | { type: "forgot" }
+  | { type: "student-id"; value: string }
   | { type: "cancel" }
   | { type: "account"; value: string }
   | { type: "password"; value: string };
@@ -36,6 +39,16 @@ async function step(prev: Term, input: Input): Promise<Term> {
       return { step: "account", account: "", lines: [{ text: "$ login" }] };
     case "cancel":
       return MENU;
+    case "forgot":
+      return { step: "forgot", account: "", lines: [{ text: "$ forgot-password" }] };
+    case "student-id": {
+      const id = input.value.trim();
+      const prompt = { text: `student id: ${id}` };
+      if (!id) return { ...prev, lines: push(prev.lines, prompt) };
+      const { ok, message } = await requestPasswordReset(id);
+      if (!ok) return { ...prev, lines: push(prev.lines, prompt, { text: `✗ ${message}`, tone: "error" }) };
+      return { ...MENU, lines: [{ text: `✓ ${message}`, tone: "success" }] };
+    }
     case "account": {
       const account = input.value.trim();
       // Empty input just prints the prompt again, like a real login(1).
@@ -60,26 +73,39 @@ async function step(prev: Term, input: Input): Promise<Term> {
 export function TuiLogin() {
   const [term, dispatch, pending] = useActionState(step, MENU);
   const inputRef = useRef<HTMLInputElement>(null);
-  const joined = useSearchParams().get("joined") === "1";
+  const params = useSearchParams();
+  const joined = params.get("joined") === "1";
+  const reset = params.get("reset") === "1";
   const send = (input: Input) => startTransition(() => dispatch(input));
 
-  const notice = joined && (
+  const notice = (joined || reset) && (
     <p role="status" className="mb-4 text-green-400">
-      ✓ 已加入課程，請用原本的密碼登入。
+      {joined ? "✓ 已加入課程，請用原本的密碼登入。" : "✓ 已設定新密碼，請重新登入。"}
     </p>
   );
 
   if (term.step === "menu") {
     return (
       <TuiWindow footer={<TuiMenuHint />}>
-        {notice}
+        {term.lines.length === 0 && notice}
+        {term.lines.map((line, i) => (
+          <p key={i} role="status" className="mb-4 text-green-400">
+            {line.text}
+          </p>
+        ))}
         <p className="mb-4 text-zinc-400">尚未登入。</p>
-        <TuiMenu items={[{ label: "登入", onSelect: () => send({ type: "start" }) }]} />
+        <TuiMenu
+          items={[
+            { label: "登入", onSelect: () => send({ type: "start" }) },
+            { label: "忘記密碼", onSelect: () => send({ type: "forgot" }) },
+          ]}
+        />
       </TuiWindow>
     );
   }
 
   const isPassword = term.step === "password";
+  const isForgot = term.step === "forgot";
 
   return (
     <TuiWindow
@@ -119,12 +145,12 @@ export function TuiLogin() {
           onSubmit={(e) => {
             e.preventDefault();
             const value = inputRef.current?.value ?? "";
-            send(isPassword ? { type: "password", value } : { type: "account", value });
+            send({ type: isPassword ? "password" : isForgot ? "student-id" : "account", value });
           }}
           className="flex items-baseline gap-2"
         >
           <label htmlFor="tui-login-input" className="shrink-0 text-zinc-300">
-            {isPassword ? "Password:" : "login:"}
+            {isPassword ? "Password:" : isForgot ? "student id:" : "login:"}
           </label>
           <span className="relative min-w-0 flex-1">
             <input
@@ -160,7 +186,7 @@ export function TuiLogin() {
             )}
           </span>
         </form>
-        {pending && <p className="text-zinc-500">驗證中…</p>}
+        {pending && <p className="text-zinc-500">{isForgot ? "寄送中…" : "驗證中…"}</p>}
       </div>
     </TuiWindow>
   );

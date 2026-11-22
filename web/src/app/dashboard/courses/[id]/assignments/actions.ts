@@ -4,25 +4,49 @@ import { refresh } from "next/cache";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation, isUniqueViolation } from "@/db/errors";
-import { assignmentKindEnum, assignmentProblems, assignments, type AssignmentKind } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { assignmentKindEnum, assignmentProblems, assignments, submissions, type AssignmentKind } from "@/db/schema";
+import { requireAssignmentManager, requireCourseManager } from "@/lib/auth";
+import { HAS_SUBMISSIONS } from "@/lib/deletion";
 import type { DeleteResult } from "@/components/delete-button";
-import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, kindLabels, parseTaipeiInput } from "@/lib/assignments";
+import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, kindLabels, parseTaipeiInput, toTaipeiInput } from "@/lib/assignments";
 
 // ── Assignments ─────────────────────────────────────────────────────────────
 
+type AssignmentInput = { kind: string; title: string; description: string; startsAt: string; endsAt: string };
+
 export type CreateAssignmentState =
-  | {
-      status: "error";
-      message: string;
-      kind: string;
-      title: string;
-      description: string;
-      startsAt: string;
-      endsAt: string;
-    }
+  | ({ status: "error"; message: string } & AssignmentInput)
   | { status: "success"; message: string }
   | undefined;
+
+export type EditAssignmentState =
+  | ({ status: "error"; message: string; version: string } & AssignmentInput)
+  | { status: "success"; message: string }
+  | undefined;
+
+function readAssignment(formData: FormData): AssignmentInput {
+  return {
+    kind: String(formData.get("kind") ?? ""),
+    title: String(formData.get("title") ?? "").trim(),
+    description: String(formData.get("description") ?? "").replace(/\r\n/g, "\n").trimEnd(),
+    startsAt: String(formData.get("startsAt") ?? ""),
+    endsAt: String(formData.get("endsAt") ?? ""),
+  };
+}
+
+/** What create and edit both check: returns the dates, or why not. */
+function checkAssignment({ kind, title, description, startsAt, endsAt }: AssignmentInput) {
+  if (!(assignmentKindEnum.enumValues as readonly string[]).includes(kind)) return "類型不正確";
+  if (title.length < 1 || title.length > TITLE_MAX) return `名稱長度需為 1–${TITLE_MAX} 字`;
+  if (description.length > DESCRIPTION_MAX) return `說明最多 ${DESCRIPTION_MAX} 字`;
+  if (title.includes("\0") || description.includes("\0")) return "名稱與說明不能包含 NUL 字元";
+  const start = parseTaipeiInput(startsAt);
+  if (!start) return "開始時間格式不正確";
+  const end = parseTaipeiInput(endsAt);
+  if (!end) return "截止時間格式不正確";
+  if (end <= start) return "截止時間必須晚於開始時間";
+  return { start, end };
+}
 
 /** Bound with the course id: `createAssignment.bind(null, courseId)`. */
 export async function createAssignment(
@@ -30,26 +54,17 @@ export async function createAssignment(
   _prev: CreateAssignmentState,
   formData: FormData,
 ): Promise<CreateAssignmentState> {
-  const user = await requireStaff();
+  const user = await requireCourseManager(courseId);
 
-  const kind = String(formData.get("kind") ?? "");
-  const title = String(formData.get("title") ?? "").trim();
-  const description = String(formData.get("description") ?? "").replace(/\r\n/g, "\n").trimEnd();
-  const startsAt = String(formData.get("startsAt") ?? "");
-  const endsAt = String(formData.get("endsAt") ?? "");
-  const fail = (message: string) =>
-    ({ status: "error" as const, message, kind, title, description, startsAt, endsAt });
+  const input = readAssignment(formData);
+  const { kind, title, description } = input;
+  const fail = (message: string) => ({ status: "error" as const, message, ...input });
 
   // Bound arguments come back from the client, so don't trust their type.
   if (!Number.isInteger(courseId)) return fail("參數錯誤");
-  if (!(assignmentKindEnum.enumValues as readonly string[]).includes(kind)) return fail("類型不正確");
-  if (title.length < 1 || title.length > TITLE_MAX) return fail(`名稱長度需為 1–${TITLE_MAX} 字`);
-  if (description.length > DESCRIPTION_MAX) return fail(`說明最多 ${DESCRIPTION_MAX} 字`);
-  const start = parseTaipeiInput(startsAt);
-  if (!start) return fail("開始時間格式不正確");
-  const end = parseTaipeiInput(endsAt);
-  if (!end) return fail("截止時間格式不正確");
-  if (end <= start) return fail("截止時間必須晚於開始時間");
+  const checked = checkAssignment(input);
+  if (typeof checked === "string") return fail(checked);
+  const { start, end } = checked;
 
   try {
     await db.insert(assignments).values({
@@ -70,15 +85,82 @@ export async function createAssignment(
   return { status: "success", message: `已建立${kindLabels[kind as AssignmentKind]}「${title}」` };
 }
 
+/**
+ * Bound: `updateAssignment.bind(null, courseId, assignmentId)`.
+ * `version` is the updated_at the form was filled from: a stale form is refused.
+ */
+export async function updateAssignment(
+  courseId: number,
+  assignmentId: number,
+  _prev: EditAssignmentState,
+  formData: FormData,
+): Promise<EditAssignmentState> {
+  await requireCourseManager(courseId);
+
+  const input = readAssignment(formData);
+  const version = String(formData.get("version") ?? "");
+  const fail = (message: string) => ({ status: "error" as const, message, version, ...input });
+  if (!Number.isInteger(courseId) || !Number.isInteger(assignmentId)) return fail("參數錯誤");
+  const checked = checkAssignment(input);
+  if (typeof checked === "string") return fail(checked);
+
+  const error = await db.transaction(async (tx) => {
+    // FOR UPDATE also holds back new submissions until this is done.
+    const [current] = await tx
+      .select()
+      .from(assignments)
+      .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)))
+      .for("update");
+    if (!current) return "作業不存在，可能已被刪除";
+    if (current.updatedAt.toISOString() !== version) {
+      return "這份作業已被其他人修改，沒有儲存。請先複製你的內容再重新整理";
+    }
+
+    // The inputs stop at minutes: a time nobody changed keeps its seconds.
+    const start = input.startsAt === toTaipeiInput(current.startsAt) ? current.startsAt : checked.start;
+    const end = input.endsAt === toTaipeiInput(current.endsAt) ? current.endsAt : checked.end;
+    if (end <= start) return "截止時間必須晚於開始時間";
+    if (start !== current.startsAt && start.getTime() > Date.now()) {
+      const [submitted] = await tx
+        .select({ id: submissions.id })
+        .from(submissions)
+        .where(eq(submissions.assignmentId, assignmentId))
+        .limit(1);
+      if (submitted) return "已有提交，開始時間不能改到未來（學生會看不到題目）";
+    }
+
+    await tx
+      .update(assignments)
+      .set({
+        kind: input.kind as AssignmentKind,
+        title: input.title,
+        description: input.description,
+        startsAt: start,
+        endsAt: end,
+      })
+      .where(eq(assignments.id, assignmentId));
+    return null;
+  });
+  if (error) return fail(error);
+
+  refresh();
+  return { status: "success", message: "已儲存" };
+}
+
 /** Bound: `deleteAssignment.bind(null, courseId, assignmentId)`. */
 export async function deleteAssignment(courseId: number, assignmentId: number): Promise<DeleteResult> {
-  await requireStaff();
+  await requireCourseManager(courseId);
   if (!Number.isInteger(courseId) || !Number.isInteger(assignmentId)) return { error: "參數錯誤" };
 
-  // assignment_problems rows are removed by ON DELETE CASCADE; problems stay in the bank.
-  await db
-    .delete(assignments)
-    .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)));
+  try {
+    // assignment_problems rows are removed by ON DELETE CASCADE; problems stay in the bank.
+    await db
+      .delete(assignments)
+      .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)));
+  } catch (err) {
+    if (isForeignKeyViolation(err)) return { error: `這份作業${HAS_SUBMISSIONS}` };
+    throw err;
+  }
 
   refresh();
   return undefined;
@@ -97,7 +179,7 @@ export async function addAssignmentProblem(
   _prev: AddProblemState,
   formData: FormData,
 ): Promise<AddProblemState> {
-  await requireStaff();
+  await requireAssignmentManager(assignmentId);
 
   const problemIdRaw = String(formData.get("problemId") ?? "");
   const scoreRaw = String(formData.get("score") ?? "").trim();
@@ -135,15 +217,48 @@ export async function removeAssignmentProblem(
   assignmentId: number,
   problemId: number,
 ): Promise<DeleteResult> {
-  await requireStaff();
+  await requireAssignmentManager(assignmentId);
   if (!Number.isInteger(assignmentId) || !Number.isInteger(problemId)) return { error: "參數錯誤" };
 
-  // Only the link is removed; the problem stays in the bank.
-  await db
-    .delete(assignmentProblems)
+  try {
+    // Only the link is removed; the problem stays in the bank.
+    await db
+      .delete(assignmentProblems)
+      .where(
+        and(eq(assignmentProblems.assignmentId, assignmentId), eq(assignmentProblems.problemId, problemId)),
+      );
+  } catch (err) {
+    if (isForeignKeyViolation(err)) return { error: "這題在此作業已有提交，不能移除" };
+    throw err;
+  }
+
+  refresh();
+  return undefined;
+}
+
+/** `from` is the score the page showed: one changed meanwhile by someone else is kept. */
+export async function updateProblemScore(
+  assignmentId: number,
+  problemId: number,
+  from: number,
+  to: number,
+): Promise<DeleteResult> {
+  await requireAssignmentManager(assignmentId);
+  if (![assignmentId, problemId, from].every(Number.isInteger)) return { error: "參數錯誤" };
+  if (!Number.isInteger(to) || to < 0 || to > SCORE_MAX) return { error: `配分需為 0–${SCORE_MAX} 的整數` };
+
+  const changed = await db
+    .update(assignmentProblems)
+    .set({ score: to })
     .where(
-      and(eq(assignmentProblems.assignmentId, assignmentId), eq(assignmentProblems.problemId, problemId)),
-    );
+      and(
+        eq(assignmentProblems.assignmentId, assignmentId),
+        eq(assignmentProblems.problemId, problemId),
+        eq(assignmentProblems.score, from),
+      ),
+    )
+    .returning({ id: assignmentProblems.problemId });
+  if (changed.length === 0) return { error: "配分已被其他人修改，請重新整理" };
 
   refresh();
   return undefined;

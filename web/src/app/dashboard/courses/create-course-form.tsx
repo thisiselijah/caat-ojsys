@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { Select } from "@/components/select";
 import { createCourse } from "./actions";
 import { MAX_YEAR, MIN_YEAR } from "./constants";
 
@@ -46,8 +47,6 @@ export function CreateCourseForm({
             className={fieldClass}
           />
         </label>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <label className="flex flex-col gap-1.5 text-sm">
           學年度
           <input
@@ -62,24 +61,26 @@ export function CreateCourseForm({
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
           學期
-          <select
+          <Select
             name="semester"
             defaultValue={prev?.semester ?? String(defaultSemester)}
-            className={fieldClass}
-          >
-            <option value="1">上學期</option>
-            <option value="2">下學期</option>
-          </select>
+            options={[
+              { value: "1", label: "上學期" },
+              { value: "2", label: "下學期" },
+            ]}
+          />
         </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending} className={primaryButtonClass}>
           {pending ? "建立中…" : "建立"}
         </button>
+        {state && (
+          <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+            {state.message}
+          </p>
+        )}
       </div>
-      {state && (
-        <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
-          {state.message}
-        </p>
-      )}
     </form>
   );
 }

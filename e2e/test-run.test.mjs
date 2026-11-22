@@ -1,0 +1,296 @@
+// 測試 in the editor: right or wrong on the samples, time aside. It has to agree with
+// the worker, so the same programs go through both.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { after, before, beforeEach, describe, test } from "node:test";
+import { buildWorker, sleep, startDatabase, startProxy, startWeb, startWorker, tempDir, until, webRequire } from "./harness.mjs";
+
+const { SignJWT } = webRequire("jose");
+const secret = randomBytes(32).toString("hex");
+const B = "#include <bits/stdc++.h>\n";
+const main = (body, top = "") => `${B}${top}int main(){long long a,b;std::cin>>a>>b;${body}}\n`;
+const ADD = main("std::cout<<a+b<<'\\n';");
+const DRIVER = '#include "solution.cpp"\n// DRIVER_SECRET\nint main(){int a,b;cin>>a>>b;cout<<Solution().add(a,b);}\n';
+const solution = (body, top = "") => `${top}class Solution{public:int add(int a,int b){${body}}};\n`;
+const SOLUTION = solution("return a+b;");
+const SAMPLES = [["1 2\n", "3\n"], ["40 2\n", "42\n"]];
+const AS_SUBMITTED = { AC: "pass", WA: "wrong", RE: "error", MLE: "memory", OLE: "output" };
+
+let db, proxy, tmp, web, worker, serial = 0;
+
+before(async () => {
+  buildWorker();
+  db = await startDatabase();
+  proxy = await startProxy();
+  tmp = tempDir();
+  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: proxy.url });
+  worker = startWorker({ databaseUrl: db.url, goJudgeUrl: proxy.url, cwd: tmp.dir });
+  await worker.ready();
+});
+
+beforeEach(() => proxy.reset());
+
+after(async () => {
+  await worker?.stop();
+  web?.stop();
+  await proxy?.down();
+  await db?.close();
+  tmp?.remove();
+});
+
+const id = async (sql, params) => (await db.one(`${sql} returning id`, params)).id;
+
+async function user(identity = "student") {
+  const userId = await id("insert into users (account, password, identity) values ($1, 'x', $2)", [`T${100000 + serial++}`, identity]);
+  const jwt = await new SignJWT({ userId, version: 0 }).setProtectedHeader({ alg: "HS256" }).setExpirationTime("1h").sign(new TextEncoder().encode(secret));
+  return { id: userId, cookie: `session=${jwt}` };
+}
+
+/** A problem in an assignment. `hidden` cases are in it, and never in a test. */
+async function problem({ mode = "program", samples = SAMPLES, hidden = [], verified = false, from = "-1 hour", to = "1 day" } = {}) {
+  const fn = mode === "function";
+  const p = await id(
+    "insert into problems (title, mode, driver_code, starter_code, time_limit_ms, memory_limit_kb) values ('p', $1, $2, $3, 1000, 65536)",
+    [mode, fn ? DRIVER : null, fn ? solution("return 0;") : null],
+  );
+  for (const [i, [input, output, sample]] of [...samples.map((c) => [...c, true]), ...hidden.map((c) => [...c, false])].entries()) {
+    await db.rows("insert into testcases (problem_id, position, input, output, is_sample) values ($1, $2, $3, $4, $5)", [p, i + 1, input, output, sample]);
+  }
+  if (verified) {
+    const author = await user("teacher");
+    const { r } = await db.one("select judge_revision r from problems where id = $1", [p]);
+    await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, score, judged_at) values ($1, $2, 'cpp', 'x', $3, 'AC', 100, now())", [author.id, p, r]);
+  }
+  const course = await id("insert into courses (name_zh, name_en, year, semester) values ('c', 'C', 115, 1)");
+  const assignment = await id("insert into assignments (course_id, title, starts_at, ends_at) values ($1, 'hw', now() + $2::interval, now() + $3::interval)", [course, from, to]);
+  await db.rows("insert into assignment_problems (assignment_id, problem_id, position) values ($1, $2, 1)", [assignment, p]);
+  const student = await user();
+  await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [course, student.id]);
+  return { id: p, course, assignment, student };
+}
+
+async function post(who, body, headers = {}) {
+  const res = await fetch(`${web.url}/api/test`, {
+    method: "POST",
+    headers: { "content-type": "application/json", Cookie: who?.cookie ?? "", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, text, json: text ? JSON.parse(text) : null, caching: res.headers.get("cache-control") };
+}
+const run = (p, code, who = p.student) => post(who, { problemId: p.id, language: "cpp", code });
+
+/** The same code as a real submission, judged by the worker. */
+async function submitted(p, code) {
+  const s = await id("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', $4)", [p.student.id, p.id, p.assignment, code]);
+  const row = await until(`submission ${s}`, async () => {
+    const r = await db.one("select * from submissions where id = $1", [s]);
+    return !["PENDING", "JUDGING"].includes(r.verdict) && r;
+  }, 90_000);
+  const cases = await db.rows("select verdict from submission_results where submission_id = $1 order by position", [s]);
+  return { verdict: row.verdict, message: row.message, samples: cases.map((c) => AS_SUBMITTED[c.verdict] ?? c.verdict) };
+}
+
+describe("the same answer as submitting", () => {
+  const PROGRAMS = {
+    right: [ADD],
+    "wrong on both": [main("std::cout<<a-b;")],
+    "wrong on one": [main("std::cout<<(a==1?3:0);")],
+    "blanks and empty lines at the end": [main("std::cout<<a+b<<\" \\t\\r\\n\\n\\n\";")],
+    "a blank in front counts": [main("std::cout<<' '<<a+b;")],
+    "an empty line in front counts": [main("std::cout<<'\\n'<<a+b;")],
+    "prints nothing": [main("")],
+    "exit code": [main("std::cout<<a+b;return 3;")],
+    crash: [main("std::cout<<a+b<<std::flush;volatile int*p=nullptr;*p=1;")],
+    "out of memory": [main("size_t n=200u<<20;char*m=(char*)malloc(n);for(size_t i=0;i<n;i+=4096)((volatile char*)m)[i]=1;std::cout<<a+b;")],
+    "too much output": [main("std::string s(1<<20,'y');for(int i=0;i<4;i++)std::cout<<s;")],
+    "a noisy stderr is fine": [main("std::cerr<<std::string(100000,'e');std::cout<<a+b;")],
+    "not UTF-8": [main("std::cout<<char(255)<<char(254);")],
+    "ONLINE_JUDGE is defined": [main("\n#ifdef ONLINE_JUDGE\nstd::cout<<a+b;\n#endif\n")],
+    "C++20": [main("std::cout<<add(a,b);", "#include <concepts>\nstd::integral auto add(std::integral auto x,std::integral auto y){return x+y;}\n")],
+    "doesn't compile": ["int main(){ return x; }\n"],
+    "function: right": [SOLUTION, "function"],
+    "function: wrong": [solution("return a*b;"), "function"],
+    "function: doesn't compile alone": [solution("return nope;"), "function"],
+    "function: another signature, verified problem": ["class Solution{public:int sum(int a,int b){return a+b;}};\n", "function", true],
+    "function: its own main, verified problem": [`${SOLUTION}int main(){}\n`, "function", true],
+  };
+
+  for (const [name, [code, mode, verified]] of Object.entries(PROGRAMS)) {
+    test(name, async () => {
+      const p = await problem({ mode, verified });
+      const { status, json } = await run(p, code);
+      assert.equal(status, 200, JSON.stringify(json));
+      const real = await submitted(p, code);
+      if (real.verdict === "CE") assert.deepEqual(json, { status: "compile_error", message: real.message });
+      else assert.deepEqual(json, { status: "done", samples: real.samples });
+    });
+  }
+
+  test("function: not verified yet is nobody's fault", async () => {
+    const p = await problem({ mode: "function" });
+    const code = "class Solution{public:int sum(int a,int b){return a+b;}};\n";
+    const { json } = await run(p, code);
+    const real = await submitted(p, code);
+    assert.deepEqual([json.status, json.message, real.verdict], ["unavailable", real.message, "SE"]);
+  });
+});
+
+describe("time doesn't count", () => {
+  test("slower than the time limit is still right, where submitting says TLE", async () => {
+    const p = await problem({ samples: [SAMPLES[0]] });
+    const slow = main("auto s=clock();while(double(clock()-s)/CLOCKS_PER_SEC<1.8){}std::cout<<a+b;");
+    assert.deepEqual((await run(p, slow)).json, { status: "done", samples: ["pass"] });
+    assert.equal((await submitted(p, slow)).verdict, "TLE");
+  });
+
+  for (const [kind, body] of [["spinning", "volatile long n=0;for(;;)n=n+1;"], ["sleeping", "for(;;)std::this_thread::sleep_for(std::chrono::seconds(1));"]]) {
+    test(`a ${kind} program is stopped, and the other samples are skipped`, async () => {
+      const p = await problem();
+      const from = Date.now();
+      assert.deepEqual((await run(p, main(body))).json, { status: "done", samples: ["endless", "skipped"] });
+      assert.ok(Date.now() - from < 30_000);
+      assert.equal(proxy.count("case"), 1);
+      await until("the program to be freed", () => proxy.cached.size === 0);
+    });
+  }
+});
+
+describe("what it gives away", () => {
+  test("hidden cases aren't loaded, and don't count", async () => {
+    const p = await problem({ hidden: [["777001 777002\n", "HIDDEN_ANSWER\n"]] });
+    assert.deepEqual((await run(p, ADD)).json, { status: "done", samples: ["pass", "pass"] });
+    assert.equal(proxy.count("case"), 2);
+    assert.ok(!JSON.stringify(proxy.seen).match(/777001|HIDDEN_ANSWER/));
+  });
+
+  test("a sample without an answer isn't run", async () => {
+    const p = await problem();
+    await db.rows("insert into testcases (problem_id, position, input, is_sample) values ($1, 9, '5 5', true)", [p.id]);
+    assert.equal((await run(p, ADD)).json.samples.length, 2);
+  });
+
+  test("a solution that prints the driver shows none of it", async () => {
+    const p = await problem({ mode: "function" });
+    const grab = solution(
+      "return a+b;",
+      'extern "C" const char d0[], d1[];\nasm(".pushsection .rodata\\n.global d0\\nd0: .incbin \\"main.cpp\\"\\n.global d1\\nd1:\\n.popsection");\nstruct P{P(){cout.write(d0,d1-d0);cerr.write(d0,d1-d0);}}printer;\n',
+    );
+    const res = await run(p, grab);
+    assert.deepEqual(res.json, { status: "done", samples: ["wrong", "wrong"] });
+    assert.doesNotMatch(res.text, /DRIVER_SECRET|int main/);
+  });
+
+  test("nor does compiler output", async () => {
+    const p = await problem({ mode: "function", verified: true });
+    for (const code of [`${SOLUTION}#include "main.cpp"\n`, "class Solution{};\n", `${SOLUTION}#define cout nope\n`]) {
+      assert.doesNotMatch((await run(p, code)).text, /DRIVER_SECRET|cin>>a>>b/, code);
+      await sleep(2100);
+    }
+  });
+
+  test("nothing is stored, and nothing is left in the sandbox", async () => {
+    const p = await problem();
+    const state = () => db.one("select (select count(*) from submissions) s, (select count(*) from submission_results) r, (select max(id) from submissions) m, (select md5(string_agg(x::text, ',')) from problems x) p");
+    const before = await state();
+    const res = await run(p, ADD);
+    assert.equal(res.json.status, "done");
+    assert.equal(res.caching, "no-store");
+    assert.deepEqual(await state(), before);
+    await until("the program to be freed", () => proxy.cached.size === 0);
+  });
+
+  test("a huge line of blanks is compared quickly", async () => {
+    const p = await problem({ samples: [SAMPLES[0]] });
+    const from = Date.now();
+    assert.deepEqual((await run(p, main("std::cout<<std::string(900000,' ')<<'x';"))).json.samples, ["wrong"]);
+    assert.ok(Date.now() - from < 8000);
+  });
+});
+
+describe("who may test", () => {
+  test("whoever sees the problem, deadline or not", async () => {
+    const open = await problem();
+    assert.equal((await run(open, ADD)).status, 200);
+    const ended = await problem({ from: "-2 days", to: "-1 day" });
+    assert.equal((await run(ended, ADD)).status, 200, "after the deadline");
+    assert.equal((await run(open, ADD, await user("teacher"))).status, 200);
+    const ta = await user();
+    await db.rows("insert into course_members (course_id, user_id, role) values ($1, $2, 'ta')", [ended.course, ta.id]);
+    assert.equal((await run(open, ADD, ta)).status, 200, "the bank is shared");
+  });
+
+  test("nobody else, and the sandbox isn't touched for them", async () => {
+    const p = await problem();
+    const upcoming = await problem({ from: "1 hour", to: "2 days" });
+    assert.equal((await post(null, { problemId: p.id, language: "cpp", code: ADD })).status, 401);
+    assert.equal((await run(p, ADD, await user())).status, 404, "not in the course");
+    assert.equal((await run(upcoming, ADD)).status, 404, "not started");
+    assert.equal((await run({ id: 999999999, student: p.student }, ADD)).status, 404);
+    assert.equal(proxy.seen.length, 0);
+  });
+
+  test("bad requests", async () => {
+    const p = await problem();
+    const good = { problemId: p.id, language: "cpp", code: ADD };
+    for (const [body, status] of [
+      [{ ...good, problemId: String(p.id) }, 400],
+      [{ ...good, problemId: 2 ** 40 }, 400],
+      [{ ...good, language: "python" }, 400],
+      [{ ...good, code: " " }, 400],
+      [{ ...good, code: ["x"] }, 400],
+      [{ ...good, code: "x".repeat(64 * 1024 + 1) }, 400],
+      [{ ...good, code: "x".repeat(500_000) }, 413],
+      ["null", 400],
+      ["{", 400],
+    ]) {
+      assert.equal((await post(p.student, body)).status, status, JSON.stringify(body).slice(0, 90));
+    }
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "text/plain; application/json"]) {
+      assert.equal((await post(p.student, JSON.stringify(good), { "content-type": type })).status, 415, type);
+    }
+    assert.equal(proxy.seen.length, 0);
+  });
+
+  test("a problem without samples says so", async () => {
+    const p = await problem({ samples: [], hidden: SAMPLES });
+    assert.equal((await run(p, ADD)).json.status, "unavailable");
+    assert.equal(proxy.seen.length, 0);
+  });
+});
+
+describe("limits", () => {
+  test("one at a time each, then a short pause", async () => {
+    const p = await problem();
+    proxy.fault = (r) => (r.kind === "compile" ? { delay: 800 } : undefined);
+    const first = run(p, ADD);
+    await sleep(300);
+    assert.equal((await run(p, ADD)).status, 429, "while one is running");
+    assert.equal((await first).status, 200);
+    assert.equal((await run(p, ADD)).status, 429, "right afterwards");
+    await sleep(2100);
+    assert.equal((await run(p, ADD)).status, 200);
+  });
+
+  test("4 at once, the others wait their turn", async () => {
+    const all = await Promise.all(Array.from({ length: 7 }, () => problem()));
+    proxy.fault = (r) => (r.kind === "compile" ? { delay: 2000 } : undefined);
+    const results = all.map((p) => run(p, ADD));
+    await sleep(1200);
+    assert.equal(proxy.count("compile"), 4);
+    for (const r of await Promise.all(results)) assert.deepEqual(r.json.samples, ["pass", "pass"]);
+  });
+
+  test("a broken sandbox is an error of ours, and frees the turn", async () => {
+    for (const fault of [{ status: 500, json: {} }, { status: 200, json: [{ status: "Internal Error", error: "injected" }] }, "drop"]) {
+      const p = await problem();
+      proxy.fault = () => fault;
+      const res = await run(p, ADD);
+      assert.equal(res.status, 503);
+      assert.ok(!res.text.includes(proxy.url) && !res.text.includes("injected"));
+      proxy.fault = () => undefined;
+      await sleep(2100);
+      assert.equal((await run(p, ADD)).status, 200);
+    }
+  });
+});

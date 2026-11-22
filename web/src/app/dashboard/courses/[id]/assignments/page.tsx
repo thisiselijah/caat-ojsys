@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { asc, count, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, assignments, courses } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { assignmentProblems, assignments, courses, submissions } from "@/db/schema";
+import { requireCourseManager } from "@/lib/auth";
+import { keptSubmissionCounts } from "@/lib/deletion";
 import { DeleteButton } from "@/components/delete-button";
 import { semesterLabels } from "../../constants";
 import { createAssignment, deleteAssignment } from "./actions";
@@ -44,11 +45,10 @@ function defaultSchedule(): { startsAt: string; endsAt: string } {
 }
 
 async function Assignments({ params }: { params: Promise<{ id: string }> }) {
-  await requireStaff();
-
   const { id } = await params;
   const courseId = Number(id);
   if (!Number.isInteger(courseId) || courseId <= 0) notFound();
+  await requireCourseManager(courseId);
 
   const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
   if (!course) notFound();
@@ -70,6 +70,7 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
     .groupBy(assignments.id)
     .orderBy(asc(assignments.startsAt), asc(assignments.id));
 
+  const kept = await keptSubmissionCounts(submissions.assignmentId);
   const defaults = defaultSchedule();
 
   return (
@@ -150,10 +151,11 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
                           href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
                           className="text-sm font-medium underline-offset-4 hover:underline"
                         >
-                          管理題目 →
+                          編輯與題目 →
                         </Link>
                         <DeleteButton
                           action={deleteAssignment.bind(null, course.id, a.id)}
+                          blocked={kept.has(a.id) && `有 ${kept.get(a.id)} 筆提交，不能刪除`}
                           confirmText={`刪除「${a.title}」？`}
                         />
                       </div>

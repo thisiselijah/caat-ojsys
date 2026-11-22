@@ -1,17 +1,22 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { isTeacher, requireCourseManager, requireTeacher } from "@/lib/auth";
+import { sameAccount } from "@/lib/accounts";
 import type { DeleteResult } from "@/components/delete-button";
 import { decodeCsv, parseCsv } from "@/lib/csv";
 import { normalizeStudentId } from "@/lib/students";
 import { generateToken } from "@/lib/tokens";
 
 type InviteEntry = { account: string; role: "student" | "ta" };
+
+// A TA manages the students of their course. Who is a TA is up to teachers:
+// every write here that could add or remove one checks for that.
+const TA_BY_TEACHER = "只有教師可以指派或移除助教";
 
 /**
  * Put entries on the course invite list (the only IDs allowed to register
@@ -24,8 +29,8 @@ async function addToInviteList(courseId: number, entries: InviteEntry[]) {
     .select({ account: users.account })
     .from(courseMembers)
     .innerJoin(users, eq(courseMembers.userId, users.id))
-    .where(and(eq(courseMembers.courseId, courseId), inArray(users.account, ids)));
-  const memberSet = new Set(members.map((m) => m.account));
+    .where(and(eq(courseMembers.courseId, courseId), inArray(sql`upper(${users.account})`, ids)));
+  const memberSet = new Set(members.map((m) => m.account.toUpperCase()));
   const toInvite = entries.filter((e) => !memberSet.has(e.account));
 
   let added: string[] = [];
@@ -67,7 +72,7 @@ export async function inviteOne(
   _prev: InviteOneState,
   formData: FormData,
 ): Promise<InviteOneState> {
-  await requireStaff();
+  const me = await requireCourseManager(courseId);
 
   const raw = String(formData.get("account") ?? "");
   const roleRaw = String(formData.get("role") ?? "");
@@ -78,6 +83,7 @@ export async function inviteOne(
   if (!account) return fail("學號格式不正確（4–20 個英數字）");
   const role = parseRole(roleRaw);
   if (!role || roleRaw === "") return fail("角色不正確");
+  if (role === "ta" && !isTeacher(me)) return fail(TA_BY_TEACHER);
 
   let result;
   try {
@@ -113,7 +119,7 @@ export async function importInviteCsv(
   _prev: ImportCsvState,
   formData: FormData,
 ): Promise<ImportCsvState> {
-  await requireStaff();
+  const me = await requireCourseManager(courseId);
   const fail = (message: string) => ({ status: "error" as const, message });
 
   if (!Number.isInteger(courseId)) return fail("參數錯誤");
@@ -150,6 +156,7 @@ export async function importInviteCsv(
     const role = parseRole(roleCol === null ? "" : (row[roleCol] ?? ""));
     if (!account) errors.push(`第 ${line} 列學號「${(row[idCol] ?? "").trim()}」格式不正確`);
     else if (!role) errors.push(`第 ${line} 列角色「${(row[roleCol!] ?? "").trim()}」不正確（學生／助教）`);
+    else if (role === "ta" && !isTeacher(me)) errors.push(`第 ${line} 列是助教，${TA_BY_TEACHER}`);
     else if (!entries.has(account)) entries.set(account, { account, role });
   });
   if (errors.length) {
@@ -180,12 +187,22 @@ export async function removeMember(
   courseId: number,
   userId: number,
 ): Promise<DeleteResult> {
-  await requireStaff();
+  const me = await requireCourseManager(courseId);
   if (!Number.isInteger(courseId) || !Number.isInteger(userId)) return { error: "參數錯誤" };
 
-  await db
+  const teacher = isTeacher(me);
+  const removed = await db
     .delete(courseMembers)
-    .where(and(eq(courseMembers.courseId, courseId), eq(courseMembers.userId, userId)));
+    .where(
+      and(
+        eq(courseMembers.courseId, courseId),
+        eq(courseMembers.userId, userId),
+        // In the WHERE, so that someone made a TA meanwhile isn't removed either.
+        teacher ? undefined : eq(courseMembers.role, "student"),
+      ),
+    )
+    .returning({ userId: courseMembers.userId });
+  if (!teacher && removed.length === 0) return { error: `找不到這位學生（${TA_BY_TEACHER}）` };
 
   refresh();
   return undefined;
@@ -195,7 +212,7 @@ export async function removeMember(
 
 /** Create (or replace) the course invite link. The previous link stops working. */
 export async function generateJoinLink(courseId: number): Promise<DeleteResult> {
-  await requireStaff();
+  await requireCourseManager(courseId);
   if (!Number.isInteger(courseId)) return { error: "參數錯誤" };
 
   await db.update(courses).set({ joinToken: generateToken() }).where(eq(courses.id, courseId));
@@ -205,7 +222,7 @@ export async function generateJoinLink(courseId: number): Promise<DeleteResult> 
 
 /** Disable the invite link. Emails already sent stay valid until they expire. */
 export async function disableJoinLink(courseId: number): Promise<DeleteResult> {
-  await requireStaff();
+  await requireCourseManager(courseId);
   if (!Number.isInteger(courseId)) return { error: "參數錯誤" };
 
   await db.update(courses).set({ joinToken: null }).where(eq(courses.id, courseId));
@@ -215,12 +232,103 @@ export async function disableJoinLink(courseId: number): Promise<DeleteResult> {
 
 /** Remove a student ID from the invite list; any emailed link stops working. */
 export async function cancelInvitation(courseId: number, account: string): Promise<DeleteResult> {
-  await requireStaff();
+  const me = await requireCourseManager(courseId);
   if (!Number.isInteger(courseId) || typeof account !== "string") return { error: "參數錯誤" };
 
-  await db
+  const teacher = isTeacher(me);
+  const removed = await db
     .delete(courseInvitations)
-    .where(and(eq(courseInvitations.courseId, courseId), eq(courseInvitations.account, account)));
+    .where(
+      and(
+        eq(courseInvitations.courseId, courseId),
+        eq(courseInvitations.account, account),
+        teacher ? undefined : eq(courseInvitations.role, "student"),
+      ),
+    )
+    .returning({ account: courseInvitations.account });
+  if (!teacher && removed.length === 0) return { error: `找不到這筆學生邀請（${TA_BY_TEACHER}）` };
+  refresh();
+  return undefined;
+}
+
+// ── Who is a TA: teachers only ─────────────────────────────────────────────
+
+export type AssignTaState =
+  | { status: "error"; message: string; account: string }
+  | { status: "success"; message: string }
+  | undefined;
+
+/**
+ * Makes an existing account a TA of the course, without the mailbox round trip:
+ * for TAs without a student ID. Bound with the course id.
+ */
+export async function assignTa(courseId: number, _prev: AssignTaState, formData: FormData): Promise<AssignTaState> {
+  await requireTeacher();
+
+  const account = String(formData.get("account") ?? "").trim();
+  const fail = (message: string) => ({ status: "error" as const, message, account });
+  if (!Number.isInteger(courseId)) return fail("參數錯誤");
+  if (!account || account.length > 64 || account.includes("\0")) return fail("請輸入帳號");
+
+  let error: string | null;
+  try {
+    error = await db.transaction(async (tx) => {
+      // Invitation first, then user: the order of completeJoin.
+      await tx
+        .select({ account: courseInvitations.account })
+        .from(courseInvitations)
+        .where(and(eq(courseInvitations.courseId, courseId), eq(courseInvitations.account, account.toUpperCase())))
+        .for("update");
+      // Locked, as completeJoin decides by whether the account is a TA somewhere.
+      const [user] = await tx
+        .select({ id: users.id, account: users.account, identity: users.identity })
+        .from(users)
+        .where(sameAccount(account))
+        .for("no key update");
+      if (!user) return "沒有這個帳號。還沒註冊的人請用邀請名單，角色選「助教」";
+      if (user.identity === "teacher") return "教師本來就能管理所有課程，不必指派";
+      await tx
+        .insert(courseMembers)
+        .values({ courseId, userId: user.id, role: "ta" })
+        .onConflictDoUpdate({ target: [courseMembers.courseId, courseMembers.userId], set: { role: "ta" } });
+      await tx
+        .delete(courseInvitations)
+        .where(and(eq(courseInvitations.courseId, courseId), eq(courseInvitations.account, user.account.toUpperCase())));
+      return null;
+    });
+  } catch (err) {
+    if (isForeignKeyViolation(err)) return fail("課程不存在，可能已被刪除");
+    throw err;
+  }
+  if (error) return fail(error);
+
+  refresh();
+  return { status: "success", message: `已將「${account}」設為助教` };
+}
+
+/** Bound: `setMemberRole.bind(null, courseId, userId, role)`. */
+export async function setMemberRole(courseId: number, userId: number, role: "student" | "ta"): Promise<DeleteResult> {
+  await requireTeacher();
+  if (!Number.isInteger(courseId) || !Number.isInteger(userId) || (role !== "student" && role !== "ta")) {
+    return { error: "參數錯誤" };
+  }
+
+  const error = await db.transaction(async (tx) => {
+    const [user] = await tx
+      .select({ identity: users.identity })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("no key update");
+    if (role === "ta" && user?.identity === "teacher") return "教師本來就能管理所有課程，不必指派";
+    const changed = await tx
+      .update(courseMembers)
+      .set({ role })
+      .where(and(eq(courseMembers.courseId, courseId), eq(courseMembers.userId, userId)))
+      .returning({ userId: courseMembers.userId });
+    return changed.length ? null : "找不到這位成員";
+  });
+  if (error) return { error };
+
   refresh();
   return undefined;
 }

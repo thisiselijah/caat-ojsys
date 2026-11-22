@@ -5,7 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { WEB, buildWorker, freePort, onExit, startDatabase, startProxy, startWorker, tempDir, until, webRequire } from "./harness.mjs";
 
 const { encodeReply } = webRequire("next/dist/compiled/react-server-dom-turbopack/client.node");
@@ -161,4 +161,95 @@ test("staff can practise, without cooldown", async () => {
   const b = await submit(teacher, { assignmentId: null });
   assert.equal((await judged(a.submissionId)).verdict, "AC");
   assert.equal((await judged(b.submissionId)).verdict, "AC");
+});
+
+describe("function problems on the web", () => {
+  const starter = "class Solution {\npublic:\n    int STARTER_VISIBLE(int a, int b) {\n        return 0;\n    }\n};\n";
+  const driver = '#include "solution.cpp"\n// DRIVER_SECRET\nint main(){int a,b;cin>>a>>b;cout<<Solution().STARTER_VISIBLE(a,b);}\n';
+  const reference = starter.replace("return 0;", "return a + b; // REFERENCE_SECRET");
+  let fn, checkId, caseId;
+
+  async function action(who, name, args) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(tmp.dir, "web/.next/server/server-reference-manifest.json"), "utf8"));
+    const id = Object.entries(manifest.node).find(([, v]) => v.exportedName === name)[0];
+    const res = await fetch(`${base}/dashboard/problems/${fn}`, {
+      method: "POST",
+      body: await encodeReply(args),
+      redirect: "manual",
+      headers: { "Next-Action": id, Accept: "text/x-component", Origin: base, Cookie: who.cookie },
+    });
+    return res.text();
+  }
+
+  before(async () => {
+    fn = (await db.one(
+      `insert into problems (title, mode, starter_code, driver_code, reference_code, reference_language)
+       values ('fn', 'function', $1, $2, $3, 'cpp') returning id`,
+      [starter, driver, reference],
+    )).id;
+    await db.rows("insert into testcases (problem_id, position, input, output, is_sample) values ($1, 1, '1 2', '3', true), ($1, 2, '70000 7', null, true)", [fn]);
+    await db.rows("insert into assignment_problems (assignment_id, problem_id, position) values ($1, $2, 2)", [open, fn]);
+    caseId = (await db.one("select id from testcases where problem_id = $1 and output is null", [fn])).id;
+    await action(teacher, "saveWorkbench", [fn, {}, true]);
+    checkId = (await db.one("select id from submissions where problem_id = $1 and check_revision is not null", [fn])).id;
+    await judged(checkId);
+  });
+
+  test("students get the signature, never the driver, the reference or an unanswered case", async () => {
+    const html = await page(students, `/problems/${fn}`);
+    assert.ok(html.includes("STARTER_VISIBLE"));
+    assert.doesNotMatch(html, /DRIVER_SECRET|REFERENCE_SECRET|70000/);
+    assert.doesNotMatch(await page(students, `/dashboard/problems/${fn}`), /DRIVER_SECRET|REFERENCE_SECRET|70000/);
+  });
+
+  test("checks don't show up as submissions, not even for whoever ran them", async () => {
+    assert.deepEqual(JSON.parse(await page(teacher, `/api/submissions?problemId=${fn}`)), []);
+    assert.ok(!(await page(teacher, "/submissions")).includes(`/submissions/${checkId}`));
+    for (const who of [students, teacher]) {
+      assert.doesNotMatch(await page(who, `/submissions/${checkId}`), /REFERENCE_SECRET|70007/);
+    }
+  });
+
+  test("students can't call the workbench's actions", async () => {
+    const state = () =>
+      db.one(
+        `select (select to_jsonb(p) from problems p where p.id = $1) as problem,
+                (select jsonb_agg(t order by t.id) from testcases t where t.problem_id = $1) as cases,
+                (select count(*) from submissions where problem_id = $1) as submissions`,
+        [fn],
+      );
+    const before = await state();
+    const calls = [
+      ["saveWorkbench", [fn, { title: { from: "fn", to: "pwned" } }, true]],
+      ["acceptAnswers", [fn, checkId, [caseId]]],
+      ["loadCheckOutput", [fn, checkId, 2]],
+      ["loadTestcase", [fn, caseId]],
+      ["updateTestcase", [fn, caseId, "x", new FormData()]],
+    ];
+    for (const [name, args] of calls) {
+      assert.doesNotMatch(await action(students, name, args), /70000|70007|DRIVER_SECRET|REFERENCE_SECRET/, name);
+    }
+    assert.deepEqual(await state(), before);
+  });
+
+  test("a stale save is refused, field by field", async () => {
+    assert.match(await action(teacher, "saveWorkbench", [fn, { title: { from: "not what is stored", to: "x" } }, false]), /已被其他人修改/);
+    assert.equal((await db.one("select title from problems where id = $1", [fn])).title, "fn");
+    assert.match(await action(teacher, "saveWorkbench", [fn, { judgeRevision: { from: "1", to: "9" } }, false]), /參數錯誤/);
+  });
+
+  test("accepting the reference's output fills the answer and checks again", async () => {
+    await action(teacher, "acceptAnswers", [fn, checkId, [caseId]]);
+    assert.equal((await db.one("select output from testcases where id = $1", [caseId])).output, "70007");
+    const again = await judged((await db.one("select max(id) as id from submissions where problem_id = $1", [fn])).id);
+    assert.deepEqual([again.verdict, again.score], ["AC", 100]);
+    assert.match(await action(teacher, "acceptAnswers", [fn, checkId, [caseId]]), /重新驗證/);
+  });
+
+  test("a function is submitted and judged; a check in the queue doesn't count against it", async () => {
+    await db.rows("update submissions set verdict = 'AC' where user_id = $1 and verdict = 'JUDGING'", [students.userId]);
+    await skipCooldown();
+    const sent = await submit(students, { problemId: fn, code: reference });
+    assert.equal((await judged(sent.submissionId)).score, 100);
+  });
 });

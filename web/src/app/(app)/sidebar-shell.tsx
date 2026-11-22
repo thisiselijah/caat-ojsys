@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { logout } from "@/app/actions/auth";
+import { footerHeightClass } from "@/components/footer";
 import type { AssignmentKind, CourseRole } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
 
@@ -11,7 +12,7 @@ type SidebarCourse = {
   id: number;
   name: string;
   term: string;
-  role: CourseRole;
+  role: CourseRole | null; // null: a teacher, not a member
   assignments: { id: number; title: string; kind: AssignmentKind; status: AssignmentStatus }[];
 };
 
@@ -32,11 +33,13 @@ export function SidebarShell({
   account,
   identityLabel,
   staff,
+  allCourses,
   courses,
 }: {
   account: string;
   identityLabel: string;
   staff: boolean;
+  allCourses: boolean;
   courses: SidebarCourse[];
 }) {
   const pathname = usePathname();
@@ -124,14 +127,15 @@ export function SidebarShell({
         >
           {link("/courses", "總覽", { exact: true })}
 
-          <p className="mt-5 mb-1 px-2 text-xs font-medium text-zinc-400">我的課程</p>
+          <p className="mt-5 mb-1 px-2 text-xs font-medium text-zinc-400">{allCourses ? "所有課程" : "我的課程"}</p>
           {courses.length === 0 ? (
-            <p className="px-2 text-sm text-zinc-500">尚未加入任何課程</p>
+            <p className="px-2 text-sm text-zinc-500">{allCourses ? "還沒有任何課程" : "尚未加入任何課程"}</p>
           ) : (
             <ul className="flex flex-col gap-1">
               {courses.map((c) => (
                 <li key={c.id}>
-                  <details open className="group">
+                  {/* Teachers get every course ever: only the newest term starts unfolded. */}
+                  <details open={!allCourses || c.term === courses[0].term} className="group">
                     <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-900 [&::-webkit-details-marker]:hidden">
                       <svg
                         aria-hidden
@@ -146,7 +150,7 @@ export function SidebarShell({
                         />
                       </svg>
                       <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                      {roleBadge[c.role] && (
+                      {c.role && roleBadge[c.role] && (
                         <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">
                           {roleBadge[c.role]}
                         </span>
@@ -183,11 +187,12 @@ export function SidebarShell({
           {link("/submissions", "我的提交")}
           {link("/problems", "所有題目")}
           {staff && link("/dashboard", "管理後台")}
+          {link("/password", "修改密碼")}
         </nav>
 
         <div
           className={
-            "flex shrink-0 items-center gap-2 border-t border-zinc-200 p-3 text-sm dark:border-zinc-800 " +
+            `${footerHeightClass} flex shrink-0 items-center gap-2 border-t border-zinc-200 px-3 text-sm dark:border-zinc-800 ` +
             (collapsed ? "md:hidden" : "")
           }
         >

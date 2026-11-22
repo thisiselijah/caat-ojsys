@@ -2,9 +2,10 @@
 
 import { useActionState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { Select } from "@/components/select";
 import { createAccount } from "./actions";
 
-export function CreateAccountForm({ canCreateTeacher }: { canCreateTeacher: boolean }) {
+export function CreateAccountForm() {
   const [state, formAction, pending] = useActionState(createAccount, undefined);
   const prev = state?.status === "error" ? state : undefined;
 
@@ -40,15 +41,14 @@ export function CreateAccountForm({ canCreateTeacher }: { canCreateTeacher: bool
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
           身分
-          <select
+          <Select
             name="identity"
             defaultValue={prev?.identity ?? "student"}
-            className={fieldClass}
-          >
-            <option value="student">學生</option>
-            <option value="ta">助教</option>
-            {canCreateTeacher && <option value="teacher">教師</option>}
-          </select>
+            options={[
+              { value: "student", label: "學生" },
+              { value: "teacher", label: "教師" },
+            ]}
+          />
         </label>
         <button
           type="submit"
@@ -58,6 +58,9 @@ export function CreateAccountForm({ canCreateTeacher }: { canCreateTeacher: bool
           {pending ? "建立中…" : "建立"}
         </button>
       </div>
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        助教不是一種身分：先建立帳號，再到「課程管理 → 管理成員」指派。在這裡建立的帳號要忘記密碼時，由教師提供重設連結。
+      </p>
       {state && (
         <p
           role={state.status === "error" ? "alert" : "status"}

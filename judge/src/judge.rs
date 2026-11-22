@@ -1,10 +1,17 @@
 //! Judging one submission: compile once, run every test case, compare output.
+//!
+//! Function problems: what is submitted is solution.cpp, linked into the
+//! problem's hidden driver (main.cpp) by an #include. Students never get
+//! compiler output that could show the driver.
+//!
+//! A check is the same thing for the reference answer, so it proves exactly
+//! what students will get; it also keeps outputs for the staff to look at.
 
 use std::collections::HashMap;
 
 use anyhow::{Result, bail};
 
-use crate::db::{CaseResult, Job, Limits, Outcome, Testcase};
+use crate::db::{CaseResult, Job, Outcome, Problem, Testcase};
 use crate::gojudge::{Cmd, CopyIn, GoJudge, RunResult, StdFile};
 
 const ENV: &str = "PATH=/usr/bin:/bin";
@@ -12,6 +19,18 @@ const SEC: u64 = 1_000_000_000;
 const MB: u64 = 1 << 20;
 /// Compiler output kept for CE (characters).
 const MESSAGE_MAX_CHARS: usize = 8000;
+/// Force-included in function problems, so that neither side needs headers.
+const PRELUDE: &str = "#include <bits/stdc++.h>\nusing namespace std;\n";
+/// Same limit as a test case in the web app.
+const ANSWER_MAX: usize = 3 << 20;
+/// Outputs kept by one check, in total.
+const CHECK_OUTPUT_MAX: usize = 32 << 20;
+/// Of a wrong output or of stderr, for a check (characters).
+const PREVIEW_MAX_CHARS: usize = 4000;
+
+const MISMATCH: &str =
+    "無法和本題的評測程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
+const UNVERIFIED: &str = "此題的評測程式無法使用或尚未通過驗證，請聯絡助教";
 
 /// Judges `job`. `Err` means the judging system failed (go-judge unreachable,
 /// hung, or an internal sandbox error): never the student's fault, the caller
@@ -23,65 +42,57 @@ pub async fn judge(
     gj: &GoJudge,
     base: &str,
     job: &Job,
-    limits: &Limits,
+    problem: &Problem,
     cases: &[Testcase],
 ) -> Result<Outcome> {
     if job.language != "cpp" {
         return Ok(system_error(format!("不支援的語言：{}", job.language)));
     }
-    if cases.is_empty() {
+    // A check still compiles, to prove the signature before there is test data.
+    if cases.is_empty() && !job.is_check {
         return Ok(system_error("此題目還沒有測資".into()));
+    }
+    let driver = if problem.mode == "function" {
+        match problem.driver_code.as_deref() {
+            Some(driver) => Some(driver),
+            None => return Ok(system_error(UNVERIFIED.into())),
+        }
+    } else {
+        None
+    };
+
+    // What students start from must fit the driver, not just the reference.
+    if let (true, Some(driver)) = (job.is_check, driver) {
+        let starter = problem.starter_code.as_deref().unwrap_or_default();
+        let r = gj
+            .run(
+                base,
+                compiler(Build::SyntaxWithDriver {
+                    solution: starter,
+                    driver,
+                }),
+            )
+            .await?;
+        if !r.exited_ok() {
+            if !r.is_program_failure() {
+                bail!("checking the starter: {} {}", r.status, r.error);
+            }
+            return Ok(compile_error(
+                &r,
+                Some("學生起始碼和評測 main 無法一起編譯："),
+            ));
+        }
     }
 
     // ── Compile ───────────────────────────────────────────────────────────
-    let compiled = gj
-        .run(
-            base,
-            Cmd {
-                args: [
-                    "/usr/bin/g++",
-                    "-O2",
-                    "-std=gnu++20",
-                    "-pipe",
-                    "-DONLINE_JUDGE",
-                    "-o",
-                    "main",
-                    "main.cpp",
-                ]
-                .map(String::from)
-                .to_vec(),
-                env: vec![ENV.into()],
-                files: [
-                    StdFile::Content {
-                        content: String::new(),
-                    },
-                    StdFile::Collector {
-                        name: "stdout",
-                        max: 64 * 1024,
-                        pipe: true,
-                    },
-                    StdFile::Collector {
-                        name: "stderr",
-                        max: 64 * 1024,
-                        pipe: true,
-                    },
-                ],
-                cpu_limit: 10 * SEC,
-                clock_limit: 30 * SEC,
-                memory_limit: 1024 * MB,
-                stack_limit: 256 * MB,
-                proc_limit: 50,
-                copy_in: HashMap::from([(
-                    "main.cpp".into(),
-                    CopyIn::Content {
-                        content: job.code.clone(),
-                    },
-                )]),
-                copy_out: vec!["stdout", "stderr"],
-                copy_out_cached: vec!["main"],
-            },
-        )
-        .await?;
+    let build = match driver {
+        Some(driver) => Build::WithDriver {
+            solution: &job.code,
+            driver,
+        },
+        None => Build::Program(&job.code),
+    };
+    let compiled = gj.run(base, compiler(build)).await?;
 
     let exe = compiled.file_ids.get("main").map(|id| CachedExe {
         gj: gj.clone(),
@@ -92,14 +103,143 @@ pub async fn judge(
     // overflowing the stderr collector must not turn into a CE.
     let exe = match exe {
         Some(exe) if compiled.exited_ok() => exe,
-        _ if compiled.is_program_failure() => return Ok(compile_error(&compiled)),
+        _ if compiled.is_program_failure() => {
+            return if driver.is_some() && !job.is_check {
+                explain_to_student(gj, base, &job.code, problem.verified).await
+            } else {
+                Ok(compile_error(&compiled, None))
+            };
+        }
         _ => bail!("compiling: {} {}", compiled.status, compiled.error),
     };
 
+    if cases.is_empty() {
+        return Ok(system_error("編譯成功，但還沒有測資".into()));
+    }
+
     // ── Run each test case ────────────────────────────────────────────────
     Ok(aggregate(
-        run_cases(gj, base, &exe.id, limits, cases).await?,
+        run_cases(gj, base, &exe.id, problem, cases, job.is_check).await?,
     ))
+}
+
+#[derive(Clone, Copy)]
+enum Build<'a> {
+    Program(&'a str),
+    WithDriver {
+        solution: &'a str,
+        driver: &'a str,
+    },
+    SyntaxWithDriver {
+        solution: &'a str,
+        driver: &'a str,
+    },
+    /// The driver isn't even in the sandbox: safe to show to whoever wrote the code.
+    SyntaxAlone(&'a str),
+}
+
+fn compiler(build: Build) -> Cmd {
+    let mut args = vec![
+        "/usr/bin/g++",
+        "-O2",
+        "-std=gnu++20",
+        "-pipe",
+        "-DONLINE_JUDGE",
+    ];
+    if !matches!(build, Build::Program(_)) {
+        args.extend(["-include", "prelude.h"]);
+    }
+    let (sources, output): (Vec<(&str, &str)>, bool) = match build {
+        Build::Program(code) => (vec![("main.cpp", code)], true),
+        Build::WithDriver { solution, driver } => {
+            (vec![("main.cpp", driver), ("solution.cpp", solution)], true)
+        }
+        Build::SyntaxWithDriver { solution, driver } => (
+            vec![("main.cpp", driver), ("solution.cpp", solution)],
+            false,
+        ),
+        Build::SyntaxAlone(code) => (vec![("solution.cpp", code)], false),
+    };
+    if output {
+        args.extend(["-o", "main"]);
+    } else {
+        args.push("-fsyntax-only");
+    }
+    args.push(sources[0].0);
+
+    let mut copy_in: HashMap<String, CopyIn> = sources
+        .iter()
+        .map(|&(name, content)| {
+            let content = content.to_string();
+            (name.to_string(), CopyIn::Content { content })
+        })
+        .collect();
+    if !matches!(build, Build::Program(_)) {
+        let content = PRELUDE.to_string();
+        copy_in.insert("prelude.h".into(), CopyIn::Content { content });
+    }
+
+    Cmd {
+        args: args.into_iter().map(String::from).collect(),
+        env: vec![ENV.into()],
+        files: [
+            StdFile::Content {
+                content: String::new(),
+            },
+            StdFile::Collector {
+                name: "stdout",
+                max: 64 * 1024,
+                pipe: true,
+            },
+            StdFile::Collector {
+                name: "stderr",
+                max: 64 * 1024,
+                pipe: true,
+            },
+        ],
+        cpu_limit: 10 * SEC,
+        clock_limit: 30 * SEC,
+        memory_limit: 1024 * MB,
+        stack_limit: 256 * MB,
+        proc_limit: 50,
+        copy_in,
+        copy_out: vec!["stdout", "stderr"],
+        copy_out_cached: if output { vec!["main"] } else { vec![] },
+    }
+}
+
+/// A function solution didn't build with the driver. The compiler's output
+/// from that build quotes the driver, so the solution is compiled on its own.
+async fn explain_to_student(
+    gj: &GoJudge,
+    base: &str,
+    code: &str,
+    verified: bool,
+) -> Result<Outcome> {
+    let alone = gj.run(base, compiler(Build::SyntaxAlone(code))).await?;
+    if !alone.exited_ok() {
+        if !alone.is_program_failure() {
+            bail!(
+                "compiling the solution alone: {} {}",
+                alone.status,
+                alone.error
+            );
+        }
+        return Ok(compile_error(&alone, None));
+    }
+    // Fine on its own. The student's fault only if the driver is known to work.
+    Ok(if verified {
+        Outcome {
+            verdict: "CE",
+            score: Some(0),
+            time_ms: None,
+            memory_kb: None,
+            message: Some(MISMATCH.into()),
+            cases: vec![],
+        }
+    } else {
+        system_error(UNVERIFIED.into())
+    })
 }
 
 /// The compiled program in go-judge's file store; freed on drop, so also when
@@ -121,7 +261,7 @@ impl Drop for CachedExe {
     }
 }
 
-fn compile_error(compiled: &RunResult) -> Outcome {
+fn compile_error(compiled: &RunResult, heading: Option<&str>) -> Outcome {
     let output = |name: &str| compiled.files.get(name).cloned().unwrap_or_default();
     let mut out = output("stderr");
     if out.trim().is_empty() {
@@ -131,6 +271,9 @@ fn compile_error(compiled: &RunResult) -> Outcome {
         out = format!("編譯逾時（超過 10 秒）\n{out}");
     } else if out.trim().is_empty() {
         out = format!("{} {}", compiled.status, compiled.error);
+    }
+    if let Some(heading) = heading {
+        out = format!("{heading}\n{out}");
     }
     Outcome {
         verdict: "CE",
@@ -147,16 +290,22 @@ async fn run_cases(
     gj: &GoJudge,
     base: &str,
     exe: &str,
-    limits: &Limits,
+    problem: &Problem,
     cases: &[Testcase],
+    is_check: bool,
 ) -> Result<Vec<CaseResult>> {
-    let cpu = limits.time_limit_ms as u64 * 1_000_000;
-    let memory = limits.memory_limit_kb as u64 * 1024;
+    let cpu = problem.time_limit_ms as u64 * 1_000_000;
+    let memory = problem.memory_limit_kb as u64 * 1024;
     let mut results = Vec::with_capacity(cases.len());
+    let mut room = CHECK_OUTPUT_MAX;
 
     for case in cases {
         // Generous enough for correct output, small enough to stop runaway printing.
-        let stdout_max = (case.output.len() as u64 * 2 + MB).min(64 * MB);
+        // Without an answer, whatever can still become one.
+        let stdout_max = match &case.output {
+            Some(expected) => (expected.len() as u64 * 2 + MB).min(64 * MB),
+            None => ANSWER_MAX as u64,
+        };
         let r = gj
             .run(
                 base,
@@ -190,56 +339,98 @@ async fn run_cases(
                             file_id: exe.into(),
                         },
                     )]),
-                    copy_out: vec!["stdout"],
+                    copy_out: if is_check {
+                        vec!["stdout", "stderr"]
+                    } else {
+                        vec!["stdout"]
+                    },
                     copy_out_cached: vec![],
                 },
             )
             .await?;
 
-        let verdict = case_verdict(&r, &case.output)?;
+        let verdict = case_verdict(&r, case.output.as_deref())?;
+        let (actual_output, stderr) = if is_check {
+            for_staff(&r, verdict, case.output.is_some(), &mut room)
+        } else {
+            (None, None)
+        };
         results.push(CaseResult {
             testcase_id: case.id,
             verdict,
             time_ms: (r.time / 1_000_000) as i32,
             memory_kb: (r.memory / 1024) as i32,
+            actual_output,
+            stderr,
         });
     }
     Ok(results)
 }
 
-fn case_verdict(r: &RunResult, expected: &str) -> Result<&'static str> {
+/// What a check keeps of one case: (output, stderr).
+fn for_staff(
+    r: &RunResult,
+    verdict: Option<&str>,
+    has_answer: bool,
+    room: &mut usize,
+) -> (Option<String>, Option<String>) {
+    if verdict == Some("AC") {
+        return (None, None);
+    }
+    let get = |name: &str| r.files.get(name).map(String::as_str).unwrap_or_default();
+    let preview = |s: &str| truncate(&s.replace('\0', "␀"), PREVIEW_MAX_CHARS);
+    let out = get("stdout");
+    let stderr = Some(get("stderr")).filter(|s| !s.is_empty()).map(preview);
+
+    let actual = if has_answer || verdict.is_some() {
+        Some(preview(out))
+    } else if out.contains('\0') || out.len() > ANSWER_MAX.min(*room) {
+        // Can't become an answer, and half an answer would be worse than none.
+        None
+    } else {
+        *room -= out.len();
+        Some(out.to_string())
+    };
+    (actual, stderr)
+}
+
+/// Ok(None): ran fine, nothing to compare with.
+fn case_verdict(r: &RunResult, expected: Option<&str>) -> Result<Option<&'static str>> {
     // Checked first: past the limit the program keeps running (and usually
     // times out); the oversized output is the real problem, so report that.
     if r.overflowed("stdout") {
-        return Ok("OLE");
+        return Ok(Some("OLE"));
     }
     if r.exited_ok() {
         let stdout = r.files.get("stdout").map(String::as_str).unwrap_or("");
-        return Ok(if same_output(stdout, expected) {
-            "AC"
-        } else {
-            "WA"
-        });
+        return Ok(expected.map(|expected| {
+            if same_output(stdout, expected) {
+                "AC"
+            } else {
+                "WA"
+            }
+        }));
     }
     if !r.is_program_failure() {
         bail!("running a test case: {} {}", r.status, r.error);
     }
-    Ok(match r.status.as_str() {
+    Ok(Some(match r.status.as_str() {
         "Time Limit Exceeded" => "TLE",
         "Memory Limit Exceeded" => "MLE",
         "Output Limit Exceeded" => "OLE",
         _ => "RE",
-    })
+    }))
 }
 
 /// Overall verdict = AC if every case passed, else the first failing case's
 /// verdict. Score = share of passed cases (0–100). Time / memory = maxima.
 pub fn aggregate(cases: Vec<CaseResult>) -> Outcome {
     let total = cases.len().max(1);
-    let passed = cases.iter().filter(|c| c.verdict == "AC").count();
+    // A case without an answer isn't a failure, but doesn't count as passed.
+    let passed = cases.iter().filter(|c| c.verdict == Some("AC")).count();
     let verdict = cases
         .iter()
-        .map(|c| c.verdict)
+        .filter_map(|c| c.verdict)
         .find(|&v| v != "AC")
         .unwrap_or("AC");
     Outcome {
@@ -293,9 +484,11 @@ mod tests {
     fn case(verdict: &'static str, time_ms: i32) -> CaseResult {
         CaseResult {
             testcase_id: 1,
-            verdict,
+            verdict: Some(verdict),
             time_ms,
             memory_kb: 100,
+            actual_output: None,
+            stderr: None,
         }
     }
 
@@ -344,7 +537,7 @@ mod tests {
 
     #[test]
     fn only_stdout_overflow_is_ole() {
-        let v = |r: RunResult| case_verdict(&r, "3").unwrap();
+        let v = |r: RunResult| case_verdict(&r, Some("3")).unwrap().unwrap();
         let ole = "Output Limit Exceeded";
         assert_eq!(v(ran(ole, 0, "3", &["stderr"])), "AC");
         assert_eq!(v(ran(ole, 0, "4", &["stderr"])), "WA");
@@ -363,10 +556,40 @@ mod tests {
     fn sandbox_failures_are_errors_not_verdicts() {
         for status in ["Internal Error", "File Error", "Invalid", "Something New"] {
             assert!(
-                case_verdict(&ran(status, 0, "3", &[]), "3").is_err(),
+                case_verdict(&ran(status, 0, "3", &[]), Some("3")).is_err(),
                 "{status}"
             );
         }
+    }
+
+    #[test]
+    fn a_case_without_an_answer_never_makes_a_check_pass() {
+        let mut open = case("AC", 1);
+        open.verdict = None;
+        let o = aggregate(vec![case("AC", 1), open]);
+        assert_eq!((o.verdict, o.score), ("AC", Some(50)));
+        let ok = ran("Accepted", 0, "3", &[]);
+        assert_eq!(case_verdict(&ok, None).unwrap(), None);
+    }
+
+    #[test]
+    fn the_student_visible_build_has_no_driver() {
+        let cmd = compiler(Build::SyntaxAlone("int f();"));
+        let mut files: Vec<_> = cmd.copy_in.keys().cloned().collect();
+        files.sort();
+        assert_eq!(files, ["prelude.h", "solution.cpp"]);
+    }
+
+    #[test]
+    fn check_outputs_are_whole_or_absent() {
+        let mut room = 5;
+        let keep = |out: &str, room: &mut usize| {
+            for_staff(&ran("Accepted", 0, out, &[]), None, false, room).0
+        };
+        assert_eq!(keep("1234", &mut room).as_deref(), Some("1234"));
+        assert_eq!(keep("12", &mut room), None);
+        assert_eq!(keep("\0", &mut room), None);
+        assert_eq!(keep("", &mut room).as_deref(), Some(""));
     }
 
     #[test]

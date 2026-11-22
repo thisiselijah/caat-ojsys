@@ -3,6 +3,8 @@ import { Suspense } from "react";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
+import { sameAccount } from "@/lib/accounts";
+import { claimsAccount } from "@/lib/join";
 import { hashToken } from "@/lib/tokens";
 import { completeJoin } from "../../actions";
 import { JoinCard } from "../../join-card";
@@ -47,9 +49,9 @@ async function Verify({ params }: { params: Promise<{ token: string }> }) {
   }
 
   const [user] = await db
-    .select({ id: users.id })
+    .select({ id: users.id, identity: users.identity, emailVerified: users.emailVerified })
     .from(users)
-    .where(eq(users.account, invite.account))
+    .where(sameAccount(invite.account))
     .limit(1);
 
   const [alreadyMember] = user
@@ -60,6 +62,14 @@ async function Verify({ params }: { params: Promise<{ token: string }> }) {
         .limit(1)
     : [];
 
+  const mode = !user
+    ? "register"
+    : (await claimsAccount(db, user))
+      ? "claim"
+      : alreadyMember
+        ? "already-member"
+        : "join";
+
   return (
     <>
       <p className="mb-1 text-sm text-zinc-500 dark:text-zinc-400">加入課程</p>
@@ -67,7 +77,7 @@ async function Verify({ params }: { params: Promise<{ token: string }> }) {
       <p className="mb-6 text-sm text-zinc-500 dark:text-zinc-400">學號 {invite.account}</p>
       <CompleteJoinForm
         action={completeJoin.bind(null, token)}
-        mode={!user ? "register" : alreadyMember ? "already-member" : "join"}
+        mode={mode}
       />
     </>
   );

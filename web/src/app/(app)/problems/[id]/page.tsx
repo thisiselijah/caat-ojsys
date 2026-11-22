@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import { getCurrentUser, isStaff } from "@/lib/auth";
 import { getVisibleProblem } from "@/lib/problems";
 import { getSubmitTargets } from "@/lib/submissions";
-import { Markdown } from "@/components/markdown";
+import { ProblemStatement } from "@/components/problem-statement";
+import { studentTemplate } from "@/lib/problem-templates";
 import { UsageList } from "../usage-list";
 import { CodeEditor } from "./code-editor";
 
@@ -48,59 +49,23 @@ async function Problem({
     <div className="@container mx-auto w-full max-w-[1600px]">
       <div className="flex flex-col gap-8 @4xl:grid @4xl:grid-cols-2 @4xl:gap-6">
         <article className="flex min-w-0 flex-col gap-6 @4xl:h-[calc(100dvh-5rem)] @4xl:overflow-y-auto @4xl:pr-3">
-          <header className="flex flex-col gap-3 border-b border-zinc-200 pb-5 dark:border-zinc-800">
-            <p className="text-sm tabular-nums text-zinc-500">#{problem.id}</p>
-            <h1 className="text-3xl font-semibold tracking-tight">{problem.title}</h1>
-            <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-              <div className="flex gap-2">
-                <dt className="text-zinc-500">時間限制</dt>
-                <dd className="tabular-nums">{problem.timeLimitMs} ms</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="text-zinc-500">記憶體限制</dt>
-                <dd className="tabular-nums">{problem.memoryLimitKb / 1024} MB</dd>
-              </div>
-            </dl>
-            {problem.usages.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-zinc-500">出現於</span>
-                <UsageList usages={problem.usages} />
-              </div>
-            )}
-          </header>
+          <ProblemStatement
+            problem={{ ...problem, memoryLimitMb: problem.memoryLimitKb / 1024 }}
+            meta={
+              problem.usages.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-zinc-500">出現於</span>
+                  <UsageList usages={problem.usages} />
+                </div>
+              )
+            }
+          />
 
-          {problem.description ? (
-            <Markdown>{problem.description}</Markdown>
-          ) : (
-            <p className="text-zinc-500">（此題尚未填寫敘述）</p>
-          )}
-
-          {problem.samples.map((s, i) => (
-            <section key={s.id} className="flex flex-col gap-2">
-              <h2 className="font-medium">範例 {i + 1}</h2>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {(
-                  [
-                    ["輸入", s.input],
-                    ["輸出", s.output],
-                  ] as const
-                ).map(([label, text]) => (
-                  <div key={label} className="flex min-w-0 flex-col gap-1">
-                    <span className="text-xs text-zinc-500">{label}</span>
-                    <pre className="max-h-64 overflow-auto rounded-md bg-zinc-100 p-3 font-mono text-xs whitespace-pre dark:bg-zinc-900">
-                      {text}
-                    </pre>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))}
-
-          {isStaff(user.identity) && (
+          {isStaff(user) && (
             <p className="border-t border-zinc-200 pt-4 text-xs text-zinc-500 dark:border-zinc-800">
               題目內容可在
-              <Link href="/dashboard/problems" className="mx-1 font-medium underline underline-offset-4">
-                題目管理
+              <Link href={`/dashboard/problems/${problem.id}`} className="mx-1 font-medium underline underline-offset-4">
+                題目工作台
               </Link>
               維護。
             </p>
@@ -109,7 +74,12 @@ async function Problem({
 
         <section aria-label="程式碼" className="flex min-w-0 flex-col @4xl:h-[calc(100dvh-5rem)]">
           <CodeEditor
+            // Another kind of problem, another draft and template.
+            key={problem.mode}
             problemId={problem.id}
+            mode={problem.mode}
+            sampleCount={problem.samples.length}
+            template={studentTemplate(problem.mode, problem.starterCode)}
             targets={targets}
             practice={practice}
             defaultAssignmentId={Number.isInteger(a) ? a : null}

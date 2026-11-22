@@ -1,5 +1,4 @@
 import "server-only";
-import { cacheLife, cacheTag } from "next/cache";
 import { db } from "@/db";
 import { systemSettings } from "@/db/schema";
 
@@ -27,18 +26,16 @@ export const settingKeys = [
 export type SettingKey = (typeof settingKeys)[number];
 export type Settings = Partial<Record<SettingKey, string>>;
 
-export const SETTINGS_TAG = "system-settings";
-
 function isSettingKey(key: string): key is SettingKey {
   return (settingKeys as readonly string[]).includes(key);
 }
 
-/** Values saved in the DB (overrides only). Cached until a save calls updateTag(SETTINGS_TAG). */
+/**
+ * Values saved in the DB (overrides only), the SMTP password among them.
+ * Never "use cache" here: Next.js makes such a function callable over HTTP by its
+ * id, with no session check, and it would hand all of this out.
+ */
 export async function getSettingOverrides(): Promise<Settings> {
-  "use cache";
-  cacheLife("max");
-  cacheTag(SETTINGS_TAG);
-
   const rows = await db.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings);
   return Object.fromEntries(rows.filter((r) => isSettingKey(r.key)).map((r) => [r.key, r.value]));
 }

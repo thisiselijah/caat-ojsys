@@ -26,13 +26,16 @@ async function HomeMenu() {
     return <TuiLogin />;
   }
 
-  const items: TuiMenuItem[] = isStaff(user.identity)
+  const items: TuiMenuItem[] = isStaff(user)
     ? [
         { label: "管理後台", href: "/dashboard" },
+        { label: "課程", href: "/courses" },
+        { label: "修改密碼", href: "/password" },
         { label: "登出", action: logout },
       ]
     : [
         { label: "課程", href: "/courses" },
+        { label: "修改密碼", href: "/password" },
         { label: "登出", action: logout },
       ];
 

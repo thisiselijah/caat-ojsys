@@ -5,9 +5,13 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isUniqueViolation } from "@/db/errors";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
+import { sameAccount } from "@/lib/accounts";
+import { claimsAccount } from "@/lib/join";
 import { appUrl, sendMail } from "@/lib/mail";
 import { hashPassword } from "@/lib/password";
+import { newPasswordError } from "@/lib/password-rules";
 import { createSession } from "@/lib/session";
+import { setPassword } from "@/lib/set-password";
 import { getSettings } from "@/lib/settings";
 import { normalizeStudentId, studentEmail } from "@/lib/students";
 import { generateToken, hashToken } from "@/lib/tokens";
@@ -111,77 +115,83 @@ function escapeHtml(s: string): string {
 
 export type CompleteJoinState = { status: "error"; message: string } | undefined;
 
-/** Bound with the emailed token: `completeJoin.bind(null, token)`. */
+/**
+ * Bound with the emailed token: `completeJoin.bind(null, token)`.
+ * - no account yet: registers it;
+ * - an account someone made for the student: they set its password (claimsAccount);
+ * - otherwise: only joins.
+ */
 export async function completeJoin(
   token: string,
   _prev: CompleteJoinState,
   formData: FormData,
 ): Promise<CompleteJoinState> {
-  if (typeof token !== "string" || !token) return { status: "error", message: "驗證連結無效" };
+  const fail = (message: string) => ({ status: "error" as const, message });
+  if (typeof token !== "string" || !token) return fail("驗證連結無效");
 
-  const [invite] = await db
-    .select({
-      courseId: courseInvitations.courseId,
-      account: courseInvitations.account,
-      role: courseInvitations.role,
-    })
-    .from(courseInvitations)
-    .where(and(eq(courseInvitations.tokenHash, hashToken(token)), gt(courseInvitations.expiresAt, sql`now()`)))
-    .limit(1);
-  if (!invite) {
-    return { status: "error", message: "驗證連結無效或已過期，請重新從課程邀請連結申請" };
-  }
+  const valid = and(eq(courseInvitations.tokenHash, hashToken(token)), gt(courseInvitations.expiresAt, sql`now()`));
+  const expired = "驗證連結無效或已過期，請重新從課程邀請連結申請";
+  const [invite] = await db.select({ account: courseInvitations.account }).from(courseInvitations).where(valid).limit(1);
+  if (!invite) return fail(expired);
 
-  const [existing] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.account, invite.account))
-    .limit(1);
+  const userColumns = { id: users.id, identity: users.identity, emailVerified: users.emailVerified };
+  const [existing] = await db.select(userColumns).from(users).where(sameAccount(invite.account)).limit(1);
 
-  // New account: validate the password before touching the DB.
+  // A new or claimed account: validate the password before touching the DB.
   let passwordHash: string | undefined;
-  if (!existing) {
+  if (!existing || (await claimsAccount(db, existing))) {
     const password = String(formData.get("password") ?? "");
-    const confirm = String(formData.get("confirm") ?? "");
-    if (password.length < 8 || password.length > 256) {
-      return { status: "error", message: "密碼長度需為 8–256 字元" };
-    }
-    if (password !== confirm) return { status: "error", message: "兩次輸入的密碼不一致" };
+    const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""));
+    if (invalid) return fail(invalid);
     passwordHash = await hashPassword(password);
   }
 
-  let newUserId: number | undefined;
+  let result: { error: string } | { session: { id: number; sessionVersion: number } | null; asTa: boolean };
   try {
-    await db.transaction(async (tx) => {
-      let userId = existing?.id;
-      if (!userId) {
-        const [created] = await tx
+    result = await db.transaction(async (tx) => {
+      // Locked, then used up: a link works once, and cancelling it first wins.
+      const [claimed] = await tx
+        .select({ courseId: courseInvitations.courseId, account: courseInvitations.account, role: courseInvitations.role })
+        .from(courseInvitations)
+        .where(valid)
+        .for("update");
+      if (!claimed) return { error: expired };
+
+      const [user] = await tx.select(userColumns).from(users).where(sameAccount(claimed.account)).for("no key update");
+      // Decided again under the lock: it may have changed since the form was shown.
+      const needsPassword = !user || (await claimsAccount(tx, user));
+      if (needsPassword && !passwordHash) return { error: "帳號狀態剛變更，請重新整理頁面後再試一次" };
+
+      let session: { id: number; sessionVersion: number } | null = null;
+      if (!user) {
+        [session] = await tx
           .insert(users)
-          .values({ account: invite.account, password: passwordHash!, identity: "student" })
-          .returning({ id: users.id });
-        userId = newUserId = created.id;
+          .values({ account: claimed.account, password: passwordHash!, identity: "student", emailVerified: true })
+          .returning({ id: users.id, sessionVersion: users.sessionVersion });
+      } else if (needsPassword) {
+        session = await setPassword(tx, user.id, passwordHash!);
+        await tx.update(users).set({ emailVerified: true }).where(eq(users.id, user.id));
       }
+
       await tx
         .insert(courseMembers)
-        .values({ courseId: invite.courseId, userId, role: invite.role })
+        .values({ courseId: claimed.courseId, userId: user?.id ?? session!.id, role: claimed.role })
         .onConflictDoNothing(); // already a member: nothing to do
       await tx
         .delete(courseInvitations)
-        .where(
-          and(eq(courseInvitations.courseId, invite.courseId), eq(courseInvitations.account, invite.account)),
-        );
+        .where(and(eq(courseInvitations.courseId, claimed.courseId), eq(courseInvitations.account, claimed.account)));
+      return { session, asTa: claimed.role === "ta" };
     });
   } catch (err) {
     // Someone registered this account between the check and the insert.
-    if (isUniqueViolation(err)) {
-      return { status: "error", message: "此學號剛完成註冊，請重新整理頁面後再試一次" };
-    }
+    if (isUniqueViolation(err)) return fail("此學號剛完成註冊，請重新整理頁面後再試一次");
     throw err;
   }
+  if ("error" in result) return fail(result.error);
 
-  if (newUserId) {
-    await createSession(newUserId); // just proved the mailbox and set a password
-    redirect("/courses"); // new accounts are always students
+  if (result.session) {
+    await createSession(result.session); // just proved the mailbox and set a password
+    redirect(result.asTa ? "/" : "/courses");
   }
   // Existing accounts still log in with their own password.
   redirect("/?joined=1");

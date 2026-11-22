@@ -1,20 +1,20 @@
 import "server-only";
-import { and, asc, desc, eq, exists, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, assignments, courseMembers, courses, problems, testcases, type Identity } from "@/db/schema";
-import { isStaff } from "@/lib/auth";
+import { assignmentProblems, assignments, courseMembers, courses, problems, testcases } from "@/db/schema";
+import { isStaff, type CurrentUser } from "@/lib/auth";
 
-type Viewer = { id: number; identity: Identity };
+type Viewer = CurrentUser;
 
 /**
  * Who can see a problem:
- * - teachers / TAs: every problem in the bank;
+ * - teachers, and TAs of any course: every problem (the bank is shared);
  * - students: problems in an assignment of a course they belong to, once
  *   that assignment has started (so exam problems don't leak early).
  * Returns undefined (no filter) for staff.
  */
 function visibleTo(viewer: Viewer): SQL | undefined {
-  if (isStaff(viewer.identity)) return undefined;
+  if (isStaff(viewer)) return undefined;
   return exists(
     db
       .select({ one: sql`1` })
@@ -47,7 +47,7 @@ export type ProblemUsage = {
 async function usagesOf(viewer: Viewer, problemIds: number[]): Promise<ProblemUsage[]> {
   if (problemIds.length === 0) return [];
   const conditions = [inArray(assignmentProblems.problemId, problemIds)];
-  if (!isStaff(viewer.identity)) {
+  if (!isStaff(viewer)) {
     conditions.push(
       lte(assignments.startsAt, sql`now()`),
       exists(
@@ -91,16 +91,17 @@ export async function listVisibleProblems(viewer: Viewer) {
 /** One problem if the viewer may open it, else null (callers show 404 either way). */
 export async function getVisibleProblem(viewer: Viewer, problemId: number) {
   const [problem] = await db
-    .select({ ...listColumns, description: problems.description })
+    // Never the driver or the reference: students get this object.
+    .select({ ...listColumns, description: problems.description, mode: problems.mode, starterCode: problems.starterCode })
     .from(problems)
     .where(and(eq(problems.id, problemId), visibleTo(viewer)))
     .limit(1);
   if (!problem) return null;
   // Only sample cases are ever sent to the page; hidden test data stays on the server.
   const samples = await db
-    .select({ id: testcases.id, input: testcases.input, output: testcases.output })
+    .select({ id: testcases.id, input: testcases.input, output: sql<string>`${testcases.output}` })
     .from(testcases)
-    .where(and(eq(testcases.problemId, problem.id), eq(testcases.isSample, true)))
+    .where(and(eq(testcases.problemId, problem.id), eq(testcases.isSample, true), isNotNull(testcases.output)))
     .orderBy(asc(testcases.position), asc(testcases.id));
   return { ...problem, samples, usages: await usagesOf(viewer, [problem.id]) };
 }

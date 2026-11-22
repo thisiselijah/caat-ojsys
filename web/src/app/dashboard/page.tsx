@@ -1,6 +1,16 @@
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import { isTeacher, requireStaff } from "@/lib/auth";
 
-// /dashboard opens the first tab.
 export default function DashboardPage() {
-  redirect("/dashboard/accounts");
+  return (
+    <Suspense>
+      <FirstTab />
+    </Suspense>
+  );
+}
+
+// /dashboard opens the first tab the user has.
+async function FirstTab(): Promise<null> {
+  redirect(isTeacher(await requireStaff()) ? "/dashboard/accounts" : "/dashboard/courses");
 }

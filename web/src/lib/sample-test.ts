@@ -1,0 +1,160 @@
+import "server-only";
+import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, type Cmd, type RunResult } from "@/lib/go-judge";
+import type { SampleVerdict, TestResult } from "@/lib/test-run";
+
+// 測試: is the code right on the samples? Time isn't judged, nothing is stored and the
+// queue isn't involved.
+//
+// Compiling and comparing must come out as when submitting, so this mirrors
+// judge/src/judge.rs; e2e/test-run.test.mjs runs the same programs through both.
+
+const ENV = "PATH=/usr/bin:/bin";
+const SEC = 1e9;
+const MB = 1 << 20;
+const PRELUDE = "#include <bits/stdc++.h>\nusing namespace std;\n";
+const MESSAGE_MAX_CHARS = 8000;
+// Not the problem's time limit: only what ends a program that never would. As long as
+// the longest time limit a problem can have (dashboard/problems/constants.ts).
+const SAFETY_CPU_SECONDS = 10;
+const SAFETY_CLOCK_SECONDS = 15;
+/** Once this has passed the remaining samples are skipped. */
+const TOTAL_BUDGET_MS = 20_000;
+
+const MISMATCH = "無法和本題的評測程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
+const UNVERIFIED = "此題的評測程式無法使用或尚未通過驗證，請聯絡助教";
+
+export type TestProblem = {
+  memoryLimitKb: number;
+  /** Function problems: the hidden main. null: a whole program. */
+  driver: string | null;
+  /** The reference passed at the current revision, so a failed link is the student's. */
+  verified: boolean;
+  samples: { input: string; output: string }[];
+};
+
+export async function testOnSamples(base: string, code: string, problem: TestProblem): Promise<TestResult> {
+  const { driver } = problem;
+  const compiled = await runCommand(
+    base,
+    driver === null
+      ? compiler({ "main.cpp": code }, { prelude: false, output: true })
+      : compiler({ "main.cpp": driver, "solution.cpp": code }, { prelude: true, output: true }),
+  );
+  const exe = compiled.fileIds?.main;
+  try {
+    if (!exe || !exitedOk(compiled)) {
+      if (!isProgramFailure(compiled)) throw new Error(`compiling a test: ${compiled.status} ${compiled.error ?? ""}`);
+      if (driver === null) return { status: "compile_error", message: compilerMessage(compiled) };
+
+      // That output quotes the driver: show what the student's code gives on its own.
+      const alone = await runCommand(base, compiler({ "solution.cpp": code }, { prelude: true, output: false }));
+      if (!exitedOk(alone)) {
+        if (!isProgramFailure(alone)) throw new Error(`compiling a test alone: ${alone.status} ${alone.error ?? ""}`);
+        return { status: "compile_error", message: compilerMessage(alone) };
+      }
+      return problem.verified
+        ? { status: "compile_error", message: MISMATCH }
+        : { status: "unavailable", message: UNVERIFIED };
+    }
+    return { status: "done", samples: await runSamples(base, exe, problem) };
+  } finally {
+    if (exe) await deleteCachedFile(base, exe);
+  }
+}
+
+function compiler(sources: Record<string, string>, { prelude, output }: { prelude: boolean; output: boolean }): Cmd {
+  const args = ["/usr/bin/g++", "-O2", "-std=gnu++20", "-pipe", "-DONLINE_JUDGE"];
+  if (prelude) args.push("-include", "prelude.h");
+  if (output) args.push("-o", "main");
+  else args.push("-fsyntax-only");
+  args.push(Object.keys(sources)[0]);
+
+  const copyIn = Object.fromEntries(Object.entries(sources).map(([name, content]) => [name, { content }]));
+  if (prelude) copyIn["prelude.h"] = { content: PRELUDE };
+
+  return {
+    args,
+    env: [ENV],
+    files: [{ content: "" }, { name: "stdout", max: 64 * 1024, pipe: true }, { name: "stderr", max: 64 * 1024, pipe: true }],
+    cpuLimit: 10 * SEC,
+    clockLimit: 30 * SEC,
+    memoryLimit: 1024 * MB,
+    stackLimit: 256 * MB,
+    procLimit: 50,
+    copyIn,
+    copyOut: ["stdout", "stderr"],
+    copyOutCached: output ? ["main"] : [],
+  };
+}
+
+function compilerMessage(r: RunResult): string {
+  let out = r.files?.stderr ?? "";
+  if (!out.trim()) out = r.files?.stdout ?? "";
+  if (r.status === "Time Limit Exceeded") out = `編譯逾時（超過 10 秒）\n${out}`;
+  else if (!out.trim()) out = `${r.status} ${r.error ?? ""}`;
+  return out.length > MESSAGE_MAX_CHARS ? `${out.slice(0, MESSAGE_MAX_CHARS)}\n…（已截斷）` : out;
+}
+
+async function runSamples(base: string, exe: string, problem: TestProblem): Promise<SampleVerdict[]> {
+  const memory = problem.memoryLimitKb * 1024;
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  const verdicts: SampleVerdict[] = [];
+
+  for (const sample of problem.samples) {
+    // One endless run is answer enough; don't wait for it on every sample.
+    if (verdicts.includes("endless") || Date.now() > deadline) {
+      verdicts.push("skipped");
+      continue;
+    }
+    const r = await runCommand(base, {
+      args: ["main"],
+      env: [ENV],
+      files: [
+        { content: sample.input },
+        { name: "stdout", max: Math.min(Buffer.byteLength(sample.output) * 2 + MB, 64 * MB), pipe: true },
+        { name: "stderr", max: 4096, pipe: true },
+      ],
+      cpuLimit: SAFETY_CPU_SECONDS * SEC,
+      clockLimit: SAFETY_CLOCK_SECONDS * SEC,
+      memoryLimit: memory,
+      stackLimit: memory,
+      procLimit: 1,
+      copyIn: { main: { fileId: exe } },
+      copyOut: ["stdout"],
+      copyOutCached: [],
+    });
+    verdicts.push(sampleVerdict(r, sample.output));
+  }
+  return verdicts;
+}
+
+function sampleVerdict(r: RunResult, expected: string): SampleVerdict {
+  // First: past the limit the program keeps running and usually times out as well.
+  if (overflowed(r, "stdout")) return "output";
+  if (exitedOk(r)) return sameOutput(r.files?.stdout ?? "", expected) ? "pass" : "wrong";
+  if (!isProgramFailure(r)) throw new Error(`running a test: ${r.status} ${r.error ?? ""}`);
+  if (r.status === "Time Limit Exceeded") return "endless";
+  if (r.status === "Memory Limit Exceeded") return "memory";
+  if (r.status === "Output Limit Exceeded") return "output";
+  return "error";
+}
+
+/** Like same_output in the worker: trailing blanks of each line and trailing empty lines don't count. */
+function sameOutput(actual: string, expected: string): boolean {
+  const lines = (text: string) => {
+    const all = text.split("\n").map(trimLineEnd);
+    while (all.length > 0 && all[all.length - 1] === "") all.pop();
+    return all;
+  };
+  const a = lines(actual);
+  const b = lines(expected);
+  return a.length === b.length && a.every((line, i) => line === b[i]);
+}
+
+// Not /[ \t\r]+$/: that is quadratic on a line of many blanks, and this is the web
+// server's only thread reading what a student's program printed.
+function trimLineEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === " " || line[end - 1] === "\t" || line[end - 1] === "\r")) end--;
+  return line.slice(0, end);
+}

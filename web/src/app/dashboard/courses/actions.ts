@@ -3,8 +3,10 @@
 import { refresh } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
+import { isForeignKeyViolation } from "@/db/errors";
 import { courses } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { requireTeacher } from "@/lib/auth";
+import { HAS_SUBMISSIONS } from "@/lib/deletion";
 import type { DeleteResult } from "@/components/delete-button";
 import { MAX_YEAR, MIN_YEAR } from "./constants";
 
@@ -24,7 +26,7 @@ export async function createCourse(
   _prev: CreateCourseState,
   formData: FormData,
 ): Promise<CreateCourseState> {
-  await requireStaff();
+  await requireTeacher();
 
   const nameZh = String(formData.get("nameZh") ?? "").trim();
   const nameEn = String(formData.get("nameEn") ?? "").trim();
@@ -57,12 +59,18 @@ export async function createCourse(
 export async function deleteCourse(
   courseId: number,
 ): Promise<DeleteResult> {
-  await requireStaff();
+  await requireTeacher();
   // Bound arguments come back from the client, so don't trust their type.
   if (!Number.isInteger(courseId)) return { error: "參數錯誤" };
 
-  // course_members rows are removed by ON DELETE CASCADE.
-  await db.delete(courses).where(eq(courses.id, courseId));
+  try {
+    // Members and assignments go with it (ON DELETE CASCADE)...
+    await db.delete(courses).where(eq(courses.id, courseId));
+  } catch (err) {
+    // ...unless an assignment has submissions (ON DELETE RESTRICT).
+    if (isForeignKeyViolation(err)) return { error: `課程的作業${HAS_SUBMISSIONS}` };
+    throw err;
+  }
 
   refresh();
   return undefined;

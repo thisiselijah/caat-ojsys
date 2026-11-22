@@ -1,12 +1,12 @@
 "use server";
 
-import { refresh, updateTag } from "next/cache";
+import { refresh } from "next/cache";
 import { inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { systemSettings } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
 import { sendMail } from "@/lib/mail";
-import { SETTINGS_TAG, type SettingKey } from "@/lib/settings";
+import type { SettingKey } from "@/lib/settings";
 import { plainKeys, type PlainKey } from "./fields";
 
 export type SaveSettingsState =
@@ -93,7 +93,6 @@ export async function saveSettings(
     }
   });
 
-  updateTag(SETTINGS_TAG); // drop the cached settings so the next read sees the new values
   refresh();
   return { status: "success", message: "已儲存系統設定" };
 }

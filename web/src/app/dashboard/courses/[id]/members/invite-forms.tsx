@@ -2,7 +2,8 @@
 
 import { useActionState, useState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
-import type { ImportCsvState, InviteOneState } from "./actions";
+import { Select } from "@/components/select";
+import type { AssignTaState, ImportCsvState, InviteOneState } from "./actions";
 
 const secondaryButtonClass =
   "rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50 disabled:opacity-60 " +
@@ -11,7 +12,9 @@ const secondaryButtonClass =
 /** One student ID + role. `action` is `inviteOne` bound to a course id. */
 export function InviteOneForm({
   action,
+  canInviteTa,
 }: {
+  canInviteTa: boolean;
   action: (prev: InviteOneState, formData: FormData) => Promise<InviteOneState>;
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
@@ -34,13 +37,21 @@ export function InviteOneForm({
             className={`w-44 ${fieldClass}`}
           />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-zinc-500">
-          角色
-          <select name="role" defaultValue={prev?.role ?? "student"} className={fieldClass}>
-            <option value="student">學生</option>
-            <option value="ta">助教</option>
-          </select>
-        </label>
+        {canInviteTa ? (
+          <label className="flex flex-col gap-1 text-xs text-zinc-500">
+            角色
+            <Select
+              name="role"
+              defaultValue={prev?.role ?? "student"}
+              options={[
+                { value: "student", label: "學生" },
+                { value: "ta", label: "助教" },
+              ]}
+            />
+          </label>
+        ) : (
+          <input type="hidden" name="role" value="student" />
+        )}
         <button type="submit" disabled={pending} className={primaryButtonClass}>
           {pending ? "加入中…" : "加入名單"}
         </button>
@@ -61,7 +72,9 @@ const MAX_CSV_BYTES = 512 * 1024;
 /** CSV upload. `action` is `importInviteCsv` bound to a course id. */
 export function ImportCsvForm({
   action,
+  canInviteTa,
 }: {
+  canInviteTa: boolean;
   action: (prev: ImportCsvState, formData: FormData) => Promise<ImportCsvState>;
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
@@ -71,7 +84,7 @@ export function ImportCsvForm({
     <form action={formAction} className="flex flex-col gap-2">
       <h4 className="text-sm font-medium">CSV 匯入</h4>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        第一欄為學號，第二欄為角色（學生／助教，留空為學生）；有標題列時會依「學號」「角色」欄名對應，其他欄位會被忽略。
+        第一欄為學號，第二欄為角色（{canInviteTa ? "學生／助教" : "只能是學生"}，留空為學生）；有標題列時會依「學號」「角色」欄名對應，其他欄位會被忽略。
         支援 UTF-8 與 Big5 編碼，有任何一列錯誤時整份檔案都不會匯入。{" "}
         <a href="/templates/invite-list.csv" download className="font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300">
           下載範本
@@ -108,6 +121,43 @@ export function ImportCsvForm({
             {state.message}
           </p>
         )
+      )}
+    </form>
+  );
+}
+
+/** An existing account as TA. `action` is `assignTa` bound to a course id. */
+export function AssignTaForm({
+  action,
+}: {
+  action: (prev: AssignTaState, formData: FormData) => Promise<AssignTaState>;
+}) {
+  const [state, formAction, pending] = useActionState(action, undefined);
+  const prev = state?.status === "error" ? state : undefined;
+
+  return (
+    <form action={formAction} className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1 text-xs text-zinc-500">
+          帳號
+          <input
+            name="account"
+            required
+            maxLength={64}
+            autoComplete="off"
+            key={prev?.account}
+            defaultValue={prev?.account}
+            className={`w-44 ${fieldClass}`}
+          />
+        </label>
+        <button type="submit" disabled={pending} className={primaryButtonClass}>
+          {pending ? "指派中…" : "設為助教"}
+        </button>
+      </div>
+      {state && (
+        <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+          {state.message}
+        </p>
       )}
     </form>
   );

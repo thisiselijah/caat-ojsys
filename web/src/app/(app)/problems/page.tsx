@@ -28,7 +28,7 @@ async function ProblemList() {
   if (!user) redirect("/");
 
   const list = await listVisibleProblems(user);
-  const staff = isStaff(user.identity);
+  const staff = isStaff(user);
 
   if (list.length === 0) {
     return (

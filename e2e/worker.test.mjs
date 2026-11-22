@@ -346,3 +346,148 @@ describe("process and queue", () => {
     await until("cache empty", () => proxy.cached.size === 0, 5000);
   });
 });
+
+describe("function problems and checks", () => {
+  const STARTER = "class Solution {\npublic:\n    int add(int a, int b) {\n        return 0;\n    }\n};\n";
+  const SOLUTION = "class Solution {\npublic:\n    int add(int a, int b) { return a + b; }\n};\n";
+  const DRIVER = '#include "solution.cpp"\n// DRIVER_SECRET\nint main(){int a,b;cin>>a>>b;cout<<Solution().add(a,b)<<endl;}\n';
+
+  async function fnProblem(cases = [["1 2", "3"], ["40 2", "42"]], { driver = DRIVER, starter = STARTER } = {}) {
+    const id = await problem(cases);
+    await db.rows("update problems set mode = 'function', driver_code = $2, starter_code = $3, reference_code = $4, reference_language = 'cpp' where id = $1", [id, driver, starter, SOLUTION]);
+    return id;
+  }
+  const revision = async (id) => (await db.one("select judge_revision from problems where id = $1", [id])).judge_revision;
+  const check = async (id, code = SOLUTION) =>
+    (await db.one("insert into submissions (user_id, problem_id, language, code, check_revision) values ($1, $2, 'cpp', $3, $4) returning id", [userId, id, code, await revision(id)])).id;
+  const results = (id) => db.rows("select * from submission_results where submission_id = $1 order by position", [id]);
+
+  test("a function without main or headers is judged through the driver", async () => {
+    await worker();
+    const p = await fnProblem();
+    const ac = await judged(await submit(SOLUTION, p));
+    assert.deepEqual([ac.verdict, ac.score], ["AC", 100]);
+    assert.deepEqual([(await judged(await submit(STARTER, p))).verdict], ["WA"]);
+  });
+
+  test("the solution's own compile error is shown, without the driver", async () => {
+    await worker();
+    const s = await judged(await submit(SOLUTION.replace("a + b", "nope"), await fnProblem()));
+    assert.equal(s.verdict, "CE");
+    assert.match(s.message, /solution\.cpp.*\n?[\s\S]*not declared/);
+    assert.doesNotMatch(s.message, /DRIVER_SECRET|main\.cpp|cout/);
+  });
+
+  for (const [name, code] of [
+    ["changed signature", SOLUTION.replace("int add(int a, int b)", "int sum(int a, int b)")],
+    ["own main", `${SOLUTION}int main(){}`],
+  ]) {
+    test(`${name}: CE if the driver is verified, SE if not; never shows the driver`, async () => {
+      await worker();
+      const p = await fnProblem();
+      const before = await judged(await submit(code, p));
+      assert.deepEqual([before.verdict, before.score], ["SE", null]);
+      assert.equal((await judged(await check(p))).score, 100);
+      const after = await judged(await submit(code, p));
+      assert.deepEqual([after.verdict, after.score], ["CE", 0]);
+      assert.match(after.message, /函式簽名/);
+      for (const s of [before, after]) assert.doesNotMatch(s.message, /DRIVER_SECRET|main\.cpp|cout|Solution\(\)/);
+    });
+  }
+
+  test("including the driver doesn't reveal it", async () => {
+    await worker();
+    const p = await fnProblem();
+    await judged(await check(p));
+    for (const code of ['#include "main.cpp"\n', `${SOLUTION}#include "main.cpp"\n`]) {
+      assert.doesNotMatch((await judged(await submit(code, p))).message ?? "", /DRIVER_SECRET|cout|Solution\(\)/);
+    }
+  });
+
+  test("a check catches a starter that doesn't fit the driver", async () => {
+    await worker();
+    const s = await judged(await check(await fnProblem(undefined, { starter: STARTER.replace("int add", "int plus_") })));
+    assert.equal(s.verdict, "CE");
+    assert.match(s.message, /學生起始碼[\s\S]*main\.cpp/);
+  });
+
+  test("a check with a broken driver shows the staff why", async () => {
+    await worker();
+    const s = await judged(await check(await fnProblem(undefined, { driver: `${DRIVER}oops;` })));
+    assert.equal(s.verdict, "CE");
+    assert.match(s.message, /oops/);
+  });
+
+  test("a check without test cases still compiles", async () => {
+    await worker();
+    const ok = await judged(await check(await fnProblem([])));
+    assert.deepEqual([ok.verdict, ok.message], ["SE", "編譯成功，但還沒有測資"]);
+    assert.equal((await judged(await check(await fnProblem([]), "int x = ;"))).verdict, "CE");
+  });
+
+  test("cases without an answer: run by checks, skipped for students", async () => {
+    await worker();
+    const p = await fnProblem([["1 2", "3"], ["5 6", null]]);
+    const c = await judged(await check(p));
+    assert.deepEqual([c.verdict, c.score], ["AC", 50]);
+    assert.deepEqual((await results(c.id)).map((r) => [r.verdict, r.actual_output]), [["AC", null], [null, "11\n"]]);
+
+    const s = await judged(await submit(SOLUTION, p));
+    assert.deepEqual([s.verdict, s.score], ["AC", 100]);
+    assert.equal((await results(s.id)).length, 1);
+    assert.equal((await judged(await submit(SOLUTION, await fnProblem([["1 2", null]])))).message, "此題目還沒有測資");
+  });
+
+  test("outputs and stderr are kept for checks only", async () => {
+    await worker();
+    const p = await fnProblem([["1 2", "4"]]);
+    const noisy = SOLUTION.replace("return a + b;", 'cerr<<"debug";return a+b;');
+    const [c] = await results((await judged(await check(p, noisy))).id);
+    assert.deepEqual([c.verdict, c.actual_output, c.stderr], ["WA", "3\n", "debug"]);
+    const [s] = await results((await judged(await submit(noisy, p))).id);
+    assert.deepEqual([s.verdict, s.actual_output, s.stderr], ["WA", null, null]);
+  });
+
+  test("output with NUL can't become an answer, and can still be saved", async () => {
+    await worker();
+    const p = await problem([["", null], ["", "x"]]);
+    const c = await judged(await check(p, `${B}int main(){std::cout<<'a'<<char(0)<<'b';}`));
+    assert.deepEqual((await results(c.id)).map((r) => [r.verdict, r.actual_output]), [[null, null], ["WA", "a␀b"]]);
+  });
+
+  test("a whole-program problem is checked the same way", async () => {
+    await worker();
+    const p = await problem([["1 2", "3"]]);
+    assert.equal((await judged(await check(p, ADD))).score, 100);
+  });
+
+  test("the revision follows what matters for judging, and only that", async () => {
+    const p = await fnProblem();
+    const bumps = async (sql, expected) => {
+      const before = await revision(p);
+      await db.rows(sql, [p]);
+      assert.equal((await revision(p)) > before, expected, sql);
+    };
+    await bumps("update problems set title = 't', description = 'd' where id = $1", false);
+    await bumps("update testcases set is_sample = true where problem_id = $1", false);
+    await bumps("update problems set time_limit_ms = 1500 where id = $1", true);
+    await bumps("update problems set driver_code = driver_code || ' ' where id = $1", true);
+    await bumps("update problems set starter_code = starter_code || ' ' where id = $1", true);
+    await bumps("update problems set reference_code = reference_code || ' ' where id = $1", true);
+    await bumps("update problems set mode = 'program' where id = $1", true);
+    await bumps("update testcases set output = '9' where problem_id = $1", true);
+    await bumps("insert into testcases (problem_id, position, input, output) values ($1, 9, '', '')", true);
+    await bumps("delete from testcases where problem_id = $1", true);
+  });
+
+  test("a problem with test cases can be deleted once its checks are", async () => {
+    await worker();
+    const p = await fnProblem();
+    await judged(await check(p));
+    // Submissions never go along silently (ON DELETE RESTRICT); the web app drops checks first.
+    await assert.rejects(db.rows("delete from problems where id = $1", [p]), (e) => ["23503", "23001"].includes(e.code));
+    await db.rows("delete from submissions where problem_id = $1 and check_revision is not null", [p]);
+    await db.rows("delete from problems where id = $1", [p]);
+    assert.equal((await db.rows("select 1 from testcases where problem_id = $1", [p])).length, 0);
+  });
+});

@@ -65,10 +65,14 @@ export function DeleteButton({
   action,
   label = "刪除",
   confirmText = "確定刪除？",
+  blocked,
 }: {
   action: Action;
   label?: string;
   confirmText?: string;
+  /** Why it can't be deleted; shown in place of the button. */
+  blocked?: string | false;
 }) {
+  if (blocked) return <span className="text-sm text-zinc-500 dark:text-zinc-400">{blocked}</span>;
   return <ActionButton action={action} label={label} confirmText={confirmText} tone="danger" />;
 }

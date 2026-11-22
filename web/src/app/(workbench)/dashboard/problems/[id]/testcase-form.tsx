@@ -2,8 +2,8 @@
 
 import { useActionState, useState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
-import type { TestcaseFormState } from "../actions";
-import { TESTCASE_MAX_BYTES } from "../constants";
+import type { TestcaseFormState } from "@/app/dashboard/problems/actions";
+import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
 
 const fileClass =
   "text-xs file:mr-2 file:rounded-md file:border file:border-zinc-300 file:bg-white file:px-2 file:py-1 file:text-xs " +
@@ -35,7 +35,7 @@ export function TestcaseForm({
       <div className="grid gap-3 md:grid-cols-2">
         {(["input", "output"] as const).map((side) => (
           <div key={side} className="flex flex-col gap-1.5 text-sm">
-            <label htmlFor={`tc-${side}`}>{side === "input" ? "輸入" : "輸出"}</label>
+            <label htmlFor={`tc-${side}`}>{side === "input" ? "輸入" : "答案（留空＝之後用參考解產生）"}</label>
             <textarea
               id={`tc-${side}`}
               name={side}

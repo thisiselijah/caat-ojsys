@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { Select } from "@/components/select";
 import type { AddProblemState } from "../actions";
 import { SCORE_MAX } from "@/lib/assignments";
 
@@ -22,22 +23,14 @@ export function AddProblemForm({
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-zinc-500">
           從題庫選擇
-          <select
+          <Select
             name="problemId"
             required
-            key={prev?.problemId}
+            className="min-w-48"
+            placeholder="選擇題目…"
             defaultValue={prev?.problemId ?? ""}
-            className={`min-w-48 ${fieldClass}`}
-          >
-            <option value="" disabled>
-              選擇題目…
-            </option>
-            {options.map((p) => (
-              <option key={p.id} value={p.id}>
-                #{p.id} {p.title}
-              </option>
-            ))}
-          </select>
+            options={options.map((p) => ({ value: String(p.id), label: `#${p.id} ${p.title}` }))}
+          />
         </label>
         <label className="flex flex-col gap-1 text-xs text-zinc-500">
           配分

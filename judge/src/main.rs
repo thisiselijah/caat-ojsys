@@ -294,13 +294,13 @@ async fn handle(worker: &Worker, job: &db::Job, stop: &mut watch::Receiver<bool>
 async fn process(worker: &Worker, job: &db::Job) -> Ended {
     let mut base = String::new(); // stays empty if the database failed first
     let result: Result<Option<db::Outcome>> = async {
-        let Some(limits) = db::limits(&worker.pool, job.problem_id).await? else {
+        let Some(problem) = db::problem(&worker.pool, job.problem_id).await? else {
             return Ok(None);
         };
-        let cases = db::testcases(&worker.pool, job.problem_id).await?;
+        let cases = db::testcases(&worker.pool, job.problem_id, job.is_check).await?;
         base = db::go_judge_url(&worker.pool, &worker.go_judge_url).await?;
         Ok(Some(
-            judge::judge(&worker.gj, &base, job, &limits, &cases).await?,
+            judge::judge(&worker.gj, &base, job, &problem, &cases).await?,
         ))
     }
     .await;

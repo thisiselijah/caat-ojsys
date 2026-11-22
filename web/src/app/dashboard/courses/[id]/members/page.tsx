@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { isTeacher, requireCourseManager } from "@/lib/auth";
 import { CopyField } from "@/components/copy-field";
 import { ActionButton, DeleteButton } from "@/components/delete-button";
 import { appUrl } from "@/lib/mail";
@@ -12,14 +12,16 @@ import { getSettings } from "@/lib/settings";
 import { studentEmail } from "@/lib/students";
 import { compareMembers, dateFormat, roleLabels, semesterLabels } from "../../constants";
 import {
+  assignTa,
   cancelInvitation,
   disableJoinLink,
   generateJoinLink,
   importInviteCsv,
   inviteOne,
   removeMember,
+  setMemberRole,
 } from "./actions";
-import { ImportCsvForm, InviteOneForm } from "./invite-forms";
+import { AssignTaForm, ImportCsvForm, InviteOneForm } from "./invite-forms";
 
 const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
   dateStyle: "short",
@@ -45,11 +47,10 @@ export default function CourseMembersPage(props: PageProps<"/dashboard/courses/[
 }
 
 async function Members({ params }: { params: Promise<{ id: string }> }) {
-  await requireStaff();
-
   const { id } = await params;
   const courseId = Number(id);
   if (!Number.isInteger(courseId) || courseId <= 0) notFound();
+  const teacher = isTeacher(await requireCourseManager(courseId));
 
   const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
   if (!course) notFound();
@@ -60,6 +61,7 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
         userId: users.id,
         account: users.account,
         role: courseMembers.role,
+        identity: users.identity,
         joinAt: courseMembers.joinAt,
       })
       .from(courseMembers)
@@ -123,18 +125,30 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
         )}
       </section>
 
+      {teacher && (
+        <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 p-5 dark:border-zinc-800">
+          <div>
+            <h3 className="font-medium">指派助教</h3>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              把已有的帳號直接設為本課程的助教，不需驗證信。助教能管理本課程的作業與學生名單，並使用全站共用的題庫。
+            </p>
+          </div>
+          <AssignTaForm action={assignTa.bind(null, course.id)} />
+        </section>
+      )}
+
       <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 p-5 dark:border-zinc-800">
         <div>
           <h3 className="font-medium">
             邀請名單 <span className="text-sm font-normal text-zinc-500">（{invitations.length}）</span>
           </h3>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            名單上的學號完成驗證後，會依指定角色加入課程並從名單移除。已有帳號的人也一樣透過驗證信加入。
+            名單上的學號完成驗證後，會依指定角色加入課程並從名單移除。{!teacher && "助教只能邀請學生。"}已有帳號的人也一樣透過驗證信加入。
           </p>
         </div>
         <div className="grid gap-6 lg:grid-cols-2">
-          <InviteOneForm action={inviteOne.bind(null, course.id)} />
-          <ImportCsvForm action={importInviteCsv.bind(null, course.id)} />
+          <InviteOneForm action={inviteOne.bind(null, course.id)} canInviteTa={teacher} />
+          <ImportCsvForm action={importInviteCsv.bind(null, course.id)} canInviteTa={teacher} />
         </div>
         {invitations.length > 0 && (
           <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
@@ -164,11 +178,15 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
                       )}
                     </td>
                     <td className="px-4 py-2">
-                      <DeleteButton
-                        action={cancelInvitation.bind(null, course.id, inv.account)}
-                        label="移除"
-                        confirmText={`把「${inv.account}」移出邀請名單？`}
-                      />
+                      {teacher || inv.role === "student" ? (
+                        <DeleteButton
+                          action={cancelInvitation.bind(null, course.id, inv.account)}
+                          label="移除"
+                          confirmText={`把「${inv.account}」移出邀請名單？`}
+                        />
+                      ) : (
+                        <span className="text-zinc-400">—</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -206,11 +224,31 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
                       {dateFormat.format(m.joinAt)}
                     </td>
                     <td className="px-4 py-2">
-                      <DeleteButton
-                        action={removeMember.bind(null, course.id, m.userId)}
-                        label="移除"
-                        confirmText={`移除「${m.account}」？`}
-                      />
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 whitespace-nowrap">
+                        {teacher && m.role === "student" && m.identity !== "teacher" && (
+                          <ActionButton
+                            action={setMemberRole.bind(null, course.id, m.userId, "ta")}
+                            label="設為助教"
+                            confirmText={`讓「${m.account}」管理本課程並使用題庫？`}
+                          />
+                        )}
+                        {teacher && m.role === "ta" && (
+                          <ActionButton
+                            action={setMemberRole.bind(null, course.id, m.userId, "student")}
+                            label="改為學生"
+                            confirmText={`取消「${m.account}」的助教？`}
+                          />
+                        )}
+                        {teacher || m.role === "student" ? (
+                          <DeleteButton
+                            action={removeMember.bind(null, course.id, m.userId)}
+                            label="移除"
+                            confirmText={`移除「${m.account}」？`}
+                          />
+                        ) : (
+                          <span className="text-zinc-400">—</span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

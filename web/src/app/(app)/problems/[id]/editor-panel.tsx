@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
+import { Select, type SelectOption } from "@/components/select";
 import { SourceEditor } from "@/components/source-editor";
-import type { Verdict } from "@/db/schema";
+import type { ProblemMode, Verdict } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
+import type { TestResult } from "@/lib/test-run";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
 import { submitSolution } from "./actions";
+import { TestPanel, type TestState } from "./test-panel";
 import {
   DEFAULT_LANGUAGE,
   MAX_SOURCE_BYTES,
@@ -16,11 +19,13 @@ import {
   type LanguageId,
 } from "@/lib/languages";
 
-// Drafts live in this browser only (per problem and language), so a refresh
+// Drafts live in this browser only (per problem, kind of problem and language), so a refresh
 // or switching languages doesn't lose work. Storage can be unavailable
 // (private mode, blocked site data), so every access is guarded.
 const LANG_KEY = "oj:lang";
-const draftKey = (problemId: number, lang: LanguageId) => `oj:draft:${problemId}:${lang}`;
+// A whole program is no draft for a function problem, and the other way round.
+const draftKey = (problemId: number, mode: ProblemMode, lang: LanguageId) =>
+  `oj:draft:${problemId}:${lang}${mode === "function" ? ":function" : ""}`;
 
 function load(key: string): string | null {
   try {
@@ -44,12 +49,12 @@ function remove(key: string) {
   } catch {}
 }
 
-const loadDraft = (problemId: number, lang: LanguageId) =>
-  load(draftKey(problemId, lang)) ?? getLanguage(lang).template;
+const loadDraft = (problemId: number, mode: ProblemMode, lang: LanguageId, template: string) =>
+  load(draftKey(problemId, mode, lang)) ?? template;
 
 const utf8 = new TextEncoder();
 
-type Target = { assignmentId: number; label: string; status: AssignmentStatus };
+type Target = { assignmentId: number; label: string; status: AssignmentStatus; asStudent: boolean };
 type RecentSubmission = {
   id: number;
   verdict: Verdict;
@@ -70,23 +75,46 @@ async function fetchRecent(problemId: number): Promise<RecentSubmission[] | null
     return null; // offline for a moment: keep showing what we have
   }
 }
+async function runTest(body: { problemId: number; language: LanguageId; code: string }): Promise<TestState> {
+  try {
+    const res = await fetch("/api/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const answer = (await res.json().catch(() => null)) as TestResult | { error: string } | null;
+    if (!answer || "error" in answer) {
+      return { status: "failed", message: answer?.error ?? "測試失敗，請稍後再試" };
+    }
+    return { status: "finished", result: answer, code: body.code };
+  } catch {
+    return { status: "failed", message: "連不上伺服器，請檢查網路後再試" };
+  }
+}
+
 const statusNote: Record<AssignmentStatus, string> = { open: "", upcoming: "（未開始）", ended: "（已截止）" };
 const timeFormat = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Taipei" });
 
 /**
- * Code editor + submit for one problem. Client-only (loaded with ssr: false),
+ * Code editor + test + submit for one problem. Client-only (loaded with ssr: false),
  * so it may read localStorage up front.
  *
- * `targets` are the assignments the student can submit to (only open ones
+ * `targets` are the assignments the user can submit to (only open ones
  * are selectable); `practice` lets staff submit without an assignment.
  */
 export function EditorPanel({
   problemId,
+  mode,
+  template,
+  sampleCount,
   targets,
   practice,
   defaultAssignmentId,
 }: {
   problemId: number;
+  mode: ProblemMode;
+  template: string;
+  sampleCount: number;
   targets: Target[];
   practice: boolean;
   defaultAssignmentId: number | null;
@@ -95,16 +123,19 @@ export function EditorPanel({
     const saved = load(LANG_KEY);
     return isLanguageId(saved) ? saved : DEFAULT_LANGUAGE;
   });
-  const [code, setCode] = useState(() => loadDraft(problemId, lang));
+  const [code, setCode] = useState(() => loadDraft(problemId, mode, lang, template));
   const [confirmReset, setConfirmReset] = useState(false);
   const bytes = utf8.encode(code).length;
   const lines = code.split("\n").length;
   const tooLarge = bytes > MAX_SOURCE_BYTES;
 
-  // Submit target: the assignment from the URL if it's open, else the first open one, else practice.
+  // Submit target: the assignment from the URL if it's open, else the first open one they
+  // take as a student, else practice (a TA's submission to their own course is on purpose).
   const openTargets = targets.filter((t) => t.status === "open");
   const [target, setTarget] = useState<string>(() => {
-    const preferred = openTargets.find((t) => t.assignmentId === defaultAssignmentId) ?? openTargets[0];
+    const preferred =
+      openTargets.find((t) => t.assignmentId === defaultAssignmentId) ??
+      openTargets.find((t) => t.asStudent || !practice);
     return preferred ? String(preferred.assignmentId) : practice ? PRACTICE : "";
   });
   const [submitting, startSubmit] = useTransition();
@@ -129,16 +160,29 @@ export function EditorPanel({
     };
   }, [problemId, judging, reload]);
 
+  const [test, setTest] = useState<TestState>({ status: "idle" });
+  const [panel, setPanel] = useState<"test" | "submissions">("submissions");
+  const testing = test.status === "running";
+  // Independent of where it may be submitted: testing works after the deadline, too.
+  const cantTest =
+    sampleCount === 0 ? "這題沒有範例測資" : tooLarge ? "程式碼太大" : code.trim() === "" ? "程式碼是空的" : null;
+
+  const runSampleTest = async () => {
+    setPanel("test");
+    setTest({ status: "running" });
+    setTest(await runTest({ problemId, language: lang, code }));
+  };
+
   const switchLanguage = (next: LanguageId) => {
     setLang(next);
-    setCode(loadDraft(problemId, next));
+    setCode(loadDraft(problemId, mode, next, template));
     setConfirmReset(false);
     save(LANG_KEY, next);
   };
 
   const resetToTemplate = () => {
-    remove(draftKey(problemId, lang));
-    setCode(getLanguage(lang).template);
+    remove(draftKey(problemId, mode, lang));
+    setCode(template);
     setConfirmReset(false);
   };
 
@@ -155,10 +199,20 @@ export function EditorPanel({
         return;
       }
       setSubmitError(null);
+      setPanel("submissions");
       setReload((n) => n + 1);
     });
 
   const noTarget = target === "";
+  const targetOptions: SelectOption<string>[] = [
+    ...(noTarget ? [{ value: "", label: "—" }] : []),
+    ...targets.map((t) => ({
+      value: String(t.assignmentId),
+      label: t.label + statusNote[t.status],
+      disabled: t.status !== "open",
+    })),
+    ...(practice ? [{ value: PRACTICE, label: "練習（不計分）" }] : []),
+  ];
   const disabledReason = tooLarge
     ? `超過 ${MAX_SOURCE_BYTES / 1024} KB 上限`
     : noTarget
@@ -173,17 +227,12 @@ export function EditorPanel({
         <label className="flex items-center gap-2">
           <span className="text-zinc-500">語言</span>
           {languages.length > 1 ? (
-            <select
+            <Select
+              size="sm"
+              options={languages.map((l) => ({ value: l.id, label: l.label }))}
               value={lang}
-              onChange={(e) => isLanguageId(e.target.value) && switchLanguage(e.target.value)}
-              className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
-            >
-              {languages.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={switchLanguage}
+            />
           ) : (
             <span className="font-medium">{getLanguage(lang).label}</span>
           )}
@@ -214,7 +263,7 @@ export function EditorPanel({
           value={code}
           onChange={(value) => {
             setCode(value);
-            save(draftKey(problemId, lang), value);
+            save(draftKey(problemId, mode, lang), value);
           }}
         />
       </div>
@@ -228,22 +277,24 @@ export function EditorPanel({
           {(targets.length > 0 || practice) && (
             <label className="flex items-center gap-1.5">
               提交到
-              <select
+              <Select
+                size="sm"
+                className="max-w-56"
+                options={targetOptions}
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                className="max-w-56 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-              >
-                {noTarget && <option value="">—</option>}
-                {targets.map((t) => (
-                  <option key={t.assignmentId} value={t.assignmentId} disabled={t.status !== "open"}>
-                    {t.label}
-                    {statusNote[t.status]}
-                  </option>
-                ))}
-                {practice && <option value={PRACTICE}>練習（不計分）</option>}
-              </select>
+                onValueChange={setTarget}
+              />
             </label>
           )}
+          <button
+            type="button"
+            onClick={runSampleTest}
+            disabled={testing || cantTest !== null}
+            title={cantTest ?? "檢查範例的答案對不對：不看時間，不算提交"}
+            className="rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+          >
+            {testing ? "測試中…" : "測試"}
+          </button>
           <button
             type="button"
             onClick={submit}
@@ -261,13 +312,32 @@ export function EditorPanel({
         )}
       </div>
 
-      <section aria-label="提交紀錄" className="flex h-44 shrink-0 flex-col rounded-lg border border-zinc-200 dark:border-zinc-800">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-1.5 text-xs dark:border-zinc-800">
-          <span className="font-medium">提交紀錄</span>
+      <section aria-label="測試與提交紀錄" className="flex h-44 shrink-0 flex-col rounded-lg border border-zinc-200 dark:border-zinc-800">
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-1.5 text-xs dark:border-zinc-800">
+          <div className="flex gap-4">
+            {(
+              [
+                ["submissions", "提交紀錄"],
+                ["test", "測試結果"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={panel === id}
+                onClick={() => setPanel(id)}
+                className={panel === id ? "font-bold" : "text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {judging && <span className="text-sky-600 dark:text-sky-400">評測中，自動更新…</span>}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto text-xs">
-          {recent === null ? (
+        <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto text-xs">
+          {panel === "test" ? (
+            <TestPanel test={test} code={code} sampleCount={sampleCount} />
+          ) : recent === null ? (
             <p className="px-3 py-2 text-zinc-500">載入中…</p>
           ) : recent.length === 0 ? (
             <p className="px-3 py-2 text-zinc-500">還沒有提交。</p>

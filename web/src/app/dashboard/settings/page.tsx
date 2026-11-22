@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { requireStaff } from "@/lib/auth";
+import { requireTeacher } from "@/lib/auth";
 import { getEnvSettings, getSettingOverrides } from "@/lib/settings";
 import { plainKeys } from "./fields";
 import { SettingsForm } from "./settings-form";
@@ -14,17 +14,9 @@ export default function SettingsPage() {
 }
 
 async function Settings() {
-  const me = await requireStaff();
-
-  // TAs can open the tab but not see or change settings: whoever controls SMTP
-  // could intercept verification emails and register as any student.
-  if (me.identity !== "teacher") {
-    return (
-      <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-        只有教師可以檢視與修改系統設定。
-      </p>
-    );
-  }
+  // Teachers only: whoever controls SMTP could intercept verification emails
+  // and register as any student.
+  await requireTeacher();
 
   const overrides = await getSettingOverrides();
   const env = getEnvSettings();

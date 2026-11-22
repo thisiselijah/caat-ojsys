@@ -10,6 +10,8 @@ use sqlx::PgPool;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
 /// Test data of one problem can be a few hundred MB.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// A check can store tens of MB of output. Must stay below the lease.
+const CHECK_SAVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(sqlx::FromRow, Debug)]
 pub struct Job {
@@ -17,6 +19,8 @@ pub struct Job {
     pub problem_id: i32,
     pub language: String,
     pub code: String,
+    /// A run of the reference answer from the problem workbench (staff only).
+    pub is_check: bool,
     /// Including this one.
     pub attempts: i16,
     /// Identifies this claim: every write about the job must present it.
@@ -24,24 +28,35 @@ pub struct Job {
 }
 
 #[derive(sqlx::FromRow)]
-pub struct Limits {
+pub struct Problem {
     pub time_limit_ms: i32,
     pub memory_limit_kb: i32,
+    /// "program" | "function"
+    pub mode: String,
+    pub starter_code: Option<String>,
+    pub driver_code: Option<String>,
+    /// The reference passed every case at the current revision.
+    pub verified: bool,
 }
 
 #[derive(sqlx::FromRow)]
 pub struct Testcase {
     pub id: i32,
     pub input: String,
-    pub output: String,
+    /// None (only loaded for checks): no answer yet.
+    pub output: Option<String>,
 }
 
 /// Outcome of one test case.
 pub struct CaseResult {
     pub testcase_id: i32,
-    pub verdict: &'static str,
+    /// None: ran fine, but there was no answer to compare with.
+    pub verdict: Option<&'static str>,
     pub time_ms: i32,
     pub memory_kb: i32,
+    /// Checks only.
+    pub actual_output: Option<String>,
+    pub stderr: Option<String>,
 }
 
 /// Final outcome of a submission.
@@ -93,6 +108,7 @@ pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
          )
          RETURNING id, problem_id, language::text AS language, code, attempts,
+                   check_revision IS NOT NULL AS is_check,
                    lease_token::text AS lease_token",
     )
     .bind(lease.as_secs_f64())
@@ -115,20 +131,30 @@ pub async fn renew(pool: &PgPool, job: &Job, lease: Duration) -> Result<bool> {
     Ok(done.rows_affected() > 0)
 }
 
-pub async fn limits(pool: &PgPool, problem_id: i32) -> Result<Option<Limits>> {
-    let query = sqlx::query_as::<_, Limits>(
-        "SELECT time_limit_ms, memory_limit_kb FROM problems WHERE id = $1",
+pub async fn problem(pool: &PgPool, problem_id: i32) -> Result<Option<Problem>> {
+    let query = sqlx::query_as::<_, Problem>(
+        "SELECT time_limit_ms, memory_limit_kb, mode::text AS mode, starter_code, driver_code,
+                EXISTS (
+                  SELECT 1 FROM submissions s
+                  WHERE s.problem_id = p.id AND s.check_revision = p.judge_revision
+                    AND s.verdict = 'AC' AND s.score = 100
+                ) AS verified
+         FROM problems p WHERE p.id = $1",
     )
     .bind(problem_id)
     .fetch_optional(pool);
-    bounded(QUERY_TIMEOUT, "loading the limits", query).await
+    bounded(QUERY_TIMEOUT, "loading the problem", query).await
 }
 
-pub async fn testcases(pool: &PgPool, problem_id: i32) -> Result<Vec<Testcase>> {
+/// Cases without an answer are only for checks; students are never judged on them.
+pub async fn testcases(pool: &PgPool, problem_id: i32, is_check: bool) -> Result<Vec<Testcase>> {
     let query = sqlx::query_as::<_, Testcase>(
-        "SELECT id, input, output FROM testcases WHERE problem_id = $1 ORDER BY position, id",
+        "SELECT id, input, output FROM testcases
+         WHERE problem_id = $1 AND ($2 OR output IS NOT NULL)
+         ORDER BY position, id",
     )
     .bind(problem_id)
+    .bind(is_check)
     .fetch_all(pool);
     bounded(LOAD_TIMEOUT, "loading the test cases", query).await
 }
@@ -176,8 +202,9 @@ pub async fn finish(pool: &PgPool, job: &Job, outcome: &Outcome) -> Result<bool>
             .await?;
         for (i, c) in outcome.cases.iter().enumerate() {
             sqlx::query(
-                "INSERT INTO submission_results (submission_id, position, testcase_id, verdict, time_ms, memory_kb)
-                 VALUES ($1, $2, $3, $4::verdict, $5, $6)",
+                "INSERT INTO submission_results
+                   (submission_id, position, testcase_id, verdict, time_ms, memory_kb, actual_output, stderr)
+                 VALUES ($1, $2, $3, $4::verdict, $5, $6, $7, $8)",
             )
             .bind(job.id)
             .bind(i as i32 + 1)
@@ -185,13 +212,20 @@ pub async fn finish(pool: &PgPool, job: &Job, outcome: &Outcome) -> Result<bool>
             .bind(c.verdict)
             .bind(c.time_ms)
             .bind(c.memory_kb)
+            .bind(&c.actual_output)
+            .bind(&c.stderr)
             .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
         Ok(true)
     };
-    bounded(QUERY_TIMEOUT, "saving the result", query).await
+    let limit = if job.is_check {
+        CHECK_SAVE_TIMEOUT
+    } else {
+        QUERY_TIMEOUT
+    };
+    bounded(limit, "saving the result", query).await
 }
 
 /// Gives the submission back to the queue after `delay`. `refund`: the attempt

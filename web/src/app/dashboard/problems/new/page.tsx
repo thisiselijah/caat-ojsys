@@ -13,7 +13,7 @@ export default function NewProblemPage() {
       <header>
         <h2 className="text-xl font-semibold tracking-tight">新增題目</h2>
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          先填寫基本資料；建立後會進入題目編輯頁，再上傳測資與參考解答。
+          先填寫基本資料；建立後會進入題目編輯頁，再設定函式簽名、測資與參考解，並直接驗證。
         </p>
       </header>
       {/* The staff check reads the session, so it streams in. */}

@@ -1,5 +1,5 @@
-import { getCurrentUser, identityLabels, isStaff } from "@/lib/auth";
-import { getMyCourses } from "@/lib/student";
+import { getCurrentUser, isStaff, isTeacher, userLabel } from "@/lib/auth";
+import { getListedCourses } from "@/lib/student";
 import { SidebarShell } from "./sidebar-shell";
 
 /** Loads the viewer's courses + assignments for the sidebar. Reads cookies: render inside <Suspense>. */
@@ -7,13 +7,14 @@ export async function Sidebar() {
   const user = await getCurrentUser();
   if (!user) return null; // pages redirect logged-out visitors themselves
 
-  const courses = await getMyCourses(user);
+  const courses = await getListedCourses(user);
 
   return (
     <SidebarShell
       account={user.account}
-      identityLabel={identityLabels[user.identity]}
-      staff={isStaff(user.identity)}
+      identityLabel={userLabel(user)}
+      staff={isStaff(user)}
+      allCourses={isTeacher(user)}
       courses={courses.map((c) => ({
         id: c.id,
         name: c.nameZh,

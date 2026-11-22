@@ -33,12 +33,14 @@ export function SourceEditor({
   language,
   value,
   onChange,
+  readOnly = false,
   height = "100%",
   className = "h-full",
 }: {
   language: LanguageId;
   value: string;
   onChange: (value: string) => void;
+  readOnly?: boolean;
   height?: string;
   className?: string;
 }) {
@@ -49,6 +51,7 @@ export function SourceEditor({
     <CodeMirror
       value={value}
       onChange={onChange}
+      readOnly={readOnly}
       extensions={extensions}
       theme={dark ? oneDark : "light"}
       height={height}

@@ -1,0 +1,608 @@
+// The dashboard's Server Actions and pages: protected deletes, editing assignments,
+// passwords and the monitor. Builds a copy of web/, like submit.test.mjs.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { after, before, describe, test } from "node:test";
+import { WEB, buildWorker, freePort, onExit, sleep, startDatabase, startProxy, startWorker, tempDir, until, webRequire } from "./harness.mjs";
+
+const { encodeReply } = webRequire("next/dist/compiled/react-server-dom-turbopack/client.node");
+const { SignJWT } = webRequire("jose");
+const { Client } = webRequire("pg");
+const secret = randomBytes(32).toString("hex");
+
+let db, proxy, smtp, tmp, stopServer, base, manifest, teacher, ta;
+let serial = 0;
+
+/** An SMTP server that keeps what it is sent. `fail` refuses every mail. */
+async function startSmtp() {
+  const box = { mails: [], fail: false };
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    socket.write("220 sink\r\n");
+    let buffer = "";
+    let mail = null;
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf("\r\n")) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (mail?.data) {
+          if (line === ".") {
+            box.mails.push({ to: mail.to, body: mail.lines.join("\n").replace(/=\n/g, "").replace(/=3D/g, "=") });
+            mail = null;
+            socket.write("250 ok\r\n");
+          } else mail.lines.push(line);
+        } else if (/^MAIL/i.test(line)) {
+          mail = { lines: [] };
+          socket.write(box.fail ? "550 no\r\n" : "250 ok\r\n");
+        } else if (/^RCPT/i.test(line)) {
+          mail.to = line.match(/<(.*)>/)[1];
+          socket.write("250 ok\r\n");
+        } else if (/^DATA/i.test(line)) {
+          mail.data = true;
+          socket.write("354 go\r\n");
+        } else if (/^QUIT/i.test(line)) socket.end("221 bye\r\n");
+        else socket.write("250 ok\r\n");
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  box.port = server.address().port;
+  box.close = () => {
+    for (const s of sockets) s.destroy();
+    server.close();
+  };
+  return box;
+}
+
+before(async () => {
+  buildWorker();
+  db = await startDatabase();
+  proxy = await startProxy();
+  smtp = await startSmtp();
+  tmp = tempDir();
+  const app = path.join(tmp.dir, "web");
+  fs.cpSync(WEB, app, {
+    recursive: true,
+    verbatimSymlinks: true,
+    mode: fs.constants.COPYFILE_FICLONE,
+    filter: (src) => {
+      const top = path.relative(WEB, src).split(path.sep)[0];
+      return top !== ".next" && !top.startsWith(".env") && top !== "tsconfig.tsbuildinfo";
+    },
+  });
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env,
+    NODE_ENV: "production",
+    DATABASE_URL: db.url,
+    SESSION_SECRET: secret,
+    APP_URL: base,
+    GO_JUDGE_URL: proxy.url,
+    SMTP_URL: `smtp://127.0.0.1:${smtp.port}`,
+    MAIL_FROM: "OJ <oj@example.test>",
+    STUDENT_EMAIL_DOMAIN: "school.test",
+  };
+  delete env.NODE_TEST_CONTEXT;
+  execFileSync("npm", ["run", "build"], { cwd: app, env, stdio: ["ignore", "ignore", "inherit"] });
+  manifest = Object.entries(JSON.parse(fs.readFileSync(path.join(app, ".next/server/server-reference-manifest.json"), "utf8")).node);
+
+  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], { cwd: app, env, stdio: "ignore" });
+  stopServer = onExit(() => server.kill());
+  await until("web server", () => fetch(base).then((r) => r.ok, () => false), 60_000);
+
+  teacher = await user("teacher");
+  ta = await taUser();
+});
+
+after(async () => {
+  stopServer?.();
+  smtp?.close();
+  await proxy?.down();
+  await db?.close();
+  tmp?.remove();
+});
+
+const id = async (sql, params) => (await db.one(`${sql} returning id`, params)).id;
+const n = async (sql, params) => Number((await db.one(`select count(*) as n from ${sql}`, params)).n);
+
+async function token(payload) {
+  return new SignJWT(payload).setProtectedHeader({ alg: "HS256" }).setExpirationTime("1h").sign(new TextEncoder().encode(secret));
+}
+
+async function user(identity, account = `${identity === "student" ? "S" : identity}${10000 + serial++}`) {
+  const userId = await id("insert into users (account, password, identity) values ($1, 'x', $2)", [account, identity]);
+  // No version, like the sessions issued before there were versions.
+  return { id: userId, account, cookie: `session=${await token({ userId })}` };
+}
+
+/** A TA: an ordinary account with the role in a course. */
+async function taUser(courseId) {
+  const who = await user("student", `ta${10000 + serial++}`);
+  const course = courseId ?? (await id("insert into courses (name_zh, name_en, year, semester) values ('助教的課', 'T', 115, 1)"));
+  await db.rows("insert into course_members (course_id, user_id, role) values ($1, $2, 'ta')", [course, who.id]);
+  return who;
+}
+
+const form = (fields) => {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(fields)) data.set(key, value);
+  return data;
+};
+
+/** Calls a Server Action like the browser does. */
+async function act(cookie, url, name, args) {
+  const entry = manifest.find(([, v]) => v.exportedName === name);
+  assert.ok(entry, `no action ${name}`);
+  const res = await fetch(base + url, {
+    method: "POST",
+    body: await encodeReply(args),
+    redirect: "manual",
+    headers: { "Next-Action": entry[0], Accept: "text/x-component", Origin: base, Cookie: cookie ?? "" },
+  });
+  const text = await res.text();
+  assert.ok(res.status < 400, `${name}: ${res.status} ${text.slice(0, 300)}`);
+  const location = res.headers.get("x-action-redirect")?.split(";")[0] ?? null;
+  // After a redirect the body is the next page, with no result in it.
+  const line = location === null && text.split("\n").find((l) => l.startsWith("1:"));
+  let value = line ? JSON.parse(line.slice(2)) : undefined;
+  if (value === "$undefined") value = undefined;
+  const cookies = Object.fromEntries(res.headers.getSetCookie().map((c) => c.split(";")[0].split(/=(.*)/s).slice(0, 2)));
+  return { value, cookies, location };
+}
+
+const page = async (cookie, url) =>
+  (await (await fetch(base + url, { headers: { Cookie: cookie ?? "" } })).text()).replaceAll("<!-- -->", "");
+
+/** A course with an open assignment holding one problem, and a student in it. */
+async function fixture() {
+  const course = await id("insert into courses (name_zh, name_en, year, semester) values ('課', 'C', 115, 1)");
+  const assignment = await id(
+    "insert into assignments (course_id, title, starts_at, ends_at) values ($1, 'hw', date_trunc('minute', now()) - interval '1 hour' + interval '37 seconds', now() + interval '1 day')",
+    [course],
+  );
+  const problem = await id("insert into problems (title) values ('p')");
+  await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, 1, 100)", [assignment, problem]);
+  const student = await user("student");
+  await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [course, student.id]);
+  const url = `/dashboard/courses/${course}/assignments`;
+  return { course, assignment, problem, student, url };
+}
+
+const submission = ({ assignment, problem, student }) =>
+  id("insert into submissions (user_id, problem_id, assignment_id, language, code, verdict, score, judged_at) values ($1, $2, $3, 'cpp', 'x', 'AC', 100, now())", [student.id, problem, assignment]);
+
+describe("what has submissions can't be deleted", () => {
+  test("assignment, its problem, course, account and problem are refused, and say so on the page", async () => {
+    const f = await fixture();
+    await submission(f);
+    const refused = async (url, name, args) => assert.match((await act(teacher.cookie, url, name, args)).value.error, /提交|仍被作業使用/, name);
+    await refused(f.url, "deleteAssignment", [f.course, f.assignment]);
+    await refused(`${f.url}/${f.assignment}`, "removeAssignmentProblem", [f.assignment, f.problem]);
+    await refused("/dashboard/courses", "deleteCourse", [f.course]);
+    await refused("/dashboard/accounts", "deleteAccount", [f.student.id]);
+    await refused(`/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem]);
+    assert.equal(await n("submissions where assignment_id = $1 and problem_id = $2 and user_id = $3", [f.assignment, f.problem, f.student.id]), 1);
+
+    assert.match(await page(teacher.cookie, "/dashboard/courses"), /已有 1 筆提交，不能刪除這門課/);
+    assert.match(await page(teacher.cookie, f.url), /有 1 筆提交，不能刪除/);
+    assert.match(await page(teacher.cookie, `${f.url}/${f.assignment}`), /1 筆提交，不能移除/);
+    assert.match(await page(teacher.cookie, "/dashboard/accounts"), /有 1 筆提交，不能刪除/);
+    assert.match(await page(teacher.cookie, `/dashboard/problems/${f.problem}`), /已有 1 筆提交，不能刪除/);
+  });
+
+  test("without submissions everything can still be deleted", async () => {
+    const f = await fixture();
+    assert.equal((await act(teacher.cookie, `${f.url}/${f.assignment}`, "removeAssignmentProblem", [f.assignment, f.problem])).value, undefined);
+    assert.equal((await act(teacher.cookie, f.url, "deleteAssignment", [f.course, f.assignment])).value, undefined);
+    assert.equal((await act(teacher.cookie, "/dashboard/courses", "deleteCourse", [f.course])).value, undefined);
+    assert.equal((await act(teacher.cookie, "/dashboard/accounts", "deleteAccount", [f.student.id])).value, undefined);
+    assert.equal((await act(teacher.cookie, `/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem])).location, "/dashboard/problems");
+    for (const [table, value] of [["assignments", f.assignment], ["courses", f.course], ["users", f.student.id], ["problems", f.problem]]) {
+      assert.equal(await n(`${table} where id = $1`, [value]), 0, table);
+    }
+  });
+
+  test("practice runs and checks of staff go with the problem or the account", async () => {
+    const staff = await taUser();
+    const run = async () => {
+      const problem = await id("insert into problems (title) values ('scratch')");
+      await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, practice) values ($1, $2, 'cpp', 'x', null, true), ($1, $2, 'cpp', 'x', 1, false)", [staff.id, problem]);
+      return problem;
+    };
+    const first = await run();
+    assert.equal((await act(teacher.cookie, `/dashboard/problems/${first}`, "deleteProblem", [first])).location, "/dashboard/problems");
+    await run();
+    assert.equal((await act(teacher.cookie, "/dashboard/accounts", "deleteAccount", [staff.id])).value, undefined);
+    assert.equal(await n("users where id = $1", [staff.id]), 0);
+  });
+
+  test("a student's submission outside an assignment is kept too, and a refused delete removes nothing", async () => {
+    const problem = await id("insert into problems (title) values ('old')");
+    const student = await user("student");
+    const practice = await id("insert into submissions (user_id, problem_id, language, code, practice) values ($1, $2, 'cpp', 'x', true)", [teacher.id, problem]);
+    await db.rows("insert into submissions (user_id, problem_id, language, code) values ($1, $2, 'cpp', 'x')", [student.id, problem]);
+    assert.match((await act(teacher.cookie, `/dashboard/problems/${problem}`, "deleteProblem", [problem])).value.error, /提交/);
+    assert.equal(await n("submissions where id = $1", [practice]), 1);
+    await db.rows("delete from submissions where problem_id = $1", [problem]);
+  });
+
+  for (const [what, name, args] of [
+    ["an assignment", "deleteAssignment", (f) => [f.course, f.assignment]],
+    ["a course", "deleteCourse", (f) => [f.course]],
+    ["an account", "deleteAccount", (f) => [f.student.id]],
+    ["a problem in an assignment", "removeAssignmentProblem", (f) => [f.assignment, f.problem]],
+  ]) {
+    test(`a submission arriving while ${what} is being deleted wins`, async () => {
+      const f = await fixture();
+      const client = new Client({ connectionString: db.url });
+      await client.connect();
+      try {
+        await client.query("begin");
+        await client.query("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', 'x')", [f.student.id, f.problem, f.assignment]);
+        const url = name === "deleteAccount" ? "/dashboard/accounts" : name === "deleteCourse" ? "/dashboard/courses" : `${f.url}/${f.assignment}`;
+        const deleting = act(teacher.cookie, name === "deleteAssignment" ? f.url : url, name, args(f));
+        await sleep(700);
+        await client.query("commit");
+        assert.match((await deleting).value.error, /提交/);
+        assert.equal(await n("submissions where user_id = $1", [f.student.id]), 1);
+      } finally {
+        await client.end();
+      }
+      await db.rows("delete from submissions where user_id = $1", [f.student.id]);
+    });
+  }
+});
+
+describe("editing an assignment", () => {
+  const taipei = (date) => new Date(date.getTime() + 8 * 3600_000).toISOString().slice(0, 16);
+  const read = (f) => db.one("select * from assignments where id = $1", [f.assignment]);
+  const edit = async (f, changes, who = teacher, version) => {
+    const a = await read(f);
+    const fields = { kind: a.kind, title: a.title, description: a.description, startsAt: taipei(a.starts_at), endsAt: taipei(a.ends_at), version: version ?? a.updated_at.toISOString(), ...changes };
+    return (await act(who.cookie, `${f.url}/${f.assignment}`, "updateAssignment", [f.course, f.assignment, undefined, form(fields)])).value;
+  };
+
+  test("every field, and a time nobody touched keeps its seconds", async () => {
+    const f = await fixture();
+    const before = await read(f);
+    const end = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 9 * 86400_000);
+    assert.equal((await edit(f, { kind: "exam", title: "期中考", description: "說明", endsAt: taipei(end) })).status, "success");
+    const a = await read(f);
+    assert.deepEqual([a.kind, a.title, a.description, a.ends_at.getTime(), a.starts_at.getTime()], ["exam", "期中考", "說明", end.getTime(), before.starts_at.getTime()]);
+  });
+
+  test("an ended assignment can be extended, and then takes submissions again", async () => {
+    const f = await fixture();
+    await submission(f);
+    await db.rows("update assignments set ends_at = now() - interval '1 minute', starts_at = now() - interval '2 days' where id = $1", [f.assignment]);
+    assert.equal((await edit(f, { endsAt: taipei(new Date(Date.now() + 86400_000)) })).status, "success");
+    assert.equal((await db.one("select ends_at > now() as open from assignments where id = $1", [f.assignment])).open, true);
+  });
+
+  test("a stale form is refused", async () => {
+    const f = await fixture();
+    const version = (await read(f)).updated_at.toISOString();
+    assert.equal((await edit(f, { title: "first" }, teacher, version)).status, "success");
+    const second = await edit(f, { title: "second" }, await taUser(f.course), version);
+    assert.equal(second.status, "error");
+    assert.match(second.message, /已被其他人修改/);
+    assert.equal(second.version, version);
+    assert.equal((await read(f)).title, "first");
+  });
+
+  test("with submissions the start can't move into the future; without, it can", async () => {
+    const f = await fixture();
+    const later = taipei(new Date(Date.now() + 2 * 3600_000));
+    assert.equal((await edit(f, { startsAt: later })).status, "success");
+    const g = await fixture();
+    await submission(g);
+    assert.match((await edit(g, { startsAt: later })).message, /已有提交/);
+  });
+
+  test("bad input is refused", async () => {
+    const f = await fixture();
+    for (const bad of [{ title: " " }, { kind: "quiz" }, { endsAt: "2026-02-30T10:00" }, { endsAt: "2000-01-01T00:00" }, { title: "a\0b" }]) {
+      assert.equal((await edit(f, bad)).status, "error", JSON.stringify(bad));
+    }
+    assert.equal((await read(f)).title, "hw");
+  });
+
+  test("a score changes what the same submission is worth; a stale one is refused", async () => {
+    const f = await fixture();
+    await submission(f);
+    const set = async (from, to) => (await act(teacher.cookie, `${f.url}/${f.assignment}`, "updateProblemScore", [f.assignment, f.problem, from, to])).value;
+    assert.equal(await set(100, 40), undefined);
+    assert.match((await set(100, 70)).error, /其他人/);
+    assert.match((await set(40, 1001)).error, /配分/);
+    assert.match(await page(f.student.cookie, `/courses/${f.course}/assignments/${f.assignment}`), /40<\/span>\s*<span[^>]*>／40/);
+  });
+
+  test("students can't", async () => {
+    const f = await fixture();
+    const before = await read(f);
+    await edit(f, { title: "pwned" }, f.student);
+    await act(f.student.cookie, `${f.url}/${f.assignment}`, "updateProblemScore", [f.assignment, f.problem, 100, 0]);
+    assert.deepEqual(await read(f), before);
+    assert.equal((await db.one("select score from assignment_problems where assignment_id = $1", [f.assignment])).score, 100);
+  });
+});
+
+describe("accounts and passwords", () => {
+  const PASSWORD = "correct horse 1";
+  const login = async (account, password, cookie) => act(cookie, "/", "login", [undefined, form({ account, password })]);
+  const jar = (cookies) => Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+  const signedIn = async (cookie) => !(await page(cookie, "/")).includes("尚未登入") && (await page(cookie, "/")).includes("登出");
+  const change = async (cookie, current, password, confirm = password) =>
+    act(cookie, "/password", "changePassword", [undefined, form({ current, password, confirm })]);
+
+  // "student" here has proved their mailbox; "ta" was made by a teacher and appointed.
+  async function account(role = "student", name = `${role === "student" ? "e" : "staff_"}${70000 + serial++}`) {
+    const made = (await act(teacher.cookie, "/dashboard/accounts", "createAccount", [undefined, form({ account: name, password: PASSWORD, identity: "student" })])).value;
+    assert.equal(made.status, "success");
+    const { id: userId } = await db.one("select id from users where lower(account) = lower($1)", [name]);
+    if (role === "student") await db.rows("update users set email_verified = true where id = $1", [userId]);
+    else {
+      const course = await id("insert into courses (name_zh, name_en, year, semester) values ('c', 'c', 115, 1)");
+      await db.rows("insert into course_members (course_id, user_id, role) values ($1, $2, 'ta')", [course, userId]);
+    }
+    return db.one("select id, account from users where lower(account) = lower($1)", [name]);
+  }
+
+  test("case doesn't make a second account, and any case signs in", async () => {
+    const a = await account("student", "e88880001");
+    assert.equal(a.account, "E88880001");
+    const again = await act(teacher.cookie, "/dashboard/accounts", "createAccount", [undefined, form({ account: "E88880001", password: PASSWORD, identity: "teacher" })]);
+    assert.equal(again.value.status, "error");
+    for (const typed of ["e88880001", "E88880001"]) assert.equal((await login(typed, PASSWORD)).location, "/courses", typed);
+    const staff = await account("ta", "Mixed_Case1");
+    assert.equal(staff.account, "Mixed_Case1");
+    assert.equal((await login("mixed_case1", PASSWORD)).location, "/");
+  });
+
+  test("an invitation in capitals finds the account in lower case", async () => {
+    const f = await fixture();
+    const old = await user("student", "x99990001");
+    await db.rows("update users set email_verified = true where id = $1", [old.id]);
+    const raw = randomBytes(16).toString("hex");
+    await db.rows("insert into course_invitations (course_id, account, token_hash, expires_at) values ($1, 'X99990001', $2, now() + interval '1 hour')", [f.course, createHash("sha256").update(raw).digest("hex")]);
+    assert.equal((await act(null, `/join/verify/${raw}`, "completeJoin", [raw, undefined, form({})])).location, "/?joined=1");
+    assert.equal(await n("users where lower(account) = 'x99990001'"), 1);
+    assert.equal(await n("course_members where course_id = $1 and user_id = $2", [f.course, old.id]), 1);
+    const invite = await act(teacher.cookie, `/dashboard/courses/${f.course}/members`, "inviteOne", [f.course, undefined, form({ account: "X99990001", role: "student" })]);
+    assert.match(invite.value.message, /已是課程成員/);
+  });
+
+  test("changing the password signs out everywhere else, not here", async () => {
+    const a = await account();
+    const here = (await login(a.account, PASSWORD)).cookies;
+    const there = (await login(a.account, PASSWORD)).cookies;
+    assert.ok((await signedIn(jar(here))) && (await signedIn(jar(there))));
+
+    assert.match((await change(jar(here), "wrong password", "new password 1")).value.message, /目前的密碼錯誤/);
+    assert.equal((await change(jar(here), PASSWORD, "short")).value.status, "error");
+    assert.equal((await change(jar(here), PASSWORD, "new password 1", "different 12")).value.status, "error");
+    const changed = await change(jar(here), PASSWORD, "new password 1");
+    assert.equal(changed.value.status, "success");
+
+    assert.equal(await signedIn(jar({ ...here, ...changed.cookies })), true);
+    assert.equal(await signedIn(jar(there)), false);
+    assert.equal(await signedIn(jar(here)), false);
+    assert.equal((await login(a.account, PASSWORD)).location, null);
+    assert.equal((await login(a.account, "new password 1")).location, "/courses");
+  });
+
+  test("a session from before versions works until the password changes", async () => {
+    const a = await account();
+    const old = `session=${await token({ userId: a.id })}`;
+    assert.equal(await signedIn(old), true);
+    await db.rows("update users set session_version = 1 where id = $1", [a.id]);
+    assert.equal(await signedIn(old), false);
+  });
+
+  test("the device cookie is no session, and the session is no device", async () => {
+    const a = await account();
+    const { session, device } = (await login(a.account, PASSWORD)).cookies;
+    assert.ok(session && device);
+    assert.equal(await signedIn(`session=${device}`), false);
+    for (let i = 0; i < 10; i++) await login(a.account, "wrong password");
+    assert.match((await login(a.account, PASSWORD, `device=${session}`)).value.error, /次數過多/);
+  });
+
+  test("10 attempts, however parallel; unknown accounts look the same", async () => {
+    const a = await account();
+    for (const name of [a.account, "NOBODY12345"]) {
+      const all = await Promise.all(Array.from({ length: 14 }, () => login(name, "wrong password")));
+      const errors = all.map((r) => r.value.error);
+      assert.equal(errors.filter((e) => e === "帳號或密碼錯誤").length, 10, name);
+      assert.equal(errors.filter((e) => /次數過多/.test(e)).length, 4, name);
+    }
+    assert.match((await login(a.account.toLowerCase(), PASSWORD)).value.error, /次數過多/, "case is no way around it");
+    await db.rows("update login_throttles set started_at = now() - interval '16 minutes'");
+    assert.equal((await login(a.account, PASSWORD)).location, "/courses");
+  });
+
+  test("a success starts the count again", async () => {
+    const a = await account();
+    for (let i = 0; i < 9; i++) await login(a.account, "wrong password");
+    assert.equal((await login(a.account, PASSWORD)).location, "/courses");
+    assert.equal((await login(a.account, "wrong password")).value.error, "帳號或密碼錯誤");
+  });
+
+  test("guessing from elsewhere doesn't lock the owner's own browser out", async () => {
+    const a = await account();
+    const { device } = (await login(a.account, PASSWORD)).cookies;
+    for (let i = 0; i < 11; i++) await login(a.account, "wrong password");
+    assert.match((await login(a.account, PASSWORD)).value.error, /次數過多/);
+    assert.equal((await login(a.account, PASSWORD, `device=${device}`)).location, "/courses");
+    const victim = await account();
+    for (let i = 0; i < 10; i++) await login(victim.account, "wrong password");
+    assert.match((await login(victim.account, PASSWORD, `device=${device}`)).value.error, /次數過多/, "someone else's device");
+  });
+
+  test("the current-password box is limited too", async () => {
+    const a = await account();
+    const cookie = jar((await login(a.account, PASSWORD)).cookies);
+    for (let i = 0; i < 10; i++) await change(cookie, "wrong password", "new password 1");
+    assert.match((await change(cookie, PASSWORD, "new password 1")).value.message, /次數過多/);
+  });
+
+  const forgot = async (studentId) => (await act(null, "/", "requestPasswordReset", [studentId])).value;
+  const mailsTo = (a) => smtp.mails.filter((m) => m.to === `${a.account.toLowerCase()}@school.test`);
+  const reset = (raw, password = "reset password 1") => act(null, `/reset/${raw}`, "completeReset", [raw, undefined, form({ password, confirm: password })]);
+
+  test("a student resets through the school mailbox, once", async () => {
+    const a = await account();
+    const session = jar((await login(a.account, PASSWORD)).cookies);
+    for (let i = 0; i < 10; i++) await login(a.account, "wrong password");
+
+    assert.equal((await forgot(a.account.toLowerCase())).ok, true);
+    await until("the mail", () => mailsTo(a).length === 1);
+    const raw = mailsTo(a)[0].body.match(/\/reset\/([A-Za-z0-9_-]{43})/)[1];
+    assert.equal(await n("password_resets where token_hash = $1", [raw]), 0, "never stored as sent");
+    assert.match(await page(null, `/reset/${raw}`), new RegExp(a.account));
+    assert.equal(await n("password_resets where user_id = $1", [a.id]), 1, "opening changes nothing");
+
+    assert.equal((await reset(raw)).location, "/?reset=1");
+    assert.equal(await signedIn(session), false);
+    assert.equal((await login(a.account, "reset password 1")).location, "/courses", "the lock is lifted");
+    assert.equal((await login(a.account, PASSWORD)).location, null);
+    assert.match((await reset(raw, "another password 2")).value.message, /已使用過/);
+  });
+
+  test("one mail per 5 minutes; a failed mail doesn't count", async () => {
+    const a = await account();
+    smtp.fail = true;
+    await forgot(a.account);
+    await sleep(1200);
+    assert.equal(await n("password_resets where user_id = $1", [a.id]), 0);
+    smtp.fail = false;
+    await forgot(a.account);
+    await until("the mail", () => mailsTo(a).length === 1);
+    await forgot(a.account);
+    await sleep(1200);
+    assert.equal(mailsTo(a).length, 1);
+  });
+
+  test("unknown accounts and staff get the same answer and no mail", async () => {
+    const student = await account();
+    // ID-shaped names, so that only the rules keep the mail back.
+    const staff = await account("ta", `t${80000 + serial++}`);
+    const madeByTeacher = await account("student", `u${80000 + serial++}`);
+    await db.rows("update users set email_verified = false where id = $1", [madeByTeacher.id]);
+    const aTeacher = await user("teacher", `P${80000 + serial++}`);
+    await db.rows("update users set email_verified = true where id = $1", [aTeacher.id]);
+    const before = smtp.mails.length;
+    const answers = [await forgot("Z12345678"), await forgot(staff.account), await forgot(madeByTeacher.account), await forgot(aTeacher.account)];
+    await sleep(1200);
+    assert.equal(smtp.mails.length, before);
+    answers.push(await forgot(student.account));
+    for (const answer of answers) assert.deepEqual(answer, answers[0]);
+    assert.equal(await n("password_resets where user_id = $1", [staff.id]), 0);
+    assert.equal((await forgot("a@b.c")).ok, false);
+  });
+
+  test("an expired link does nothing", async () => {
+    const a = await account();
+    const raw = randomBytes(32).toString("base64url");
+    await db.rows("insert into password_resets (token_hash, user_id, emailed, expires_at) values ($1, $2, true, now() - interval '1 second')", [createHash("sha256").update(raw).digest("hex"), a.id]);
+    assert.match(await page(null, `/reset/${raw}`), /連結無效/);
+    assert.match((await reset(raw)).value.message, /已過期/);
+    assert.equal((await login(a.account, PASSWORD)).location, "/courses");
+  });
+
+  test("the same link used twice at once works once", async () => {
+    const a = await account();
+    const made = (await act(teacher.cookie, "/dashboard/accounts", "createResetLink", [a.id])).value;
+    const raw = made.url.split("/reset/")[1];
+    const both = await Promise.all([reset(raw, "password number 1"), reset(raw, "password number 2")]);
+    assert.equal(both.filter((r) => r.location).length, 1);
+  });
+
+  test("only teachers make reset links, and the newest one counts", async () => {
+    const target = await account("ta");
+    const student = await user("student");
+    for (const who of [ta, student]) {
+      assert.equal((await act(who.cookie, "/dashboard/accounts", "createResetLink", [target.id])).value?.url, undefined);
+    }
+    assert.equal(await n("password_resets where user_id = $1", [target.id]), 0);
+    assert.doesNotMatch(await page(ta.cookie, "/dashboard/accounts"), /重設密碼連結/);
+    assert.match(await page(teacher.cookie, "/dashboard/accounts"), /重設密碼連結/);
+    assert.equal((await act(teacher.cookie, "/dashboard/accounts", "createResetLink", [teacher.id])).value.status, "error");
+
+    const link = async () => (await act(teacher.cookie, "/dashboard/accounts", "createResetLink", [target.id])).value.url.split("/reset/")[1];
+    const first = await link();
+    const second = await link();
+    assert.match((await reset(first)).value.message, /無效/);
+    assert.equal((await reset(second)).location, "/?reset=1");
+    assert.equal((await login(target.account, "reset password 1")).location, "/");
+  });
+});
+
+describe("monitor", () => {
+  before(() => db.rows("delete from submissions"));
+
+  const states = async () => [...(await page(teacher.cookie, "/dashboard/monitor")).matchAll(/data-state="(\w+)"/g)].map((m) => m[1]).slice(0, 3);
+
+  test("no worker, a stuck queue, a retry and a lost lease show", async () => {
+    assert.deepEqual(await states(), ["down", "ok", "ok"]);
+    const f = await fixture();
+    const queued = await submission(f);
+    await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '45 seconds' where id = $1", [queued]);
+    assert.deepEqual(await states(), ["down", "ok", "down"]);
+    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /沒有在處理/);
+
+    await db.rows("update submissions set next_attempt_at = now() + interval '20 seconds' where id = $1", [queued]);
+    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /秒後重試/);
+    await db.rows("update submissions set verdict = 'JUDGING', next_attempt_at = null, lease_expires_at = now() - interval '1 second' where id = $1", [queued]);
+    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /評測中斷/);
+
+    await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
+    const html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.match(html, /INJECTED_REASON/);
+    assert.ok(html.includes(`/submissions/${queued}`));
+    assert.doesNotMatch(await page(ta.cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/, "teachers only");
+  });
+
+  test("a check links to the workbench, not to a submission", async () => {
+    const problem = await id("insert into problems (title) values ('checked')");
+    const run = await id("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, judged_at, message) values ($1, $2, 'cpp', 'REFERENCE_SECRET', 1, 'SE', now(), 'boom')", [teacher.id, problem]);
+    const html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.ok(html.includes(`/dashboard/problems/${problem}`) && !html.includes(`/submissions/${run}"`));
+    assert.doesNotMatch(html, /REFERENCE_SECRET/);
+  });
+
+  test("students and visitors see none of it", async () => {
+    const student = await user("student");
+    for (const cookie of [student.cookie, null]) {
+      assert.doesNotMatch(await page(cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/);
+    }
+  });
+
+  test("a running worker is seen, and its absence once it stops", async () => {
+    await db.rows("delete from submissions");
+    const worker = startWorker({ databaseUrl: db.url, goJudgeUrl: proxy.url, cwd: tmp.dir });
+    try {
+      await worker.ready();
+      await until("the worker to show", async () => (await states())[0] === "ok");
+      assert.deepEqual(await states(), ["ok", "ok", "ok"]);
+    } finally {
+      await worker.stop();
+    }
+    await until("the worker to disappear", async () => (await states())[0] === "down");
+  });
+
+  test("a dead sandbox shows", async () => {
+    await proxy.down();
+    assert.equal((await states())[1], "down");
+  });
+});

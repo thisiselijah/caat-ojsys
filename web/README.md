@@ -583,50 +583,42 @@ async function ProblemList() {
 
 ## 6. 快取（Cache Components）
 
+> **`"use cache"` 函式就是一個公開端點**：Next.js 會給它一個 ID，任何人拿到 ID 就能用任意參數呼叫並取得回傳值，
+> 不經過任何登入或權限檢查。只能用在**對所有人公開**的資料；機密（系統設定、測資、參考解、考題、成績）一律不要快取。
+> `e2e/permissions.test.mjs` 會擋下沒有被審視過的這類函式。
+
 用 `"use cache"` 指令把函式或元件的結果快取起來，並搭配 `cacheLife` 設定存活時間、`cacheTag` 標記以便之後失效：
 
 ```ts
-// src/lib/problems.ts
+// 範例：任何人都能看的資料
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
-import { eq } from "drizzle-orm";
+import { count } from "drizzle-orm";
 import { db } from "@/db";
 import { problems } from "@/db/schema";
 
-export async function getProblem(id: number) {
+export async function getPublicStats() {
   "use cache";
   cacheLife("hours");          // seconds / minutes / hours / days / weeks / max
-  cacheTag(`problem-${id}`);
+  cacheTag("stats");
 
-  const [problem] = await db.select().from(problems).where(eq(problems.id, id)).limit(1);
-  return problem;
-}
-
-export async function listProblems() {
-  "use cache";
-  cacheLife("hours");
-  cacheTag("problems");
-
-  return db
-    .select({ id: problems.id, title: problems.title })
-    .from(problems)
-    .where(eq(problems.isPublic, true))
-    .orderBy(problems.id);
+  const [stats] = await db.select({ problems: count() }).from(problems);
+  return stats;
 }
 ```
 
 注意事項：
 
-- 函式參數會成為快取 key 的一部分，所以 `getProblem(1)` 與 `getProblem(2)` 是不同的快取。
-- `"use cache"` 函式內**不能**呼叫 `cookies()`、`headers()`；需要使用者身分時，在外面讀好再當參數傳入。
+- 函式參數會成為快取 key 的一部分，不同參數是不同的快取。
+- `"use cache"` 函式內**不能**呼叫 `cookies()`、`headers()`。也不要把使用者身分當參數傳入來做權限判斷：參數可以被偽造。
 - 回傳值必須可序列化（`Date`、一般物件、陣列都可以）。
 
 何時要快取、何時不要：
 
 | 資料 | 作法 |
 | --- | --- |
-| 題目內容、題目列表 | `"use cache"` + `cacheLife("hours")` |
-| 排行榜 | `"use cache"` + `cacheLife("minutes")` |
+| 對所有人公開的統計 | `"use cache"` + `cacheLife("minutes")` |
+| 題目、測資、系統設定、成績 | 不快取：都有權限或機密 |
 | 評測結果、個人提交紀錄 | 不快取，包在 `<Suspense>` |
 
 > `new Date()`、`Math.random()` 這類同步值，若要每次請求重新產生，先 `await io()`（`next/cache`）再讀取。
@@ -885,7 +877,7 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 | 寄件者 | `MAIL_FROM` |
 | go-judge 網址 | `GO_JUDGE_URL` |
 
-程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。
+程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。它每次都查 DB、刻意不快取（見第 6 節）。
 `DATABASE_URL`、`SESSION_SECRET` 刻意不開放在網頁修改：前者是讀設定本身的前提，後者外流就能偽造任何人的登入。
 
 ### 帳號與登入
@@ -893,17 +885,46 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 - 登入在首頁的 TUI 視窗：選「登入」後依序輸入 `login:`（帳號／學號）與 `Password:`（不回顯），
   錯誤會顯示訊息並回到 `login:`，`Esc`／`Ctrl+C` 取消（`src/app/tui-login.tsx`）。
   舊的 `/login` 會轉址到 `/`（`next.config.ts` 的 `redirects`，保留 `?joined=1` 等參數）；未登入存取後台也會導回 `/`。
-- 登入／登出的 Server Action 在 `src/app/actions/auth.ts`。
-- Session：登入後在 httpOnly cookie 存放簽章過的 JWT（只含 `userId`，7 天有效）。
+- 登入／登出的 Server Action 在 `src/app/actions/auth.ts`。帳號不分大小寫（`lower(account)` 唯一索引），學生帳號一律存成大寫。
+- Session：登入後在 httpOnly cookie 存放簽章過的 JWT（`userId` 與 `users.session_version`，7 天有效）。改密碼時版本 +1，舊的 session 全部失效。
+- 登入限制（`src/lib/throttle.ts`）：同一帳號 15 分鐘內最多 10 次嘗試，成功即歸零。登入過的瀏覽器有 `device` cookie、另外計數，
+  所以別人亂猜不會把本人在自己的瀏覽器上鎖在外面（沒登入過的裝置仍會被鎖）。目前沒有依 IP 的限制。
+- 修改密碼：`/password`（TUI 選單與 sidebar 都有入口），需輸入目前的密碼。
+- 忘記密碼：
+  - 驗證過學校信箱的帳號（`users.email_verified`：透過邀請連結註冊或認領）：首頁 TUI 選「忘記密碼」、輸入學號，連結寄到學校信箱（60 分鐘有效，每 5 分鐘最多一封）。不論帳號是否存在，回應都相同。
+  - 教師與由教師建立的帳號不能自助重設（帳號名稱不代表學校信箱）：由**教師**在「帳號管理」產生一次性連結（24 小時有效）交給本人。助教不能產生連結。
+  - 唯一的教師也忘記時：在伺服器上執行 `npm run user:password -- <account>`。
 - 取得目前使用者：`await getCurrentUser()`（`@/lib/auth`），會讀 cookie，所以要放在 `<Suspense>` 內。
 - 密碼：以 Node 內建 scrypt 雜湊（`src/lib/password.ts`）。
-- 教師／助教帳號：在後台「帳號管理」建立，或用指令（密碼會在執行後提示輸入）：
+- 帳號只有兩種身分：教師與一般（學生）。**助教不是身分**，而是某門課的角色（見「權限」）。
+- 教師帳號與沒有學號的帳號：由教師在後台「帳號管理」建立，或用指令（密碼會在執行後提示輸入）：
 
 ```bash
-npm run user:create -- <account> [student|teacher|ta]
+npm run user:create -- <account> [student|teacher]
 ```
 
 > 正式環境 cookie 會加上 `Secure`，必須透過 HTTPS 連線才能登入。
+
+### 權限
+
+判斷都在 `src/lib/auth.ts`；每個頁面與 Server Action 各自檢查，`e2e/permissions.test.mjs` 逐一測試，新增的 action 沒有歸類時測試會失敗。
+
+| | 教師 | 本課助教 | 別課助教 | 學生 |
+| --- | :-: | :-: | :-: | :-: |
+| 建立／刪除課程、指派／移除助教 | ✓ | | | |
+| 帳號、系統設定、系統監控 | ✓ | | | |
+| 本課作業與考試、配分、延期 | ✓ | ✓ | | |
+| 本課學生名單、邀請連結 | ✓ | ✓ | | |
+| 看本課學生的提交 | ✓ | ✓ | | |
+| 題庫（含測資、參考解）：看、改、練習 | ✓ | ✓ | ✓ | |
+| 交作業 | | ✓ | | ✓ |
+
+- 教師是全域身分；助教是 `course_members.role = 'ta'`，只在那門課有效，改動在下一個請求生效。
+- **題庫全站共用**：任何一門課的助教都看得到、也改得動所有題目與解答，包括他自己正在修的課的考題；改題會影響所有用到它的作業。
+- 是課程成員就能交那門課的作業，助教也一樣（會留下正式提交，因此也會擋刪除）。從題庫進題目時預設是「練習」。
+- 練習提交（`submissions.practice`）只有本人與教師看得到。
+- 指派助教：教師在「管理成員」直接指派已有帳號、把學生設為助教，或用邀請名單（角色選助教）。助教不能邀請或移除助教。
+- Migration 0018 會把舊的全域助教轉成一般帳號，**不會**自動指派到任何課程。
 
 ### 學生註冊：課程邀請連結
 
@@ -917,10 +938,12 @@ npm run user:create -- <account> [student|teacher|ta]
    （24 小時有效，同一學號每分鐘最多寄一次）；不在名單上的學號會被拒絕。
 3. 學生開啟信中連結（`/join/verify/<token>`）：
    - 新學號：設定密碼 → 建立學生帳號、依名單角色加入課程、自動登入。
-   - 已有帳號：按「確認加入」→ 依名單角色加入課程，之後用原密碼登入。
+   - 別人替他建立、尚未驗證信箱的帳號：**必須設定新密碼**才加入，原密碼與舊 session 隨即失效（避免建帳號的人冒用）。
+     教師與任何課的助教不適用，否則同名信箱的持有人就能接管該帳號。
+   - 其他已有帳號：按「確認加入」→ 依名單角色加入課程，之後用原密碼登入。
 4. 加入後該學號即從名單移除。名單上的學號可隨時移除，已寄出的驗證連結會隨之失效。
 
-沒有「直接把帳號加進課程」的功能：所有人都必須在名單上並通過信箱驗證才會成為成員。
+除了教師指派助教以外，沒有「直接把帳號加進課程」的功能：學生都必須在名單上並通過信箱驗證才會成為成員。
 
 安全設計：資料庫只存 token 的 SHA-256；開啟驗證連結不會改變任何資料，要送出表單才生效
 （避免信箱的連結掃描器自動觸發）；學號一律轉成大寫；寄信失敗時保留名單、只清掉 token。
@@ -933,16 +956,21 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 
 ### 題目管理（題庫）
 
-後台「題目管理」（`src/app/dashboard/problems/`），教師與助教可用：
+後台「題目管理」（`src/app/dashboard/problems/`），教師與任何一門課的助教共用：
 
 - `/dashboard/problems`：題庫列表（題號、名稱、限制、測資數、參考解答語言、使用中的作業、出題者），右上「新增題目」。
 - `/dashboard/problems/new`：填寫基本資料（名稱、時間 100–10000 ms、記憶體 16–1024 MB、Markdown 敘述），建立後進入編輯頁。
-- `/dashboard/problems/<id>`：題目編輯頁
-  - **基本資料**：修改上述欄位。
-  - **測資**（`testcases` 表，每題最多 100 筆）：貼上文字或上傳 `.in`／`.out` 檔（UTF-8，輸入與輸出各 3 MB 以內，
-    CRLF 轉為 LF）、刪除、切換「範例」。範例測資會顯示在學生題目頁，其餘測資不會送到瀏覽器。
-  - **參考解答**（`problems.reference_language`／`reference_code`）：CodeMirror 撰寫、儲存、清除；只有教師與助教看得到。
-  - **刪除題目**：連同測資一起刪除；仍被作業使用時不能刪（`ON DELETE RESTRICT`）。
+- `/dashboard/problems/<id>`：題目工作台，獨立整頁、沒有後台的標題與分頁列（所以放在 `src/app/(workbench)/`，不繼承
+  `dashboard/layout.tsx`）；左右兩欄，隨時可切「學生視角」（含未儲存的修改）
+  - 左：**敘述**（可預覽）、**測資**（每題最多 100 筆，貼上或上傳 `.in`／`.out`，UTF-8，各 3 MB 以內，CRLF 轉為 LF；
+    可編輯、刪除、切換「範例」；答案可以留空）、**設定**（限制、使用中的作業、刪除題目）。
+  - 右上：題型與程式。**完整程式**題學生寫 main；**函式題**由助教寫**學生起始碼**（函式簽名）與學生看不到的
+    **評測 main**（要有 `#include "solution.cpp"`），學生只交函式。**參考解**只有教師與助教看得到。
+  - 右下：驗證結果。「儲存並驗證」讓參考解走和學生相同的 judge，逐筆顯示輸入、答案、實際輸出；
+    沒有答案的測資可勾選後把參考解的輸出存成答案。題目或測資一改，狀態就變成「需要重新驗證」。
+  - 儲存只寫入改過的欄位；同一個欄位已被別人改過時會拒絕，不會覆蓋。
+  - 沒有答案的測資不會用來評測學生，也不會顯示成範例。
+  - 仍被作業使用、或有學生提交的題目不能刪（`ON DELETE RESTRICT`）。
 - 上限設定在 `src/app/dashboard/problems/constants.ts`；為了上傳測資，`next.config.ts` 把 Server Action 的
   `bodySizeLimit` 調為 8 MB。測資目前存在資料庫，日後若需要更大的檔案，再改為磁碟／物件儲存。
 - 出題者帳號被刪除時題目會保留，出題者顯示為「帳號已刪除」。
@@ -952,8 +980,8 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 登入後的頁面（`src/app/(app)/`）共用一個可收合的側邊欄：總覽、我的課程（每門課可展開，列出作業／考試與狀態）、
 所有題目、帳號與登出；教師／助教另有「管理後台」。桌面版可收合成窄欄，手機版從左側滑出。
 
-- 學生登入（或透過邀請連結註冊）後進入 `/courses`（總覽：進行中、即將開始、我的課程）；教師／助教登入後回到首頁 TUI。
-- `/courses/<id>`：該課程的作業與考試列表。只有課程成員能看（教師／助教可預覽任何課程），其他人得到 404。
+- 學生登入（或透過邀請連結註冊）後進入 `/courses`（總覽：進行中、即將開始、我的課程）；教師／助教登入後回到首頁 TUI（管理後台、課程、修改密碼、登出）。教師的總覽與 sidebar 列出**所有課程**（建課不會自動成為成員），助教只列出自己的課，sidebar 預設只展開最新學期。
+- `/courses/<id>`：該課程的作業與考試列表。只有課程成員能看（教師可預覽任何課程），其他人得到 404。
 - `/courses/<id>/assignments/<id>`：說明與題目列表（A、B、C…、配分）。**開始前不顯示題目**，只顯示開始時間。
 - 資料查詢與權限在 `src/lib/student.ts`。
 
@@ -961,13 +989,13 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 
 - `/problems`：題目列表；`/problems/<id>`：題目內容（`src/app/problems/`）。
 - 誰看得到（`src/lib/problems.ts`）：
-  - 教師／助教：題庫中所有題目。
+  - 教師、任何一門課的助教：題庫中所有題目。
   - 學生：自己修的課中、**已開始**的作業／考試所包含的題目（考試開始前看不到題目）。
     看不到的題目與不存在的題目一樣回傳 404，避免被猜出題號。
 - 題目敘述以 Markdown 顯示（`src/components/markdown.tsx`）：支援 GFM（表格等）與數學式
   `$...$`／`$$...$$`（KaTeX）。原始 HTML 不會被執行，會以純文字顯示。
-- 題目頁下方有程式碼編輯器（CodeMirror 6，`src/app/(app)/problems/[id]/editor-panel.tsx`）：
-  C／C++／Python 3／Java（`src/lib/languages.ts`，含預設範本），草稿依「題目 × 語言」自動存在瀏覽器 localStorage，
+- 題目頁右側有程式碼編輯器（CodeMirror 6，`src/app/(app)/problems/[id]/editor-panel.tsx`）：
+  C++20；函式題的預設內容是該題的起始碼，其他題是 `src/lib/languages.ts` 的範本。草稿依「題目 × 題型 × 語言」自動存在瀏覽器 localStorage，
   並記住上次選的語言；深淺色跟隨系統。編輯器只在瀏覽器載入（`next/dynamic` + `ssr: false`），不影響頁面首次載入。
 
 ### 作業與考試
@@ -979,20 +1007,41 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 - 列表依開始時間排序，顯示狀態（未開始／進行中／已結束，由 DB 的 `now()` 判斷）、題數與總分。
 - 點進作業（`/dashboard/courses/<id>/assignments/<assignmentId>`）可從題庫加入題目並設定配分，
   題號依加入順序顯示為 A、B、C…；移除只會解除關聯，題目仍留在題庫。
-- 刪除作業會一併刪除它的題目關聯；刪除課程會一併刪除其作業。
+- 在作業頁可編輯類型、名稱、時間、說明與各題配分；配分一改，既有提交的得分依新配分換算。已有提交時，開始時間不能改到未來。
+- **有提交就不能刪**（migration 0017，由外鍵 `ON DELETE RESTRICT` 保證）：作業、作業中的題目、課程、帳號、題目。
+  沒有提交時，刪除作業會一併刪除它的題目關聯；刪除課程會一併刪除其作業。
+  教師／助教自己的練習提交與參考解驗證不算，刪除題目或帳號時會一併清掉（`src/lib/deletion.ts`）。
+  > 0017 的外鍵要求既有提交的「作業＋題目」仍存在於 `assignment_problems`，否則 migration 會失敗並整批回復。
+
+### 系統監控
+
+後台「系統監控」（`src/app/dashboard/monitor/`），只有教師可看，每 5 秒更新：
+
+- worker：以 `pg_stat_activity` 中 `LISTEN "submissions"` 的連線判斷，代表「連著資料庫」，不代表一定評測得動。
+  網站與 worker 用不同 DB 帳號時，網站的帳號需要 `pg_monitor`。
+- go-judge：由**網站伺服器**呼叫 `/version`；網站與 worker 用的網址可能不同（`GO_JUDGE_URL`）。
+- 佇列：超過 30 秒沒人處理、等待超過 2 分鐘、租約過期時標紅。另列出 24 小時統計與最近 7 天的 SE。
+- 不會主動通知，要開著頁面才看得到。
 
 ### 提交與評測
 
 評測由獨立的 Rust worker（`judge/`，說明見 `judge/README.md`）透過 go-judge 進行；網站只負責把提交放進佇列與顯示結果。
 
-- 題目頁右側編輯器下方可選「提交到」哪份作業：學生只能提交到自己課程中**進行中**的作業（未開始／已截止的會列出但不能選）；
-  從作業頁點進題目時（`?a=<作業 id>`）會預先選好。教師／助教可做「練習」提交（不屬於任何作業、不計分），用來驗證題目。
+- 題目頁右側編輯器下方可選「提交到」哪份作業：課程成員（含助教）只能提交到自己課程中**進行中**的作業（未開始／已截止的會列出但不能選）；
+  從作業頁點進題目時（`?a=<作業 id>`）會預先選好。教師／助教可做「練習」提交（不屬於任何作業、不計分）；驗證題目請用題目工作台。
+- **測試**（題目頁的「測試」，`POST /api/test`）：只回答**範例測資對不對**。
+  - 不看時間：不套用題目的時間限制、也不顯示時間；只有 10 秒 CPU／15 秒總時間的安全上限，用來中止不會結束的程式。記憶體限制照常。
+  - 不算提交：不寫入資料庫、不進評測佇列、不影響分數與提交冷卻；看得到題目就能測，截止後也可以。
+  - 只載入範例，不碰隱藏測資；**不回傳程式的輸出**（函式題的評測 main 和學生程式一起編譯，印得出來）。
+  - 由網站直接呼叫 go-judge（`src/lib/sample-test.ts`），所以**網站伺服器要連得到 go-judge**。編譯參數與比對規則和 worker 各有一份，
+    改 `judge/src/judge.rs` 時要一起改；`e2e/test-run.test.mjs` 會拿同一批程式比對兩邊的結果。
+  - 每個網站程序同時最多跑 4 個測試，其餘排隊最多 15 秒；每人一次一個、間隔 2 秒（`src/lib/test-slots.ts`）。
 - 限制：目前只支援 C++；程式碼 64 KB 以內；學生每 10 秒最多提交一次，同時最多 3 筆等待評測。
 - 提交後，編輯器下方的「提交紀錄」每 1.5 秒自動更新，直到評測完成。
 - `/submissions`：我的提交；`/submissions/<id>`：結果、每筆測資的結果（範例會標示）、編譯訊息、程式碼。
-  只有本人與教師／助教看得到。
+  只有本人、教師與該課助教看得到。
 - 作業頁顯示每題的最高得分（通過比例 × 該題配分）與總分。
-- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0014（NOTIFY trigger；0014 是 worker 的重試與租約欄位）。
+- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0018（0018 是課程制助教；0017 是刪除保護、密碼重設與登入限制；NOTIFY trigger；0014 是 worker 的重試與租約欄位；0015–0016 是函式題與參考解驗證）。
 
 本機開發時要評測：
 

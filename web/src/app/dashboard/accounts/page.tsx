@@ -1,11 +1,14 @@
+import Link from "next/link";
 import { Suspense } from "react";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users } from "@/db/schema";
-import { identityLabels, requireStaff } from "@/lib/auth";
+import { courseMembers, courses, submissions, users } from "@/db/schema";
+import { requireTeacher } from "@/lib/auth";
+import { keptSubmissionCounts } from "@/lib/deletion";
 import { DeleteButton } from "@/components/delete-button";
 import { deleteAccount } from "./actions";
 import { CreateAccountForm } from "./create-account-form";
+import { ResetLinkButton } from "./reset-link-button";
 
 export default function AccountsPage() {
   return (
@@ -21,17 +24,8 @@ const dateFormat = new Intl.DateTimeFormat("zh-TW", {
   timeZone: "Asia/Taipei",
 });
 
-type AccountRef = { id: number; identity: string };
-
-/** Mirrors the checks in deleteAccount (the server re-checks anyway). */
-function canDelete(me: AccountRef, target: AccountRef): boolean {
-  if (me.id === target.id) return false;
-  if (target.identity === "teacher" && me.identity !== "teacher") return false;
-  return true;
-}
-
 async function Accounts() {
-  const me = await requireStaff();
+  const me = await requireTeacher();
 
   const list = await db
     .select({
@@ -42,10 +36,18 @@ async function Accounts() {
     })
     .from(users)
     .orderBy(asc(users.id));
+  const assisting = await db
+    .select({ userId: courseMembers.userId, course: courses.nameZh })
+    .from(courseMembers)
+    .innerJoin(courses, eq(courses.id, courseMembers.courseId))
+    .where(eq(courseMembers.role, "ta"))
+    .orderBy(asc(courses.id));
+  const taCourses = Map.groupBy(assisting, (r) => r.userId);
+  const kept = await keptSubmissionCounts(submissions.userId);
 
   return (
     <div className="flex flex-col gap-6">
-      <CreateAccountForm canCreateTeacher={me.identity === "teacher"} />
+      <CreateAccountForm />
 
       <section className="flex flex-col gap-3">
         <h2 className="font-medium">
@@ -70,19 +72,38 @@ async function Accounts() {
                     {u.account}
                     {u.id === me.id && <span className="ml-2 text-xs text-zinc-500">（你）</span>}
                   </td>
-                  <td className="px-4 py-2">{identityLabels[u.identity]}</td>
-                  <td className="px-4 py-2 tabular-nums text-zinc-500">
+                  <td className="px-4 py-2 whitespace-nowrap">
+                    {u.identity === "teacher" ? (
+                      "教師"
+                    ) : taCourses.has(u.id) ? (
+                      <>
+                        助教
+                        <span className="block max-w-56 truncate text-xs text-zinc-500">
+                          {taCourses.get(u.id)!.map((c) => c.course).join("、")}
+                        </span>
+                      </>
+                    ) : (
+                      "學生"
+                    )}
+                  </td>
+                  <td className="px-4 py-2 tabular-nums whitespace-nowrap text-zinc-500">
                     {dateFormat.format(u.createdAt)}
                   </td>
                   <td className="px-4 py-2">
-                    {canDelete(me, u) ? (
-                      <DeleteButton
-                        action={deleteAccount.bind(null, u.id)}
-                        confirmText={`刪除「${u.account}」？`}
-                      />
-                    ) : (
-                      <span className="text-zinc-400">—</span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 whitespace-nowrap">
+                      {u.id !== me.id && <ResetLinkButton userId={u.id} />}
+                      {u.id !== me.id ? (
+                        <DeleteButton
+                          action={deleteAccount.bind(null, u.id)}
+                          blocked={kept.has(u.id) && `有 ${kept.get(u.id)} 筆提交，不能刪除`}
+                          confirmText={`刪除「${u.account}」？`}
+                        />
+                      ) : (
+                        <Link href="/password" className="font-medium underline-offset-4 hover:underline">
+                          修改密碼
+                        </Link>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

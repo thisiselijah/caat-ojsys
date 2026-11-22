@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { Select } from "@/components/select";
 import { saveSettings } from "./actions";
 import { fieldGroups, type FieldDef, type PlainKey } from "./fields";
 
@@ -96,11 +97,16 @@ function Field({
       </label>
       <div className="flex flex-col gap-1">
         {def.input === "secure" ? (
-          <select id={id} name={def.key} defaultValue={value} key={value} className={fieldClass}>
-            <option value="">使用環境變數（{envText ?? "未設定"}）</option>
-            <option value="true">是</option>
-            <option value="false">否</option>
-          </select>
+          <Select
+            id={id}
+            name={def.key}
+            defaultValue={value}
+            options={[
+              { value: "", label: `使用環境變數（${envText ?? "未設定"}）` },
+              { value: "true", label: "是" },
+              { value: "false", label: "否" },
+            ]}
+          />
         ) : (
           <input
             id={id}

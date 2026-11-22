@@ -55,7 +55,8 @@ export async function freePort() {
 }
 
 /** A migrated, empty database in its own container. */
-export async function startDatabase() {
+/** `upTo`: only the migrations up to that number; `migrateAll()` applies the rest. */
+export async function startDatabase({ upTo } = {}) {
   const docker = (...args) => execFileSync("docker", args).toString().trim();
   const id = docker(
     "run", "-d", "--rm", "--label", "caat.e2e=1",
@@ -71,12 +72,25 @@ export async function startDatabase() {
   await until("test database", () => pool.query("select 1").then(() => true, () => false), 60_000);
   const { drizzle } = webRequire("drizzle-orm/node-postgres");
   const { migrate } = webRequire("drizzle-orm/node-postgres/migrator");
-  await migrate(drizzle(pool), { migrationsFolder: path.join(WEB, "drizzle") });
+  const migrations = path.join(WEB, "drizzle");
+  const migrateAll = () => migrate(drizzle(pool), { migrationsFolder: migrations });
+  if (upTo === undefined) await migrateAll();
+  else {
+    const part = tempDir();
+    fs.cpSync(migrations, part.dir, { recursive: true });
+    const file = path.join(part.dir, "meta/_journal.json");
+    const journal = JSON.parse(fs.readFileSync(file, "utf8"));
+    journal.entries = journal.entries.filter((e) => e.idx <= upTo);
+    fs.writeFileSync(file, JSON.stringify(journal));
+    await migrate(drizzle(pool), { migrationsFolder: part.dir });
+    part.remove();
+  }
 
   const rows = async (sql, params) => (await pool.query(sql, params)).rows;
   return {
     url,
     rows,
+    migrateAll,
     one: async (sql, params) => (await rows(sql, params))[0],
     async close() {
       await pool.end();
@@ -188,4 +202,28 @@ export function startWorker({ databaseUrl, goJudgeUrl, concurrency = 2, cwd }) {
     return result;
   };
   return worker;
+}
+
+/** A production build of a copy of web/ in `dir`, running. A running `next dev` is untouched. */
+export async function startWeb(dir, extraEnv) {
+  const app = path.join(dir, "web");
+  fs.cpSync(WEB, app, {
+    recursive: true,
+    verbatimSymlinks: true,
+    mode: fs.constants.COPYFILE_FICLONE,
+    filter: (src) => {
+      const top = path.relative(WEB, src).split(path.sep)[0];
+      return top !== ".next" && !top.startsWith(".env") && top !== "tsconfig.tsbuildinfo";
+    },
+  });
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, NODE_ENV: "production", APP_URL: url, ...extraEnv };
+  delete env.NODE_TEST_CONTEXT;
+  execFileSync("npm", ["run", "build"], { cwd: app, env, stdio: ["ignore", "ignore", "inherit"] });
+  const manifest = JSON.parse(fs.readFileSync(path.join(app, ".next/server/server-reference-manifest.json"), "utf8"));
+  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], { cwd: app, env, stdio: "ignore" });
+  const stop = onExit(() => server.kill());
+  await until("web server", () => fetch(url).then((r) => r.ok, () => false), 60_000);
+  return { url, stop, actions: Object.entries(manifest.node).map(([id, v]) => ({ id, name: v.exportedName })) };
 }

@@ -5,23 +5,16 @@ import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-
 import type { ProblemFormState } from "./actions";
 import { DESCRIPTION_MAX, MEMORY_LIMIT_MB, TIME_LIMIT_MS, TITLE_MAX } from "./constants";
 
-type Values = { title: string; description: string; timeLimitMs: number; memoryLimitMb: number };
-
-/**
- * Title, limits and statement. Used to create a problem (`createProblem`) and
- * to edit one (`updateProblem` bound to its id, with `initial`).
- */
+/** Title, limits and statement of a new problem; editing happens in its workbench ([id]/). */
 export function ProblemForm({
   action,
-  initial,
   submitLabel,
 }: {
   action: (prev: ProblemFormState, formData: FormData) => Promise<ProblemFormState>;
-  initial?: Values;
   submitLabel: string;
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
-  const prev = state?.status === "error" ? state : undefined;
+  const prev = state;
 
   return (
     <form action={formAction} className="flex flex-col gap-3">
@@ -34,7 +27,7 @@ export function ProblemForm({
             maxLength={TITLE_MAX}
             autoComplete="off"
             placeholder="A + B Problem"
-            defaultValue={prev?.title ?? initial?.title}
+            defaultValue={prev?.title}
             className={fieldClass}
           />
         </label>
@@ -47,7 +40,7 @@ export function ProblemForm({
             min={TIME_LIMIT_MS.min}
             max={TIME_LIMIT_MS.max}
             step={100}
-            defaultValue={prev?.timeLimitMs ?? initial?.timeLimitMs ?? TIME_LIMIT_MS.default}
+            defaultValue={prev?.timeLimitMs ?? TIME_LIMIT_MS.default}
             className={`tabular-nums ${fieldClass}`}
           />
         </label>
@@ -59,7 +52,7 @@ export function ProblemForm({
             required
             min={MEMORY_LIMIT_MB.min}
             max={MEMORY_LIMIT_MB.max}
-            defaultValue={prev?.memoryLimitMb ?? initial?.memoryLimitMb ?? MEMORY_LIMIT_MB.default}
+            defaultValue={prev?.memoryLimitMb ?? MEMORY_LIMIT_MB.default}
             className={`tabular-nums ${fieldClass}`}
           />
         </label>
@@ -73,7 +66,7 @@ export function ProblemForm({
           rows={14}
           maxLength={DESCRIPTION_MAX}
           placeholder={"輸入兩個整數 a、b，輸出 a + b。\n\n## 輸入\n一行，兩個整數 a、b（$|a|, |b| \\le 10^9$）。\n\n## 輸出\n一個整數。"}
-          defaultValue={prev?.description ?? initial?.description}
+          defaultValue={prev?.description}
           className={`font-mono ${fieldClass}`}
         />
       </label>
@@ -82,7 +75,7 @@ export function ProblemForm({
           {pending ? "儲存中…" : submitLabel}
         </button>
         {state && (
-          <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+          <p role="alert" className={messageClass(state.status)}>
             {state.message}
           </p>
         )}

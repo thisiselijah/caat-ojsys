@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { asc, count, desc, inArray } from "drizzle-orm";
+import { asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { assignments, courseMembers, courses } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { assignments, courseMembers, courses, submissions } from "@/db/schema";
+import { isTeacher, requireStaff } from "@/lib/auth";
 import { DeleteButton } from "@/components/delete-button";
 import { deleteCourse } from "./actions";
 import { semesterLabels } from "./constants";
@@ -36,11 +36,13 @@ function currentTerm(): { year: number; semester: 1 | 2 } {
 }
 
 async function Courses() {
-  await requireStaff(); // reads the session, so everything below is request-time
+  const me = await requireStaff(); // reads the session, so everything below is request-time
+  const teacher = isTeacher(me);
 
   const list = await db
     .select()
     .from(courses)
+    .where(teacher ? undefined : inArray(courses.id, me.taCourseIds))
     .orderBy(desc(courses.year), desc(courses.semester), asc(courses.nameZh));
 
   // Only counts here; member details live on /dashboard/courses/<id>/members.
@@ -67,15 +69,26 @@ async function Courses() {
     ).map((r) => [r.courseId, r.n]),
   );
 
+  const submissionCounts = new Map(
+    (
+      await db
+        .select({ courseId: assignments.courseId, n: count() })
+        .from(submissions)
+        .innerJoin(assignments, eq(assignments.id, submissions.assignmentId))
+        .where(isNull(submissions.checkRevision))
+        .groupBy(assignments.courseId)
+    ).map((r) => [r.courseId, r.n]),
+  );
+
   const term = currentTerm();
 
   return (
     <div className="flex flex-col gap-6">
-      <CreateCourseForm defaultYear={term.year} defaultSemester={term.semester} />
+      {teacher && <CreateCourseForm defaultYear={term.year} defaultSemester={term.semester} />}
 
       <section className="flex flex-col gap-3">
         <h2 className="font-medium">
-          所有課程 <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
+          {teacher ? "所有課程" : "我擔任助教的課程"} <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
         </h2>
         {list.length === 0 ? (
           <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
@@ -89,6 +102,8 @@ async function Courses() {
                 course={c}
                 memberCount={memberCounts.get(c.id) ?? 0}
                 assignmentCount={assignmentCounts.get(c.id) ?? 0}
+                canDelete={teacher}
+                submissionCount={submissionCounts.get(c.id) ?? 0}
               />
             ))}
           </div>
@@ -102,10 +117,14 @@ function CourseItem({
   course,
   memberCount,
   assignmentCount,
+  submissionCount,
+  canDelete,
 }: {
   course: typeof courses.$inferSelect;
   memberCount: number;
   assignmentCount: number;
+  submissionCount: number;
+  canDelete: boolean;
 }) {
   return (
     <details className="group">
@@ -136,8 +155,6 @@ function CourseItem({
 
       <div className="flex flex-col gap-4 border-t border-zinc-200 bg-zinc-50/50 px-4 py-4 pl-12 text-sm dark:border-zinc-800 dark:bg-zinc-900/40">
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
-          <dt className="text-zinc-500">課程 ID</dt>
-          <dd className="tabular-nums">{course.id}</dd>
           <dt className="text-zinc-500">中文名稱</dt>
           <dd>{course.nameZh}</dd>
           <dt className="text-zinc-500">英文名稱</dt>
@@ -168,13 +185,16 @@ function CourseItem({
           </Link>
         </div>
 
-        <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
-          <DeleteButton
-            action={deleteCourse.bind(null, course.id)}
-            label="刪除課程"
-            confirmText={`刪除「${course.nameZh}」及其修課名單、作業與考試？`}
-          />
-        </div>
+        {canDelete && (
+          <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
+            <DeleteButton
+              action={deleteCourse.bind(null, course.id)}
+              label="刪除課程"
+              blocked={submissionCount > 0 && `已有 ${submissionCount} 筆提交，不能刪除這門課`}
+              confirmText={`刪除「${course.nameZh}」及其修課名單、作業與考試？`}
+            />
+          </div>
+        )}
       </div>
     </details>
   );

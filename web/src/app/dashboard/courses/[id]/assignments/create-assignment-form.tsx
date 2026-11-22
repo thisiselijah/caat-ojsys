@@ -1,9 +1,9 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { messageClass, primaryButtonClass } from "@/components/form-styles";
 import type { CreateAssignmentState } from "./actions";
-import { DESCRIPTION_MAX, TITLE_MAX } from "@/lib/assignments";
+import { AssignmentFields } from "./assignment-fields";
 
 /** `action` is `createAssignment` bound to a course id. */
 export function CreateAssignmentForm({
@@ -25,61 +25,15 @@ export function CreateAssignmentForm({
       className="flex flex-col gap-3 rounded-xl border border-zinc-200 p-5 dark:border-zinc-800"
     >
       <h3 className="font-medium">新增作業／考試</h3>
-      <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
-        <label className="flex flex-col gap-1.5 text-sm">
-          類型
-          <select name="kind" defaultValue={prev?.kind ?? "homework"} className={fieldClass}>
-            <option value="homework">作業</option>
-            <option value="exam">考試</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          名稱
-          <input
-            name="title"
-            required
-            maxLength={TITLE_MAX}
-            autoComplete="off"
-            placeholder="HW1：迴圈練習"
-            defaultValue={prev?.title}
-            className={fieldClass}
-          />
-        </label>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5 text-sm">
-          開始時間
-          <input
-            name="startsAt"
-            type="datetime-local"
-            required
-            defaultValue={prev?.startsAt ?? defaultStartsAt}
-            className={`tabular-nums ${fieldClass}`}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          截止時間
-          <input
-            name="endsAt"
-            type="datetime-local"
-            required
-            defaultValue={prev?.endsAt ?? defaultEndsAt}
-            className={`tabular-nums ${fieldClass}`}
-          />
-        </label>
-      </div>
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span>
-          說明 <span className="text-zinc-500">（Markdown，選填）</span>
-        </span>
-        <textarea
-          name="description"
-          rows={3}
-          maxLength={DESCRIPTION_MAX}
-          defaultValue={prev?.description}
-          className={fieldClass}
-        />
-      </label>
+      <AssignmentFields
+        values={{
+          kind: prev?.kind ?? "homework",
+          title: prev?.title ?? "",
+          description: prev?.description ?? "",
+          startsAt: prev?.startsAt ?? defaultStartsAt,
+          endsAt: prev?.endsAt ?? defaultEndsAt,
+        }}
+      />
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending} className={primaryButtonClass}>
           {pending ? "建立中…" : "建立"}

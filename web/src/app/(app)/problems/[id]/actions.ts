@@ -1,10 +1,10 @@
 "use server";
 
-import { and, count, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { submissions } from "@/db/schema";
-import { getCurrentUser, isStaff } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { isLanguageId, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { getSubmitTargets } from "@/lib/submissions";
 import { MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
@@ -14,7 +14,7 @@ export type SubmitResult = { ok: true; submissionId: number } | { ok: false; err
 /**
  * Queues a submission for judging (the judge worker picks it up via NOTIFY).
  * Called from the editor with plain values, so every field is re-validated.
- * `assignmentId` null = practice, staff only.
+ * `assignmentId` null = practice, staff only (teachers, and TAs of any course).
  */
 export async function submitSolution(input: {
   problemId: unknown;
@@ -46,14 +46,16 @@ export async function submitSolution(input: {
     if (target.status === "ended") return { ok: false, error: "作業已截止" };
   }
 
-  // Throttle: a short cooldown, and a cap on submissions still waiting.
-  if (!isStaff(user.identity)) {
+  // Throttle: a short cooldown (not for practice), and a cap on submissions still waiting.
+  if (assignmentId !== null) {
     const [{ recent }] = await db
       .select({ recent: count() })
       .from(submissions)
       .where(
         and(
           eq(submissions.userId, user.id),
+          isNull(submissions.checkRevision),
+          eq(submissions.practice, false),
           gt(submissions.createdAt, sql`now() - make_interval(secs => ${SUBMIT_COOLDOWN_SECONDS})`),
         ),
       );
@@ -62,7 +64,13 @@ export async function submitSolution(input: {
   const [{ queued }] = await db
     .select({ queued: count() })
     .from(submissions)
-    .where(and(eq(submissions.userId, user.id), inArray(submissions.verdict, ["PENDING", "JUDGING"])));
+    .where(
+      and(
+        eq(submissions.userId, user.id),
+        isNull(submissions.checkRevision),
+        inArray(submissions.verdict, ["PENDING", "JUDGING"]),
+      ),
+    );
   if (queued >= MAX_QUEUED_PER_USER) return { ok: false, error: "還有提交在等待評測，請稍候" };
 
   try {
@@ -72,6 +80,7 @@ export async function submitSolution(input: {
         userId: user.id,
         problemId: problemId as number,
         assignmentId: assignmentId as number | null,
+        practice: assignmentId === null,
         language,
         code: source,
       })

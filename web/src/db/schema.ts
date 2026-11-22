@@ -10,6 +10,7 @@ import {
   smallint,
   text,
   timestamp,
+  uuid,
 } from "drizzle-orm/pg-core";
 
 export const identityEnum = pgEnum("identity", ["student", "teacher", "ta"]);
@@ -206,6 +207,86 @@ export const assignmentProblems = pgTable(
   ],
 );
 
+/**
+ * Judge result. PENDING = waiting in the queue, JUDGING = claimed by a worker.
+ * The rest are final: AC accepted, WA wrong answer, TLE / MLE / OLE time /
+ * memory / output limit exceeded, RE runtime error, CE compile error, SE
+ * system error (judge problem, not the student's fault).
+ */
+export const verdictEnum = pgEnum("verdict", [
+  "PENDING",
+  "JUDGING",
+  "AC",
+  "WA",
+  "TLE",
+  "MLE",
+  "OLE",
+  "RE",
+  "CE",
+  "SE",
+]);
+
+/**
+ * Code submitted for a problem. The table doubles as the judge queue: the
+ * Rust worker (judge/) claims PENDING rows with FOR UPDATE SKIP LOCKED and is
+ * woken by NOTIFY on the "submissions" channel (trigger in migration 0013).
+ */
+export const submissions = pgTable(
+  "submissions",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "cascade" }),
+    // Which assignment the submission counts for; NULL = practice (staff testing).
+    assignmentId: integer("assignment_id").references(() => assignments.id, { onDelete: "set null" }),
+    language: languageEnum("language").notNull(),
+    code: text("code").notNull(),
+    verdict: verdictEnum("verdict").notNull().default("PENDING"),
+    score: smallint("score"), // 0–100: share of test cases passed
+    timeMs: integer("time_ms"), // max over test cases
+    memoryKb: integer("memory_kb"),
+    // Compiler output for CE, reason for SE.
+    message: text("message"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    judgeStartedAt: timestamp("judge_started_at", { withTimezone: true }),
+    judgedAt: timestamp("judged_at", { withTimezone: true }),
+    // Queue bookkeeping, written only by the worker (judge/src/db.rs).
+    // attempts: claims so far that didn't reach a result; back to 0 once judged.
+    attempts: smallint("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }), // retry back-off
+    // A new token per claim: only its holder may extend the lease or save the result.
+    leaseToken: uuid("lease_token"),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("submissions_user_problem_idx").on(t.userId, t.problemId),
+    index("submissions_assignment_idx").on(t.assignmentId),
+    // Keeps the worker's "next PENDING" lookup cheap however large the table gets.
+    index("submissions_queue_idx").on(t.id).where(sql`${t.verdict} = 'PENDING'`),
+    check("submissions_score_check", sql`${t.score} BETWEEN 0 AND 100`),
+  ],
+);
+
+/** Per-test-case outcome of a submission (outputs are not stored). */
+export const submissionResults = pgTable(
+  "submission_results",
+  {
+    submissionId: integer("submission_id")
+      .notNull()
+      .references(() => submissions.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(), // 1-based, in judge order
+    testcaseId: integer("testcase_id").references(() => testcases.id, { onDelete: "set null" }),
+    verdict: verdictEnum("verdict").notNull(),
+    timeMs: integer("time_ms").notNull(),
+    memoryKb: integer("memory_kb").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.submissionId, t.position] })],
+);
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Identity = (typeof identityEnum.enumValues)[number];
@@ -217,6 +298,8 @@ export type Problem = typeof problems.$inferSelect;
 export type NewProblem = typeof problems.$inferInsert;
 export type Testcase = typeof testcases.$inferSelect;
 export type Language = (typeof languageEnum.enumValues)[number];
+export type Verdict = (typeof verdictEnum.enumValues)[number];
+export type Submission = typeof submissions.$inferSelect;
 export type Assignment = typeof assignments.$inferSelect;
 export type NewAssignment = typeof assignments.$inferInsert;
 export type AssignmentKind = (typeof assignmentKindEnum.enumValues)[number];

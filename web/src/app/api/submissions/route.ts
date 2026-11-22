@@ -1,0 +1,31 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { listMySubmissions } from "@/lib/submissions";
+
+/**
+ * GET /api/submissions?problemId=123 → the logged-in user's latest
+ * submissions for that problem. Polled by the editor while any is judging.
+ */
+export async function GET(request: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+
+  const problemId = Number(request.nextUrl.searchParams.get("problemId"));
+  if (!Number.isInteger(problemId) || problemId <= 0) {
+    return NextResponse.json({ error: "problemId is required" }, { status: 400 });
+  }
+
+  const list = await listMySubmissions(user, { problemId, limit: 20 });
+  return NextResponse.json(
+    list.map((s) => ({
+      id: s.id,
+      verdict: s.verdict,
+      score: s.score,
+      timeMs: s.timeMs,
+      memoryKb: s.memoryKb,
+      assignmentTitle: s.assignmentTitle,
+      createdAt: s.createdAt.toISOString(),
+    })),
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}

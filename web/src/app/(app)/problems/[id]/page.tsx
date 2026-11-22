@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser, isStaff } from "@/lib/auth";
 import { getVisibleProblem } from "@/lib/problems";
+import { getSubmitTargets } from "@/lib/submissions";
 import { Markdown } from "@/components/markdown";
 import { UsageList } from "../usage-list";
 import { CodeEditor } from "./code-editor";
@@ -11,12 +12,18 @@ export default function ProblemPage(props: PageProps<"/problems/[id]">) {
   return (
     // params and the session are request-time data, so everything streams in.
     <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
-      <Problem params={props.params} />
+      <Problem params={props.params} searchParams={props.searchParams} />
     </Suspense>
   );
 }
 
-async function Problem({ params }: { params: Promise<{ id: string }> }) {
+async function Problem({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getCurrentUser();
   if (!user) redirect("/");
 
@@ -28,6 +35,10 @@ async function Problem({ params }: { params: Promise<{ id: string }> }) {
   // so students can't probe which ids exist.
   const problem = await getVisibleProblem(user, problemId);
   if (!problem) notFound();
+
+  // ?a=<assignmentId> (links from an assignment page) preselects where to submit.
+  const a = Number((await searchParams).a);
+  const { targets, practice } = await getSubmitTargets(user, problem.id);
 
   return (
     // Container query (@4xl ≈ 56rem of *content* width, not viewport): two panes
@@ -97,7 +108,12 @@ async function Problem({ params }: { params: Promise<{ id: string }> }) {
         </article>
 
         <section aria-label="程式碼" className="flex min-w-0 flex-col @4xl:h-[calc(100dvh-5rem)]">
-          <CodeEditor problemId={problem.id} />
+          <CodeEditor
+            problemId={problem.id}
+            targets={targets}
+            practice={practice}
+            defaultAssignmentId={Number.isInteger(a) ? a : null}
+          />
         </section>
       </div>
     </div>

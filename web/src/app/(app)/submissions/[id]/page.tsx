@@ -1,0 +1,148 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
+import { getCurrentUser } from "@/lib/auth";
+import { languageLabel } from "@/lib/languages";
+import { getSubmissionForViewer } from "@/lib/submissions";
+import { isFinal, verdictInfo } from "@/lib/verdicts";
+import { Narrow } from "../../narrow";
+import { VerdictBadge } from "../../verdict-badge";
+import { AutoRefresh } from "../auto-refresh";
+
+const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  hourCycle: "h23",
+  timeZone: "Asia/Taipei",
+});
+
+export default function SubmissionPage(props: PageProps<"/submissions/[id]">) {
+  return (
+    <Narrow>
+      <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
+        <Submission params={props.params} />
+      </Suspense>
+    </Narrow>
+  );
+}
+
+async function Submission({ params }: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser();
+  if (!user) redirect("/");
+
+  const id = Number((await params).id);
+  if (!Number.isInteger(id) || id <= 0) notFound();
+  // Someone else's submission looks exactly like a missing one (staff excepted).
+  const s = await getSubmissionForViewer(user, id);
+  if (!s) notFound();
+
+  const done = isFinal(s.verdict);
+  const passed = s.results.filter((r) => r.verdict === "AC").length;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <AutoRefresh active={!done} />
+      <Link href="/submissions" className="self-start text-sm text-zinc-500 hover:underline">
+        ← 我的提交
+      </Link>
+
+      <header className="flex flex-col gap-3">
+        <p className="text-sm text-zinc-500">
+          提交 #{s.id}
+          {s.userId !== user.id && <> · {s.account}</>}
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <VerdictBadge verdict={s.verdict} size="lg" />
+          {s.score !== null && <span className="text-2xl font-semibold tabular-nums">{s.score} 分</span>}
+          {!done && <span className="text-sm text-sky-600 dark:text-sky-400">評測中，頁面會自動更新…</span>}
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+          <dt className="text-zinc-500">題目</dt>
+          <dd>
+            <Link
+              href={`/problems/${s.problemId}${s.assignmentId ? `?a=${s.assignmentId}` : ""}`}
+              className="underline underline-offset-4"
+            >
+              {s.problemTitle}
+            </Link>
+          </dd>
+          <dt className="text-zinc-500">作業</dt>
+          <dd>
+            {s.assignmentId && s.courseId ? (
+              <Link href={`/courses/${s.courseId}/assignments/${s.assignmentId}`} className="underline underline-offset-4">
+                {s.assignmentTitle}
+              </Link>
+            ) : (
+              "練習（不計分）"
+            )}
+          </dd>
+          <dt className="text-zinc-500">語言</dt>
+          <dd>{languageLabel(s.language)}</dd>
+          <dt className="text-zinc-500">提交時間</dt>
+          <dd className="tabular-nums">{dateTimeFormat.format(s.createdAt)}</dd>
+          {s.timeMs !== null && (
+            <>
+              <dt className="text-zinc-500">最長時間／最大記憶體</dt>
+              <dd className="tabular-nums">
+                {s.timeMs} ms · {(s.memoryKb! / 1024).toFixed(1)} MB
+              </dd>
+            </>
+          )}
+        </dl>
+      </header>
+
+      {s.message && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-medium">{s.verdict === "CE" ? "編譯訊息" : "訊息"}</h2>
+          <pre className="max-h-80 overflow-auto rounded-md bg-zinc-100 p-3 font-mono text-xs whitespace-pre-wrap dark:bg-zinc-900">
+            {s.message}
+          </pre>
+        </section>
+      )}
+
+      {s.results.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-medium">
+            測資結果 <span className="text-sm font-normal text-zinc-500">（通過 {passed}／{s.results.length}）</span>
+          </h2>
+          <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+                <tr>
+                  <th className="px-4 py-2 font-medium">#</th>
+                  <th className="px-4 py-2 font-medium">結果</th>
+                  <th className="px-4 py-2 text-right font-medium">時間</th>
+                  <th className="px-4 py-2 text-right font-medium">記憶體</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {s.results.map((r) => (
+                  <tr key={r.position}>
+                    <td className="px-4 py-2 tabular-nums">
+                      {r.position}
+                      {r.isSample && <span className="ml-2 text-xs text-sky-600 dark:text-sky-400">範例</span>}
+                    </td>
+                    <td className="px-4 py-2">
+                      <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${verdictInfo[r.verdict].className}`}>
+                        {r.verdict}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 text-right tabular-nums">{r.timeMs} ms</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{(r.memoryKb / 1024).toFixed(1)} MB</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <section className="flex flex-col gap-2">
+        <h2 className="font-medium">程式碼</h2>
+        <pre className="max-h-[32rem] overflow-auto rounded-md border border-zinc-200 bg-zinc-50 p-3 font-mono text-xs dark:border-zinc-800 dark:bg-zinc-900">
+          {s.code}
+        </pre>
+      </section>
+    </div>
+  );
+}

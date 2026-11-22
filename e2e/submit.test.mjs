@@ -1,0 +1,164 @@
+// Browser-style submit (Server Action) → worker → go-judge → result pages.
+// Builds a copy of web/ in a temp directory, so a running `next dev` is untouched.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { after, before, test } from "node:test";
+import { WEB, buildWorker, freePort, onExit, startDatabase, startProxy, startWorker, tempDir, until, webRequire } from "./harness.mjs";
+
+const { encodeReply } = webRequire("next/dist/compiled/react-server-dom-turbopack/client.node");
+const { SignJWT } = webRequire("jose");
+const secret = randomBytes(32).toString("hex");
+const AC = '#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}\n';
+const WA = '#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<(int)((unsigned)a+b)<<"\\n";}\n';
+
+let db, proxy, tmp, worker, stopServer, base, actionId, students, teacher, other, pid, cid, open, ended, foreign;
+
+before(async () => {
+  buildWorker();
+  db = await startDatabase();
+  proxy = await startProxy();
+  tmp = tempDir();
+  const app = path.join(tmp.dir, "web");
+  fs.cpSync(WEB, app, {
+    recursive: true,
+    verbatimSymlinks: true,
+    mode: fs.constants.COPYFILE_FICLONE,
+    filter: (src) => {
+      const top = path.relative(WEB, src).split(path.sep)[0];
+      return top !== ".next" && !top.startsWith(".env") && top !== "tsconfig.tsbuildinfo";
+    },
+  });
+  const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: db.url, SESSION_SECRET: secret };
+  delete env.NODE_TEST_CONTEXT;
+  execFileSync("npm", ["run", "build"], { cwd: app, env, stdio: ["ignore", "ignore", "inherit"] });
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(app, ".next/server/server-reference-manifest.json"), "utf8"));
+  actionId = Object.entries(manifest.node).find(([, v]) => v.exportedName === "submitSolution")[0];
+
+  const port = await freePort();
+  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], { cwd: app, env, stdio: "ignore" });
+  stopServer = onExit(() => server.kill());
+  base = `http://127.0.0.1:${port}`;
+  await until("web server", () => fetch(base).then((r) => r.ok, () => false), 60_000);
+
+  worker = startWorker({ databaseUrl: db.url, goJudgeUrl: proxy.url, cwd: tmp.dir });
+  await worker.ready();
+
+  const id = async (sql, params) => (await db.one(`${sql} returning id`, params)).id;
+  const user = async (account, identity) => {
+    const userId = await id("insert into users (account, password, identity) values ($1, 'x', $2)", [account, identity]);
+    const jwt = await new SignJWT({ userId }).setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("1h").sign(new TextEncoder().encode(secret));
+    return { userId, cookie: `session=${jwt}` };
+  };
+  students = await user("student", "student");
+  other = await user("other", "student");
+  teacher = await user("teacher", "teacher");
+  pid = await id("insert into problems (title) values ('A+B')");
+  await db.rows("insert into testcases (problem_id, position, input, output, is_sample) values ($1,1,'1 2','3',true), ($1,2,'40 2','42',false), ($1,3,'2000000000 2000000000','4000000000',false)", [pid]);
+  cid = await id("insert into courses (name_zh, name_en, year, semester) values ('課','C',115,1)");
+  const cid2 = await id("insert into courses (name_zh, name_en, year, semester) values ('別課','D',115,1)");
+  await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [cid, students.userId]);
+  const assignment = async (course, from, to) => {
+    const aid = await id("insert into assignments (course_id, title, starts_at, ends_at) values ($1, 'hw', now() + $2::interval, now() + $3::interval)", [course, from, to]);
+    await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, 1, 50)", [aid, pid]);
+    return aid;
+  };
+  open = await assignment(cid, "-1 hour", "1 day");
+  ended = await assignment(cid, "-2 days", "-1 day");
+  foreign = await assignment(cid2, "-1 hour", "1 day");
+});
+
+after(async () => {
+  if (worker) await worker.stop();
+  stopServer?.();
+  await proxy?.down();
+  await db?.close();
+  tmp?.remove();
+});
+
+async function submit(who, overrides = {}) {
+  const args = { problemId: pid, language: "cpp", assignmentId: open, code: AC, ...overrides };
+  const res = await fetch(`${base}/problems/${pid}`, {
+    method: "POST",
+    body: await encodeReply([args]),
+    headers: { "Next-Action": actionId, Accept: "text/x-component", Origin: base, Cookie: who?.cookie ?? "" },
+  });
+  const text = await res.text();
+  const line = text.split("\n").find((l) => l.startsWith("1:"));
+  assert.ok(line, text.slice(0, 300));
+  return JSON.parse(line.slice(2));
+}
+
+const page = async (who, url) => (await (await fetch(base + url, { headers: { Cookie: who.cookie } })).text()).replaceAll("<!-- -->", "");
+const skipCooldown = () => db.rows("update submissions set created_at = now() - interval '1 minute'");
+const judged = (id) =>
+  until(`submission ${id}`, async () => {
+    const s = await db.one("select * from submissions where id = $1", [id]);
+    return !["PENDING", "JUDGING"].includes(s.verdict) && s;
+  }, 60_000);
+
+test("invalid submissions are rejected and not stored", async () => {
+  const rejected = async (who, overrides, error) => assert.deepEqual(await submit(who, overrides), { ok: false, error });
+  await rejected(students, { assignmentId: ended }, "作業已截止");
+  await rejected(students, { assignmentId: foreign }, "你不能提交到這份作業");
+  await rejected(students, { assignmentId: null }, "請選擇要提交的作業");
+  await rejected(students, { code: "  " }, "程式碼是空的");
+  await rejected(students, { language: "python" }, "不支援的語言");
+  await rejected(students, { problemId: "1; drop" }, "參數錯誤");
+  await rejected(null, {}, "請先登入");
+  assert.equal((await db.rows("select id from submissions")).length, 0);
+});
+
+test("submit, get judged, see the result", async () => {
+  const first = await submit(students, { code: WA });
+  const wa = await judged(first.submissionId);
+  assert.deepEqual([wa.verdict, wa.score], ["WA", 66]);
+  assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 10 秒後再試" });
+  await skipCooldown();
+  const ac = await judged((await submit(students)).submissionId);
+  assert.equal(ac.verdict, "AC");
+
+  const api = JSON.parse(await page(students, `/api/submissions?problemId=${pid}`));
+  assert.deepEqual(api.map((s) => [s.id, s.verdict, s.score]), [[ac.id, "AC", 100], [wa.id, "WA", 66]]);
+  assert.deepEqual(JSON.parse(await page(other, `/api/submissions?problemId=${pid}`)), []);
+  assert.equal((await fetch(`${base}/api/submissions?problemId=${pid}`)).status, 401);
+
+  const detail = await page(students, `/submissions/${wa.id}`);
+  for (const text of ["WA 答案錯誤", "通過 2／3", "範例"]) assert.ok(detail.includes(text), text);
+  assert.ok(!detail.includes("4000000000"), "hidden test data is not exposed");
+  assert.match(await page(other, `/submissions/${wa.id}`), /name="robots" content="noindex"/);
+  assert.match(await page(teacher, `/submissions/${wa.id}`), /WA 答案錯誤/);
+
+  const assignment = await page(students, `/courses/${cid}/assignments/${open}`);
+  assert.match(assignment, /50<\/span>\s*<span[^>]*>／50/);
+  const list = await page(students, "/submissions");
+  assert.ok(list.includes(`#${ac.id}`) && list.includes(`#${wa.id}`));
+});
+
+test("a compile error reaches the result page", async () => {
+  await skipCooldown();
+  const { submissionId } = await submit(students, { code: "int main(){ return x; }" });
+  assert.equal((await judged(submissionId)).verdict, "CE");
+  assert.match(await page(students, `/submissions/${submissionId}`), /was not declared/);
+});
+
+test("at most 3 submissions waiting per student", async () => {
+  await skipCooldown();
+  await db.rows(
+    `insert into submissions (user_id, problem_id, assignment_id, language, code, verdict, created_at, lease_token, lease_expires_at)
+     select $1, $2, $3, 'cpp', 'x', 'JUDGING', now() - interval '1 minute', gen_random_uuid(), now() + interval '10 minutes'
+     from generate_series(1, 3)`,
+    [students.userId, pid, open],
+  );
+  assert.deepEqual(await submit(students), { ok: false, error: "還有提交在等待評測，請稍候" });
+});
+
+test("staff can practise, without cooldown", async () => {
+  const a = await submit(teacher, { assignmentId: null });
+  const b = await submit(teacher, { assignmentId: null });
+  assert.equal((await judged(a.submissionId)).verdict, "AC");
+  assert.equal((await judged(b.submissionId)).verdict, "AC");
+});

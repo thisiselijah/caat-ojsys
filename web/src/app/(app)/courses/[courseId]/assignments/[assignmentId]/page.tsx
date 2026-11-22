@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
 import { dateTimeFormat, problemLabel } from "@/lib/assignments";
 import { getAssignmentForViewer } from "@/lib/student";
+import { bestScores } from "@/lib/submissions";
 import { Markdown } from "@/components/markdown";
 import { KindBadge, StatusBadge } from "../../../../assignment-badges";
 import { Narrow } from "../../../../narrow";
@@ -33,6 +34,12 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
   if (!data) notFound();
   const { course, assignment, problems } = data;
   const totalScore = problems?.reduce((sum, p) => sum + p.score, 0) ?? 0;
+  // The viewer's best result per problem (share of test cases passed × the problem's score).
+  const best = problems ? await bestScores(user.id, assignment.id, problems.map((p) => p.problemId)) : new Map();
+  const earned = (p: { problemId: number; score: number }) =>
+    Math.round(((best.get(p.problemId)?.best ?? 0) * p.score) / 100);
+  const myTotal = problems?.reduce((sum, p) => sum + earned(p), 0) ?? 0;
+  const attempted = best.size > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -62,6 +69,11 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
           <>
             <h2 className="font-medium">
               題目 <span className="text-sm font-normal text-zinc-500">（{problems.length} 題，共 {totalScore} 分）</span>
+              {attempted && (
+                <span className="ml-3 text-sm font-normal">
+                  我的得分 <span className="font-semibold tabular-nums">{myTotal}</span>／{totalScore}
+                </span>
+              )}
             </h2>
             {problems.length === 0 ? (
               <p className="text-sm text-zinc-500">這份{assignment.kind === "exam" ? "考試" : "作業"}還沒有題目。</p>
@@ -73,7 +85,7 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                       <th className="w-14 px-4 py-2 font-medium">題號</th>
                       <th className="px-4 py-2 font-medium">題目</th>
                       <th className="px-4 py-2 font-medium whitespace-nowrap">限制</th>
-                      <th className="px-4 py-2 text-right font-medium">配分</th>
+                      <th className="px-4 py-2 text-right font-medium">得分／配分</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -81,14 +93,23 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                       <tr key={p.problemId}>
                         <td className="px-4 py-3 font-semibold">{problemLabel(i)}</td>
                         <td className="px-4 py-3">
-                          <Link href={`/problems/${p.problemId}`} className="font-medium underline-offset-4 hover:underline">
+                          <Link href={`/problems/${p.problemId}?a=${assignment.id}`} className="font-medium underline-offset-4 hover:underline">
                             {p.title}
                           </Link>
                         </td>
                         <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
                           {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums">{p.score}</td>
+                        <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                          {best.has(p.problemId) ? (
+                            <span className={earned(p) === p.score ? "font-semibold text-green-700 dark:text-green-400" : ""}>
+                              {earned(p)}
+                            </span>
+                          ) : (
+                            <span className="text-zinc-400">—</span>
+                          )}
+                          <span className="text-zinc-400">／{p.score}</span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

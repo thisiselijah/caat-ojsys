@@ -969,7 +969,6 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 - 題目頁下方有程式碼編輯器（CodeMirror 6，`src/app/(app)/problems/[id]/editor-panel.tsx`）：
   C／C++／Python 3／Java（`src/lib/languages.ts`，含預設範本），草稿依「題目 × 語言」自動存在瀏覽器 localStorage，
   並記住上次選的語言；深淺色跟隨系統。編輯器只在瀏覽器載入（`next/dynamic` + `ssr: false`），不影響頁面首次載入。
-- 提交與評測尚未實作（提交按鈕目前停用）。
 
 ### 作業與考試
 
@@ -981,6 +980,28 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 - 點進作業（`/dashboard/courses/<id>/assignments/<assignmentId>`）可從題庫加入題目並設定配分，
   題號依加入順序顯示為 A、B、C…；移除只會解除關聯，題目仍留在題庫。
 - 刪除作業會一併刪除它的題目關聯；刪除課程會一併刪除其作業。
+
+### 提交與評測
+
+評測由獨立的 Rust worker（`judge/`，說明見 `judge/README.md`）透過 go-judge 進行；網站只負責把提交放進佇列與顯示結果。
+
+- 題目頁右側編輯器下方可選「提交到」哪份作業：學生只能提交到自己課程中**進行中**的作業（未開始／已截止的會列出但不能選）；
+  從作業頁點進題目時（`?a=<作業 id>`）會預先選好。教師／助教可做「練習」提交（不屬於任何作業、不計分），用來驗證題目。
+- 限制：目前只支援 C++；程式碼 64 KB 以內；學生每 10 秒最多提交一次，同時最多 3 筆等待評測。
+- 提交後，編輯器下方的「提交紀錄」每 1.5 秒自動更新，直到評測完成。
+- `/submissions`：我的提交；`/submissions/<id>`：結果、每筆測資的結果（範例會標示）、編譯訊息、程式碼。
+  只有本人與教師／助教看得到。
+- 作業頁顯示每題的最高得分（通過比例 × 該題配分）與總分。
+- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0014（NOTIFY trigger；0014 是 worker 的重試與租約欄位）。
+
+本機開發時要評測：
+
+```bash
+npm run db:migrate                   # 在 web/
+cd .. && docker compose up -d --build   # 含 go-judge 與評測 worker
+```
+
+改了 schema 或升級套件後，在 `web/` 執行 `npm run test:e2e`（不會碰開發資料庫）。
 
 ---
 

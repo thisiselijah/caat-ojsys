@@ -5,7 +5,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courses, problems, testcases } from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
-import { getLanguage } from "@/lib/languages";
+import { isLanguageId, languageLabel } from "@/lib/languages";
 import { ActionButton, DeleteButton } from "@/components/delete-button";
 import {
   addTestcase,
@@ -175,7 +175,7 @@ async function Editor({ params }: { params: Promise<{ id: string }> }) {
         <p className="text-sm">
           目前：
           {problem.referenceLanguage ? (
-            <span className="font-medium">{getLanguage(problem.referenceLanguage).label}</span>
+            <span className="font-medium">{languageLabel(problem.referenceLanguage)}</span>
           ) : (
             <span className="text-zinc-500">尚未設定</span>
           )}
@@ -184,7 +184,8 @@ async function Editor({ params }: { params: Promise<{ id: string }> }) {
           // Remount after clearing / saving elsewhere so the editor shows what's stored.
           key={`${problem.referenceLanguage ?? "none"}:${problem.referenceCode?.length ?? 0}`}
           action={saveReference.bind(null, problem.id)}
-          initialLanguage={problem.referenceLanguage}
+          // A reference in a language we no longer offer is shown but edited as C++.
+          initialLanguage={isLanguageId(problem.referenceLanguage) ? problem.referenceLanguage : null}
           initialCode={problem.referenceCode}
         />
         {problem.referenceLanguage && (

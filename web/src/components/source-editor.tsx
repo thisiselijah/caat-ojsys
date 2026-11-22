@@ -3,23 +3,13 @@
 import { useMemo, useSyncExternalStore } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { cpp } from "@codemirror/lang-cpp";
-import { java } from "@codemirror/lang-java";
-import { python } from "@codemirror/lang-python";
 import { indentUnit } from "@codemirror/language";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { getLanguage, type LanguageId } from "@/lib/languages";
 
-function languageExtension(lang: LanguageId) {
-  switch (lang) {
-    case "c":
-    case "cpp":
-      return cpp();
-    case "python":
-      return python();
-    case "java":
-      return java();
-  }
-}
+// One entry per supported language (see src/lib/languages.ts).
+const languageExtensions: Record<LanguageId, () => ReturnType<typeof cpp>> = { cpp };
+const languageExtension = (lang: LanguageId) => languageExtensions[lang]();
 
 /** Follows the OS light/dark setting, like the rest of the site. */
 function usePrefersDark(): boolean {

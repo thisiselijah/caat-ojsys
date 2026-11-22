@@ -4,7 +4,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, problems, testcases, users } from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
-import { getLanguage } from "@/lib/languages";
+import { languageLabel } from "@/lib/languages";
 import { primaryButtonClass } from "@/components/form-styles";
 
 export default function ProblemsPage() {
@@ -87,7 +87,7 @@ async function ProblemTable() {
                 )}
               </td>
               <td className="px-4 py-3 whitespace-nowrap">
-                {p.referenceLanguage ? getLanguage(p.referenceLanguage).label : <span className="text-zinc-400">—</span>}
+                {p.referenceLanguage ? languageLabel(p.referenceLanguage) : <span className="text-zinc-400">—</span>}
               </td>
               <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
                 {p.usageCount ? `${p.usageCount} 份作業` : "—"}

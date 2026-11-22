@@ -1,5 +1,5 @@
 # Local development services for CAAT OJ.
-#   docker compose up -d        # start PostgreSQL + Mailpit
+#   docker compose up -d --build  # start PostgreSQL + Mailpit + go-judge + judge worker
 #   docker compose down         # stop (data is kept in the volume)
 #   docker compose down -v      # stop and DELETE all data
 name: caat-ojsys
@@ -30,6 +30,38 @@ services:
     ports:
       - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+
+  # Sandbox that compiles and runs submissions (C++), used by the judge worker in judge/.
+  # REST API: http://localhost:5050  (privileged: it creates namespaces and cgroups)
+  go-judge:
+    build:
+      context: judge
+      dockerfile: go-judge.Dockerfile
+    restart: unless-stopped
+    privileged: true
+    shm_size: 512m
+    ports:
+      - "127.0.0.1:${GO_JUDGE_PORT:-5050}:5050"
+
+  # Judge worker: submissions (PostgreSQL) -> go-judge -> verdicts. See judge/README.md.
+  # The password goes into a URL: percent-encode special characters, or set JUDGE_DATABASE_URL.
+  judge:
+    build:
+      context: judge
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # On SIGTERM the worker hands unfinished submissions back to the queue.
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+      go-judge:
+        condition: service_started
+    environment:
+      DATABASE_URL: ${JUDGE_DATABASE_URL:-postgres://${POSTGRES_USER:-oj}:${POSTGRES_PASSWORD:-oj}@db:5432/${POSTGRES_DB:-oj}}
+      GO_JUDGE_URL: http://go-judge:5050
+      JUDGE_CONCURRENCY: ${JUDGE_CONCURRENCY:-2}
+      RUST_LOG: ${RUST_LOG:-info}
 
 volumes:
   pgdata:

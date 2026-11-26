@@ -4,7 +4,15 @@ import { refresh } from "next/cache";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation, isUniqueViolation } from "@/db/errors";
-import { assignmentKindEnum, assignmentProblems, assignments, submissions, type AssignmentKind } from "@/db/schema";
+import {
+  assignmentKindEnum,
+  assignmentProblems,
+  assignments,
+  scoringModeEnum,
+  submissions,
+  type AssignmentKind,
+  type ScoringMode,
+} from "@/db/schema";
 import { requireAssignmentManager, requireCourseManager } from "@/lib/auth";
 import { HAS_SUBMISSIONS } from "@/lib/deletion";
 import type { DeleteResult } from "@/components/delete-button";
@@ -12,7 +20,8 @@ import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, kindLabels, parseTaipeiInput, to
 
 // ── Assignments ─────────────────────────────────────────────────────────────
 
-type AssignmentInput = { kind: string; title: string; description: string; startsAt: string; endsAt: string };
+// scoring "" (not sent): proportional when creating, unchanged when editing.
+type AssignmentInput = { kind: string; scoring: string; title: string; description: string; startsAt: string; endsAt: string };
 
 export type CreateAssignmentState =
   | ({ status: "error"; message: string } & AssignmentInput)
@@ -27,6 +36,7 @@ export type EditAssignmentState =
 function readAssignment(formData: FormData): AssignmentInput {
   return {
     kind: String(formData.get("kind") ?? ""),
+    scoring: String(formData.get("scoring") ?? ""),
     title: String(formData.get("title") ?? "").trim(),
     description: String(formData.get("description") ?? "").replace(/\r\n/g, "\n").trimEnd(),
     startsAt: String(formData.get("startsAt") ?? ""),
@@ -35,8 +45,9 @@ function readAssignment(formData: FormData): AssignmentInput {
 }
 
 /** What create and edit both check: returns the dates, or why not. */
-function checkAssignment({ kind, title, description, startsAt, endsAt }: AssignmentInput) {
+function checkAssignment({ kind, scoring, title, description, startsAt, endsAt }: AssignmentInput) {
   if (!(assignmentKindEnum.enumValues as readonly string[]).includes(kind)) return "類型不正確";
+  if (scoring !== "" && !(scoringModeEnum.enumValues as readonly string[]).includes(scoring)) return "計分方式不正確";
   if (title.length < 1 || title.length > TITLE_MAX) return `名稱長度需為 1–${TITLE_MAX} 字`;
   if (description.length > DESCRIPTION_MAX) return `說明最多 ${DESCRIPTION_MAX} 字`;
   if (title.includes("\0") || description.includes("\0")) return "名稱與說明不能包含 NUL 字元";
@@ -70,6 +81,7 @@ export async function createAssignment(
     await db.insert(assignments).values({
       courseId,
       kind: kind as AssignmentKind,
+      scoring: (input.scoring || "proportional") as ScoringMode,
       title,
       description,
       startsAt: start,
@@ -133,6 +145,7 @@ export async function updateAssignment(
       .update(assignments)
       .set({
         kind: input.kind as AssignmentKind,
+        scoring: (input.scoring || current.scoring) as ScoringMode,
         title: input.title,
         description: input.description,
         startsAt: start,

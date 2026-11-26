@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   assignmentProblems,
@@ -67,14 +67,20 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
   };
 }
 
+// No id: it would tell how many submissions there are. Pages use `ref`.
 const listColumns = {
-  id: submissions.id,
+  ref: submissions.ref,
   problemId: submissions.problemId,
   problemTitle: problems.title,
   assignmentId: submissions.assignmentId,
   assignmentTitle: assignments.title,
   verdict: submissions.verdict,
-  score: submissions.score,
+  // For src/lib/scoring.ts: cases passed / run, and the problem's points and the
+  // assignment's scoring (both null for practice).
+  passed: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id} AND r.verdict = 'AC')`,
+  total: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id})`,
+  maxPoints: assignmentProblems.score,
+  scoring: assignments.scoring,
   timeMs: submissions.timeMs,
   memoryKb: submissions.memoryKb,
   createdAt: submissions.createdAt,
@@ -87,6 +93,10 @@ export async function listMySubmissions(viewer: Viewer, opts: { problemId?: numb
     .from(submissions)
     .innerJoin(problems, eq(problems.id, submissions.problemId))
     .leftJoin(assignments, eq(assignments.id, submissions.assignmentId))
+    .leftJoin(
+      assignmentProblems,
+      and(eq(assignmentProblems.assignmentId, submissions.assignmentId), eq(assignmentProblems.problemId, submissions.problemId)),
+    )
     .where(
       and(
         eq(submissions.userId, viewer.id),
@@ -100,11 +110,15 @@ export async function listMySubmissions(viewer: Viewer, opts: { problemId?: numb
 
 export type SubmissionListItem = Awaited<ReturnType<typeof listMySubmissions>>[number];
 
-/** A submission with per-case results, for its owner, teachers and the TAs of its course; null otherwise (→ 404). */
-export async function getSubmissionForViewer(viewer: Viewer, submissionId: number) {
-  const [row] = await db
+/**
+ * A submission by its public `ref` (src/lib/submission-ref.ts), with per-case
+ * results, for its owner, teachers and the TAs of its course; null otherwise (→ 404).
+ */
+export async function getSubmissionForViewer(viewer: Viewer, ref: string) {
+  const [found] = await db
     .select({
       ...listColumns,
+      id: submissions.id,
       userId: submissions.userId,
       account: users.account,
       language: submissions.language,
@@ -117,10 +131,15 @@ export async function getSubmissionForViewer(viewer: Viewer, submissionId: numbe
     .innerJoin(problems, eq(problems.id, submissions.problemId))
     .innerJoin(users, eq(users.id, submissions.userId))
     .leftJoin(assignments, eq(assignments.id, submissions.assignmentId))
+    .leftJoin(
+      assignmentProblems,
+      and(eq(assignmentProblems.assignmentId, submissions.assignmentId), eq(assignmentProblems.problemId, submissions.problemId)),
+    )
     // Checks hold test data and the reference: only the workbench shows them.
-    .where(and(eq(submissions.id, submissionId), isNull(submissions.checkRevision)))
+    .where(and(eq(submissions.ref, ref), isNull(submissions.checkRevision)))
     .limit(1);
-  if (!row) return null;
+  if (!found) return null;
+  const { id: submissionId, ...row } = found;
   // Practice has no course: only its author and teachers see it.
   const manages = row.courseId === null ? isTeacher(viewer) : canManageCourse(viewer, row.courseId);
   if (row.userId !== viewer.id && !manages) return null;
@@ -140,26 +159,4 @@ export async function getSubmissionForViewer(viewer: Viewer, submissionId: numbe
     .orderBy(submissionResults.position);
 
   return { ...row, results };
-}
-
-/** Best score (0–100) per problem of an assignment for one user. */
-export async function bestScores(userId: number, assignmentId: number, problemIds: number[]) {
-  if (problemIds.length === 0) return new Map<number, { best: number; tries: number }>();
-  const rows = await db
-    .select({
-      problemId: submissions.problemId,
-      best: sql<number>`coalesce(max(${submissions.score}), 0)::int`,
-      tries: sql<number>`count(*)::int`,
-    })
-    .from(submissions)
-    .where(
-      and(
-        eq(submissions.userId, userId),
-        eq(submissions.assignmentId, assignmentId),
-        isNull(submissions.checkRevision),
-        inArray(submissions.problemId, problemIds),
-      ),
-    )
-    .groupBy(submissions.problemId);
-  return new Map(rows.map((r) => [r.problemId, { best: r.best, tries: r.tries }]));
 }

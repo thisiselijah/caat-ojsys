@@ -15,10 +15,10 @@
 //!   - A task that dies takes the process down, so the supervisor restarts it.
 //!
 //! Configuration (environment, or a `.env` file in this directory):
-//!   DATABASE_URL        required, same database as the web app
-//!   GO_JUDGE_URL        default http://localhost:5050 (系統設定 overrides it)
-//!   JUDGE_CONCURRENCY   submissions judged in parallel, default 2
-//!   RUST_LOG            log filter, default "info"
+//!   DATABASE_URL         required, same database as the web app
+//!   GO_JUDGE_URL         default http://localhost:5050 (系統設定 overrides it)
+//!   WORKER_CONCURRENCY   submissions judged in parallel, default 2
+//!   RUST_LOG             log filter, default "info"
 
 mod db;
 mod gojudge;
@@ -83,7 +83,7 @@ async fn main() -> Result<()> {
     let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL is not set")?;
     let go_judge_url =
         std::env::var("GO_JUDGE_URL").unwrap_or_else(|_| "http://localhost:5050".into());
-    let concurrency: usize = std::env::var("JUDGE_CONCURRENCY")
+    let concurrency: usize = std::env::var("WORKER_CONCURRENCY")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2)

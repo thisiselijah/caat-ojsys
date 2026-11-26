@@ -94,9 +94,10 @@ async function submit(who, overrides = {}) {
 
 const page = async (who, url) => (await (await fetch(base + url, { headers: { Cookie: who.cookie } })).text()).replaceAll("<!-- -->", "");
 const skipCooldown = () => db.rows("update submissions set created_at = now() - interval '1 minute'");
-const judged = (id) =>
-  until(`submission ${id}`, async () => {
-    const s = await db.one("select * from submissions where id = $1", [id]);
+// By the public ref that submitting returns (submissions.ref).
+const judged = (ref) =>
+  until(`submission ${ref}`, async () => {
+    const s = await db.one("select * from submissions where ref = $1", [ref]);
     return !["PENDING", "JUDGING"].includes(s.verdict) && s;
   }, 60_000);
 
@@ -114,35 +115,47 @@ test("invalid submissions are rejected and not stored", async () => {
 
 test("submit, get judged, see the result", async () => {
   const first = await submit(students, { code: WA });
-  const wa = await judged(first.submissionId);
+  assert.match(first.ref, /^[2-9A-HJKMNP-TV-Z]{8}$/);
+  assert.equal(first.submissionId, undefined, "no id: it tells how many submissions there are");
+  const wa = await judged(first.ref);
   assert.deepEqual([wa.verdict, wa.score], ["WA", 66]);
   assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 10 秒後再試" });
   await skipCooldown();
-  const ac = await judged((await submit(students)).submissionId);
+  const ac = await judged((await submit(students)).ref);
   assert.equal(ac.verdict, "AC");
 
   const api = JSON.parse(await page(students, `/api/submissions?problemId=${pid}`));
-  assert.deepEqual(api.map((s) => [s.id, s.verdict, s.score]), [[ac.id, "AC", 100], [wa.id, "WA", 66]]);
+  // The problem is worth 50 in this assignment: WA passed 2 of 3 cases.
+  assert.deepEqual(
+    api.map((s) => [s.ref, s.verdict, s.passed, s.total, s.maxPoints, s.scoring]),
+    [[ac.ref, "AC", 3, 3, 50, "proportional"], [wa.ref, "WA", 2, 3, 50, "proportional"]],
+  );
+  assert.ok(api.every((s) => !("id" in s)));
   assert.deepEqual(JSON.parse(await page(other, `/api/submissions?problemId=${pid}`)), []);
   assert.equal((await fetch(`${base}/api/submissions?problemId=${pid}`)).status, 401);
 
-  const detail = await page(students, `/submissions/${wa.id}`);
-  for (const text of ["WA 答案錯誤", "通過 2／3", "範例"]) assert.ok(detail.includes(text), text);
+  const detail = await page(students, `/submissions/${wa.ref}`);
+  assert.ok(detail.includes(`${wa.ref.slice(0, 4)}-${wa.ref.slice(4)}`), "shown as XXXX-XXXX");
+  assert.ok((await page(students, `/submissions/${wa.ref.slice(0, 4)}-${wa.ref.slice(4).toLowerCase()}`)).includes("WA 答案錯誤"), "dash and case don't matter");
+  assert.ok(!(await page(students, `/submissions/${wa.id}`)).includes("WA 答案錯誤"), "the id is not an address");
+  for (const text of ["WA 答案錯誤", "33.33／50 分", "通過 2／3 筆測資", "範例"]) assert.ok(detail.includes(text), text);
+  assert.ok(!detail.includes("66 分"), "not the share of cases as a score");
   assert.ok(!detail.includes("4000000000"), "hidden test data is not exposed");
-  assert.match(await page(other, `/submissions/${wa.id}`), /name="robots" content="noindex"/);
-  assert.match(await page(teacher, `/submissions/${wa.id}`), /WA 答案錯誤/);
+  assert.match(await page(other, `/submissions/${wa.ref}`), /name="robots" content="noindex"/);
+  assert.match(await page(teacher, `/submissions/${wa.ref}`), /WA 答案錯誤/);
 
   const assignment = await page(students, `/courses/${cid}/assignments/${open}`);
   assert.match(assignment, /50<\/span>\s*<span[^>]*>／50/);
   const list = await page(students, "/submissions");
-  assert.ok(list.includes(`#${ac.id}`) && list.includes(`#${wa.id}`));
+  assert.ok(list.includes(`/submissions/${ac.ref}`) && list.includes(`/submissions/${wa.ref}`));
+  assert.ok(list.includes("50／50 分") && list.includes("33.33／50 分"));
 });
 
 test("a compile error reaches the result page", async () => {
   await skipCooldown();
-  const { submissionId } = await submit(students, { code: "int main(){ return x; }" });
-  assert.equal((await judged(submissionId)).verdict, "CE");
-  assert.match(await page(students, `/submissions/${submissionId}`), /was not declared/);
+  const { ref } = await submit(students, { code: "int main(){ return x; }" });
+  assert.equal((await judged(ref)).verdict, "CE");
+  assert.match(await page(students, `/submissions/${ref}`), /was not declared/);
 });
 
 test("at most 3 submissions waiting per student", async () => {
@@ -159,15 +172,18 @@ test("at most 3 submissions waiting per student", async () => {
 test("staff can practise, without cooldown", async () => {
   const a = await submit(teacher, { assignmentId: null });
   const b = await submit(teacher, { assignmentId: null });
-  assert.equal((await judged(a.submissionId)).verdict, "AC");
-  assert.equal((await judged(b.submissionId)).verdict, "AC");
+  assert.equal((await judged(a.ref)).verdict, "AC");
+  assert.equal((await judged(b.ref)).verdict, "AC");
+  // Practice has no points, only how many cases passed.
+  const detail = await page(teacher, `/submissions/${a.ref}`);
+  assert.ok(detail.includes("通過 3／3 筆測資") && !/\d+／\d+ 分/.test(detail));
 });
 
 describe("function problems on the web", () => {
   const starter = "class Solution {\npublic:\n    int STARTER_VISIBLE(int a, int b) {\n        return 0;\n    }\n};\n";
   const driver = '#include "solution.cpp"\n// DRIVER_SECRET\nint main(){int a,b;cin>>a>>b;cout<<Solution().STARTER_VISIBLE(a,b);}\n';
   const reference = starter.replace("return 0;", "return a + b; // REFERENCE_SECRET");
-  let fn, checkId, caseId;
+  let fn, checkId, checkRef, caseId;
 
   async function action(who, name, args) {
     const manifest = JSON.parse(fs.readFileSync(path.join(tmp.dir, "web/.next/server/server-reference-manifest.json"), "utf8"));
@@ -191,8 +207,10 @@ describe("function problems on the web", () => {
     await db.rows("insert into assignment_problems (assignment_id, problem_id, position) values ($1, $2, 2)", [open, fn]);
     caseId = (await db.one("select id from testcases where problem_id = $1 and output is null", [fn])).id;
     await action(teacher, "saveWorkbench", [fn, {}, true]);
-    checkId = (await db.one("select id from submissions where problem_id = $1 and check_revision is not null", [fn])).id;
-    await judged(checkId);
+    const check = await db.one("select id, ref from submissions where problem_id = $1 and check_revision is not null", [fn]);
+    checkId = check.id;
+    checkRef = check.ref;
+    await judged(checkRef);
   });
 
   test("students get the signature, never the driver, the reference or an unanswered case", async () => {
@@ -204,9 +222,9 @@ describe("function problems on the web", () => {
 
   test("checks don't show up as submissions, not even for whoever ran them", async () => {
     assert.deepEqual(JSON.parse(await page(teacher, `/api/submissions?problemId=${fn}`)), []);
-    assert.ok(!(await page(teacher, "/submissions")).includes(`/submissions/${checkId}`));
+    assert.ok(!(await page(teacher, "/submissions")).includes(`/submissions/${checkRef}`));
     for (const who of [students, teacher]) {
-      assert.doesNotMatch(await page(who, `/submissions/${checkId}`), /REFERENCE_SECRET|70007/);
+      assert.doesNotMatch(await page(who, `/submissions/${checkRef}`), /REFERENCE_SECRET|70007/);
     }
   });
 
@@ -241,7 +259,7 @@ describe("function problems on the web", () => {
   test("accepting the reference's output fills the answer and checks again", async () => {
     await action(teacher, "acceptAnswers", [fn, checkId, [caseId]]);
     assert.equal((await db.one("select output from testcases where id = $1", [caseId])).output, "70007");
-    const again = await judged((await db.one("select max(id) as id from submissions where problem_id = $1", [fn])).id);
+    const again = await judged((await db.one("select ref from submissions where problem_id = $1 order by id desc limit 1", [fn])).ref);
     assert.deepEqual([again.verdict, again.score], ["AC", 100]);
     assert.match(await action(teacher, "acceptAnswers", [fn, checkId, [caseId]]), /重新驗證/);
   });
@@ -250,6 +268,6 @@ describe("function problems on the web", () => {
     await db.rows("update submissions set verdict = 'AC' where user_id = $1 and verdict = 'JUDGING'", [students.userId]);
     await skipCooldown();
     const sent = await submit(students, { problemId: fn, code: reference });
-    assert.equal((await judged(sent.submissionId)).score, 100);
+    assert.equal((await judged(sent.ref)).score, 100);
   });
 });

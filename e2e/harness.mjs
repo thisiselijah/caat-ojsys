@@ -170,18 +170,18 @@ export async function startProxy() {
 }
 
 export function buildWorker() {
-  execFileSync("cargo", ["build", "--locked"], { cwd: path.join(ROOT, "judge"), stdio: "inherit" });
+  execFileSync("cargo", ["build", "--locked"], { cwd: path.join(ROOT, "worker"), stdio: "inherit" });
 }
 
 export function startWorker({ databaseUrl, goJudgeUrl, concurrency = 2, cwd }) {
-  // cwd outside the repo, so judge/.env (the development database) is not loaded.
-  const child = spawn(path.join(ROOT, "judge/target/debug/caat-judge"), [], {
+  // cwd outside the repo, so worker/.env (the development database) is not loaded.
+  const child = spawn(path.join(ROOT, "worker/target/debug/caat-worker"), [], {
     cwd,
     env: {
       PATH: process.env.PATH,
       DATABASE_URL: databaseUrl,
       GO_JUDGE_URL: goJudgeUrl,
-      JUDGE_CONCURRENCY: String(concurrency),
+      WORKER_CONCURRENCY: String(concurrency),
       RUST_LOG: "info",
       NO_COLOR: "1",
     },

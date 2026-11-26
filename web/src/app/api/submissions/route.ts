@@ -18,9 +18,12 @@ export async function GET(request: NextRequest) {
   const list = await listMySubmissions(user, { problemId, limit: 20 });
   return NextResponse.json(
     list.map((s) => ({
-      id: s.id,
+      ref: s.ref,
       verdict: s.verdict,
-      score: s.score,
+      passed: s.passed,
+      total: s.total,
+      maxPoints: s.maxPoints,
+      scoring: s.scoring,
       timeMs: s.timeMs,
       memoryKb: s.memoryKb,
       assignmentTitle: s.assignmentTitle,

@@ -34,6 +34,7 @@ after(async () => {
 });
 
 const id = async (sql, params) => (await db.one(`${sql} returning id`, params)).id;
+const ref = async (sql, params) => (await db.one(`${sql} returning ref`, params)).ref;
 
 async function user({ identity = "student", verified = false, account = `U${100000 + serial++}` } = {}) {
   const userId = await id("insert into users (account, password, identity, email_verified) values ($1, 'x', $2, $3)", [account, identity, verified]);
@@ -383,15 +384,17 @@ describe("pages", () => {
     [(w) => `/problems/${w.hidden}`, (w) => `未公開題H${w.n}`, ["teacher", "ta", "taB", "both"]],
     [(w) => `/submissions/${w.graded}`, () => "STUDENT_CODE", ["teacher", "ta", "student"]],
     [(w) => `/submissions/${w.practised}`, () => "PRACTICE_CODE", ["teacher", "taB"]],
-    [(w) => `/submissions/${w.check}`, () => "REFERENCE_SECRET", []],
+    [(w) => `/submissions/${w.checkRef}`, () => "REFERENCE_SECRET", []],
   ];
   const EVERYONE = ["teacher", "ta", "taB", "both", "student", "outsider", "visitor"];
 
   for (const [i, [url, marker, seenBy]] of PAGES.entries()) {
     test(`page ${i + 1}: ${seenBy.join(", ") || "nobody"}`, async () => {
       const w = await world();
-      w.graded = await id("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', 'STUDENT_CODE')", [w.student.id, w.p, w.hw]);
-      w.practised = await id("insert into submissions (user_id, problem_id, language, code, practice) values ($1, $2, 'cpp', 'PRACTICE_CODE', true)", [w.taB.id, w.p]);
+      // Pages take the public ref (submissions.ref), not the id.
+      w.graded = await ref("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', 'STUDENT_CODE')", [w.student.id, w.p, w.hw]);
+      w.practised = await ref("insert into submissions (user_id, problem_id, language, code, practice) values ($1, $2, 'cpp', 'PRACTICE_CODE', true)", [w.taB.id, w.p]);
+      w.checkRef = (await db.one("select ref from submissions where id = $1", [w.check])).ref;
       const text = marker(w);
       for (const role of EVERYONE) {
         const [document, payload] = await views(w[role], url(w));
@@ -447,7 +450,7 @@ describe("submitting", () => {
     const first = await submit(w.both, w, null);
     assert.equal(first.ok, true);
     assert.equal((await submit(w.both, w, null)).ok, true, "no cooldown");
-    assert.equal((await db.one("select practice from submissions where id = $1", [first.submissionId])).practice, true);
+    assert.equal((await db.one("select practice from submissions where ref = $1", [first.ref])).practice, true);
     assert.equal((await submit(w.both, w, w.hw)).ok, true);
     assert.match((await submit(w.both, w, w.hw)).error, /太頻繁|等待評測/);
   });

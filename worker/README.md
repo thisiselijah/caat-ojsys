@@ -41,7 +41,7 @@ stderr 和編譯警告超量不影響判定；只有 **stdout** 超量才是 OLE
 | SIGTERM／Ctrl+C | 立即把提交放回佇列，不計次數 |
 | worker 內部 task 崩潰 | 整個 process 以錯誤結束，由 Docker 重啟 |
 
-SE 的原因只寫在 worker 的 log（`docker compose logs judge`），學生只會看到通用訊息。
+SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生只會看到通用訊息。
 
 學生提交的輸出不會寫回資料庫；`submission_results` 只存每筆的結果、時間、記憶體（驗證例外，見下）。
 
@@ -76,23 +76,23 @@ SE 的原因只寫在 worker 的 log（`docker compose logs judge`），學生�
 ```bash
 # repo 根目錄：PostgreSQL、Mailpit、go-judge、worker（皆會自動重啟）
 docker compose up -d --build
-docker compose logs -f judge
+docker compose logs -f worker
 ```
 
 開發 worker 時改用 cargo（需要 macOS 或 Linux）：
 
 ```bash
-docker compose stop judge   # 否則容器裡的 worker 也會搶著評測
-cd judge
+docker compose stop worker   # 否則容器裡的 worker 也會搶著評測
+cd worker
 cp .env.example .env
 cargo run
 ```
 
 | 環境變數 | 預設 | 說明 |
 |---|---|---|
-| `DATABASE_URL` | （必填） | 與網站同一個資料庫；compose 中可用 `JUDGE_DATABASE_URL` 覆蓋 |
+| `DATABASE_URL` | （必填） | 與網站同一個資料庫；compose 中可用 `WORKER_DATABASE_URL` 覆蓋 |
 | `GO_JUDGE_URL` | `http://localhost:5050`（compose：`http://go-judge:5050`） | 後台「系統設定」的 go-judge 網址會覆蓋它 |
-| `JUDGE_CONCURRENCY` | `2` | 同時評測幾份提交；所有 worker 合計不要超過 go-judge 主機的 CPU 數 |
+| `WORKER_CONCURRENCY` | `2` | 同時評測幾份提交；所有 worker 合計不要超過 go-judge 主機的 CPU 數 |
 | `RUST_LOG` | `info` | 日誌等級 |
 
 > 用 compose 跑 worker 時，後台的 go-judge 網址請留空或填 `http://go-judge:5050`。
@@ -105,7 +105,7 @@ cargo run
 升級 go-judge／g++／套件之後都要跑：
 
 ```bash
-cd judge && cargo test && cargo clippy --all-targets
+cd worker && cargo test && cargo clippy --all-targets
 cd ../web && npm run test:e2e   # 約 8 分鐘；需要 Docker、運作中的 go-judge、npm install、cargo
 ```
 

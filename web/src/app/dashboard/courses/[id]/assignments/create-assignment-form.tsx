@@ -28,6 +28,7 @@ export function CreateAssignmentForm({
       <AssignmentFields
         values={{
           kind: prev?.kind ?? "homework",
+          scoring: prev?.scoring || "proportional",
           title: prev?.title ?? "",
           description: prev?.description ?? "",
           startsAt: prev?.startsAt ?? defaultStartsAt,

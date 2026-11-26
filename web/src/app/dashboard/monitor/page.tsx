@@ -5,6 +5,7 @@ import { requireTeacher } from "@/lib/auth";
 import { verdictInfo } from "@/lib/verdicts";
 import { getMonitor, type Monitor } from "./data";
 import { MonitorRefresh } from "./monitor-refresh";
+import { formatRef } from "@/lib/submission-ref";
 
 export const metadata: Metadata = { title: "系統監控 | CAAT OJ" };
 
@@ -128,16 +129,16 @@ async function MonitorView() {
   );
 }
 
-type Run = Pick<Monitor["active"][number], "id" | "problemId" | "assignmentId" | "isCheck">;
+type Run = Pick<Monitor["active"][number], "ref" | "problemId" | "assignmentId" | "isCheck">;
 
 const kindOf = (run: Run) => (run.isCheck ? "驗證" : run.assignmentId ? "提交" : "練習");
 
 function RunLink({ run }: { run: Run }) {
   // A check only shows in its problem's workbench.
-  const href = run.isCheck ? `/dashboard/problems/${run.problemId}` : `/submissions/${run.id}`;
+  const href = run.isCheck ? `/dashboard/problems/${run.problemId}` : `/submissions/${run.ref}`;
   return (
-    <Link href={href} className="underline-offset-4 hover:underline">
-      #{run.id}
+    <Link href={href} className="font-mono underline-offset-4 hover:underline">
+      {formatRef(run.ref)}
     </Link>
   );
 }

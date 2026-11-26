@@ -3,6 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
+import { casesLabel, pointsLabel } from "@/lib/scoring";
+import { formatRef } from "@/lib/submission-ref";
 import { listMySubmissions } from "@/lib/submissions";
 import { isFinal } from "@/lib/verdicts";
 import { Narrow } from "../narrow";
@@ -55,17 +57,17 @@ async function SubmissionList() {
               <th className="px-4 py-2 font-medium">題目</th>
               <th className="px-4 py-2 font-medium">作業</th>
               <th className="px-4 py-2 font-medium">結果</th>
-              <th className="px-4 py-2 text-right font-medium">分數</th>
+              <th className="px-4 py-2 text-right font-medium">得分</th>
               <th className="px-4 py-2 text-right font-medium whitespace-nowrap">時間／記憶體</th>
               <th className="px-4 py-2 font-medium">提交時間</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
             {list.map((s) => (
-              <tr key={s.id}>
+              <tr key={s.ref}>
                 <td className="px-4 py-2">
-                  <Link href={`/submissions/${s.id}`} className="tabular-nums underline-offset-4 hover:underline">
-                    #{s.id}
+                  <Link href={`/submissions/${s.ref}`} className="font-mono underline-offset-4 hover:underline">
+                    {formatRef(s.ref)}
                   </Link>
                 </td>
                 <td className="px-4 py-2">
@@ -80,7 +82,9 @@ async function SubmissionList() {
                 <td className="px-4 py-2">
                   <VerdictBadge verdict={s.verdict} />
                 </td>
-                <td className="px-4 py-2 text-right tabular-nums">{s.score ?? "—"}</td>
+                <td className="px-4 py-2 text-right tabular-nums whitespace-nowrap">
+                  {pointsLabel(s) ?? casesLabel(s) ?? "—"}
+                </td>
                 <td className="px-4 py-2 text-right tabular-nums whitespace-nowrap text-zinc-500">
                   {s.timeMs !== null ? `${s.timeMs} ms · ${(s.memoryKb! / 1024).toFixed(1)} MB` : "—"}
                 </td>

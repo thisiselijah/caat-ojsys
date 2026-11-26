@@ -208,6 +208,12 @@ export const testcases = pgTable(
 
 export const assignmentKindEnum = pgEnum("assignment_kind", ["homework", "exam"]);
 
+/**
+ * How a problem's points are earned, set per assignment (src/lib/grades.ts):
+ * proportional = score × passed / total cases; all_or_nothing = the whole score only if every case passes.
+ */
+export const scoringModeEnum = pgEnum("scoring_mode", ["proportional", "all_or_nothing"]);
+
 /** Homework / exam of one course, open from starts_at to ends_at. */
 export const assignments = pgTable(
   "assignments",
@@ -217,6 +223,7 @@ export const assignments = pgTable(
       .notNull()
       .references(() => courses.id, { onDelete: "cascade" }),
     kind: assignmentKindEnum("kind").notNull().default("homework"),
+    scoring: scoringModeEnum("scoring").notNull().default("proportional"),
     title: text("title").notNull(),
     description: text("description").notNull().default(""), // Markdown
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -280,13 +287,20 @@ export const verdictEnum = pgEnum("verdict", [
 
 /**
  * Code submitted for a problem. The table doubles as the judge queue: the
- * Rust worker (judge/) claims PENDING rows with FOR UPDATE SKIP LOCKED and is
+ * Rust worker (worker/) claims PENDING rows with FOR UPDATE SKIP LOCKED and is
  * woken by NOTIFY on the "submissions" channel (trigger in migration 0013).
  */
 export const submissions = pgTable(
   "submissions",
   {
     id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    // What people see and what URLs use, instead of the id (which tells how many
+    // submissions there are, and in what order): 8 random characters from
+    // src/lib/submission-ref.ts's alphabet, made by the database (migration 0019).
+    ref: text("ref")
+      .notNull()
+      .unique()
+      .default(sql`gen_submission_ref()`),
     // RESTRICT on all three: nothing that has submissions can take them along when
     // deleted. Practice runs and checks are removed explicitly (src/lib/deletion.ts).
     userId: integer("user_id")
@@ -313,7 +327,7 @@ export const submissions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     judgeStartedAt: timestamp("judge_started_at", { withTimezone: true }),
     judgedAt: timestamp("judged_at", { withTimezone: true }),
-    // Queue bookkeeping, written only by the worker (judge/src/db.rs).
+    // Queue bookkeeping, written only by the worker (worker/src/db.rs).
     // attempts: claims so far that didn't reach a result; back to 0 once judged.
     attempts: smallint("attempts").notNull().default(0),
     nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }), // retry back-off
@@ -365,6 +379,7 @@ export const submissionResults = pgTable(
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Identity = (typeof identityEnum.enumValues)[number];
+export type ScoringMode = (typeof scoringModeEnum.enumValues)[number];
 export type Course = typeof courses.$inferSelect;
 export type NewCourse = typeof courses.$inferInsert;
 export type CourseMember = typeof courseMembers.$inferSelect;

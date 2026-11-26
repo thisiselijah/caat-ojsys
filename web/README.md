@@ -59,7 +59,7 @@ src/app/
 │       └── not-found.tsx             # 題目不存在
 ├── submissions/
 │   ├── page.tsx                      # /submissions       提交紀錄
-│   └── [id]/page.tsx                 # /submissions/456   單筆結果
+│   └── [ref]/page.tsx                # /submissions/7K2M9QXR 單筆結果
 ├── (auth)/                           # Route group：括號不會出現在網址
 │   ├── login/page.tsx                # /login
 │   └── register/page.tsx             # /register
@@ -1002,7 +1002,9 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 
 課程管理 → 展開課程 →「管理作業與考試」（`/dashboard/courses/<id>/assignments`）：
 
-- 新增作業或考試：類型、名稱、開始／截止時間、說明（Markdown）。時間一律以**台灣時間**輸入與顯示，DB 存 UTC
+- 新增作業或考試：類型、名稱、計分方式、開始／截止時間、說明（Markdown）。
+- **計分方式**（`assignments.scoring`，migration 0020）：「按測資比例」（預設）或「全對才給分」。
+  可隨時修改，既有提交會依新方式重算（和改配分一樣）。學生的作業頁會顯示這份作業用哪一種。時間一律以**台灣時間**輸入與顯示，DB 存 UTC
   （轉換在 `assignments/constants.ts` 的 `toTaipeiInput` / `parseTaipeiInput`）。
 - 列表依開始時間排序，顯示狀態（未開始／進行中／已結束，由 DB 的 `now()` 判斷）、題數與總分。
 - 點進作業（`/dashboard/courses/<id>/assignments/<assignmentId>`）可從題庫加入題目並設定配分，
@@ -1012,6 +1014,25 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
   沒有提交時，刪除作業會一併刪除它的題目關聯；刪除課程會一併刪除其作業。
   教師／助教自己的練習提交與參考解驗證不算，刪除題目或帳號時會一併清掉（`src/lib/deletion.ts`）。
   > 0017 的外鍵要求既有提交的「作業＋題目」仍存在於 `assignment_problems`，否則 migration 會失敗並整批回復。
+
+### 成績與提交紀錄
+
+作業頁上方有三個分頁：設定與題目、成績（`…/<assignmentId>/grades`）、提交紀錄（`…/<assignmentId>/submissions`）。
+教師與該課程的助教可看，其他人一律導回 `/`。計分在 `src/lib/grades.ts`，學生作業頁的「我的得分」用同一套：
+
+- 依作業的計分方式：「按測資比例」照課程離線批改腳本（grade.py + points.txt）的規則，**每題配分平均分給該題所有測資**，
+  一次提交得「配分 × 通過筆數 ／ 測資筆數」；「全對才給分」則是全部通過才拿該題配分，否則 0 分（`pointsFor`）。
+  每題取得分最高的那次（同分取通過較多、再同取較早的）。編譯錯誤、系統錯誤以 0 分計，評測中的不算。
+- 從 `submission_results` 逐筆計算，**不用** `submissions.score`（那是無條件捨去的百分比，1/3 會變成 33）。
+- 成績表列出修課學生，加上「交過但已退出課程」的人；該課程的助教不列入。顯示到小數點兩位。
+- 「下載 CSV」（`…/grades.csv`）與批改腳本的 `grades.csv` 同格式：
+  `student_id, score, max_score, passed, total, status`、每題一欄、`submissions`。
+  status 為 `ok`／`no_submission`／`judging`／`left_course`。UTF-8 含 BOM（Excel 才認得中文），
+  以 `= + - @` 開頭的文字前面加 `'`，避免被試算表當成公式。
+- 統計（對應 `statistic.md`）：平均、中位數、標準差、最高、最低、滿分人數、分數分布、各題平均得分率，
+  以及各測資通過率（只看每人每題最高分且有執行的那次）。通過率特別低時，多半是測資答案有錯。
+- 有系統錯誤（SE）的提交會列在「需要人工確認」。
+- 提交紀錄可依題目、結果、學號開頭篩選，每頁 50 筆，標出助教與已退出課程的人。
 
 ### 系統監控
 
@@ -1025,7 +1046,7 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 
 ### 提交與評測
 
-評測由獨立的 Rust worker（`judge/`，說明見 `judge/README.md`）透過 go-judge 進行；網站只負責把提交放進佇列與顯示結果。
+評測由獨立的 Rust worker（`worker/`，說明見 `worker/README.md`）透過 go-judge 進行；網站只負責把提交放進佇列與顯示結果。
 
 - 題目頁右側編輯器下方可選「提交到」哪份作業：課程成員（含助教）只能提交到自己課程中**進行中**的作業（未開始／已截止的會列出但不能選）；
   從作業頁點進題目時（`?a=<作業 id>`）會預先選好。教師／助教可做「練習」提交（不屬於任何作業、不計分）；驗證題目請用題目工作台。
@@ -1034,14 +1055,21 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
   - 不算提交：不寫入資料庫、不進評測佇列、不影響分數與提交冷卻；看得到題目就能測，截止後也可以。
   - 只載入範例，不碰隱藏測資；**不回傳程式的輸出**（函式題的評測 main 和學生程式一起編譯，印得出來）。
   - 由網站直接呼叫 go-judge（`src/lib/sample-test.ts`），所以**網站伺服器要連得到 go-judge**。編譯參數與比對規則和 worker 各有一份，
-    改 `judge/src/judge.rs` 時要一起改；`e2e/test-run.test.mjs` 會拿同一批程式比對兩邊的結果。
+    改 `worker/src/judge.rs` 時要一起改；`e2e/test-run.test.mjs` 會拿同一批程式比對兩邊的結果。
   - 每個網站程序同時最多跑 4 個測試，其餘排隊最多 15 秒；每人一次一個、間隔 2 秒（`src/lib/test-slots.ts`）。
 - 限制：目前只支援 C++；程式碼 64 KB 以內；學生每 10 秒最多提交一次，同時最多 3 筆等待評測。
 - 提交後，編輯器下方的「提交紀錄」每 1.5 秒自動更新，直到評測完成。
-- `/submissions`：我的提交；`/submissions/<id>`：結果、每筆測資的結果（範例會標示）、編譯訊息、程式碼。
+- 提交的得分一律依該作業的配分與計分方式顯示，例如「6.67／10 分」，並附「通過 2／3 筆測資」；練習提交不計分，只顯示通過筆數（`src/lib/scoring.ts`）。
+  `submissions.score`（通過比例，無條件捨去）只留給 worker 與系統內部，畫面不再顯示。
+- `/submissions`：我的提交；`/submissions/<ref>`：結果、每筆測資的結果（範例會標示）、編譯訊息、程式碼。
   只有本人、教師與該課助教看得到。
-- 作業頁顯示每題的最高得分（通過比例 × 該題配分）與總分。
-- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0018（0018 是課程制助教；0017 是刪除保護、密碼重設與登入限制；NOTIFY trigger；0014 是 worker 的重試與租約欄位；0015–0016 是函式題與參考解驗證）。
+- **提交代碼**：畫面與網址一律用 `submissions.ref`，不用流水號 `id`（`id` 會透露全系統提交量與先後順序）。
+  8 碼，字元取自 `23456789ABCDEFGHJKMNPQRSTVWXYZ`（沒有 0 O 1 I L U），顯示成 `7K2M-9QXR`，
+  網址用 `7K2M9QXR`，大小寫與「-」都不影響（`src/lib/submission-ref.ts`）。
+  由資料庫的 `gen_submission_ref()` 產生（migration 0019，隨機來源是 `gen_random_uuid()`），有唯一約束。
+  送出提交、`/api/submissions` 與各列表都只給 `ref`；`id` 只在伺服器內部與教師的工作台使用。
+- 作業頁顯示每題的最高得分（通過比例 × 該題配分，算法見「成績與提交紀錄」）與總分。
+- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0020（0020 是作業的計分方式；0019 是提交代碼；0018 是課程制助教；0017 是刪除保護、密碼重設與登入限制；NOTIFY trigger；0014 是 worker 的重試與租約欄位；0015–0016 是函式題與參考解驗證）。
 
 本機開發時要評測：
 

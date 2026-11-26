@@ -1,4 +1,4 @@
-# The judge worker. Build context: judge/ (see the `judge` service in compose.yaml).
+# The judge worker. Build context: worker/ (see the `worker` service in compose.yaml).
 FROM rust:1.89-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -8,6 +8,6 @@ COPY src ./src
 RUN touch src/main.rs && cargo build --release --locked
 
 FROM debian:trixie-slim
-COPY --from=build /src/target/release/caat-judge /usr/local/bin/caat-judge
+COPY --from=build /src/target/release/caat-worker /usr/local/bin/caat-worker
 USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/caat-judge"]
+ENTRYPOINT ["/usr/local/bin/caat-worker"]

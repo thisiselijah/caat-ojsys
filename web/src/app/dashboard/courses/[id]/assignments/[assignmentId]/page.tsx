@@ -1,15 +1,13 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { and, asc, count, eq, isNull, notInArray } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, assignments, courses, problems, submissions } from "@/db/schema";
-import { requireCourseManager } from "@/lib/auth";
+import { assignmentProblems, problems, submissions } from "@/db/schema";
 import { DeleteButton } from "@/components/delete-button";
-import { semesterLabels } from "../../../constants";
 import { addAssignmentProblem, removeAssignmentProblem, updateAssignment, updateProblemScore } from "../actions";
-import { dateTimeFormat, kindLabels, problemLabel, statusLabels, toTaipeiInput } from "@/lib/assignments";
-import { assignmentStatusSql } from "@/lib/assignment-status";
+import { problemLabel, toTaipeiInput } from "@/lib/assignments";
+import { AssignmentHeader } from "./assignment-header";
+import { loadAssignment } from "./data";
 import { AddProblemForm } from "./add-problem-form";
 import { EditAssignmentForm } from "./edit-assignment-form";
 import { ScoreInput } from "./score-input";
@@ -26,26 +24,8 @@ export default function AssignmentPage(
 }
 
 async function Assignment({ params }: { params: Promise<{ id: string; assignmentId: string }> }) {
-  const { id, assignmentId: aid } = await params;
-  const courseId = Number(id);
-  const assignmentId = Number(aid);
-  if (!Number.isInteger(courseId) || courseId <= 0) notFound();
-  await requireCourseManager(courseId);
-  if (!Number.isInteger(assignmentId) || assignmentId <= 0) notFound();
-
-  // The assignment must belong to the course in the URL.
-  const [row] = await db
-    .select({
-      assignment: assignments,
-      status: assignmentStatusSql,
-      course: courses,
-    })
-    .from(assignments)
-    .innerJoin(courses, eq(assignments.courseId, courses.id))
-    .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)))
-    .limit(1);
-  if (!row) notFound();
-  const { assignment: a, course, status } = row;
+  const data = await loadAssignment(params);
+  const { assignment: a, course } = data;
 
   const items = await db
     .select({
@@ -77,37 +57,17 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
     .orderBy(asc(problems.id));
 
   const totalScore = items.reduce((sum, i) => sum + i.score, 0);
-  const listHref = `/dashboard/courses/${course.id}/assignments`;
 
   return (
     <div className="flex flex-col gap-6">
-      <Link href={listHref} className="self-start text-sm text-zinc-500 hover:underline dark:text-zinc-400">
-        ← 返回{course.nameZh}的作業與考試
-      </Link>
+      <AssignmentHeader data={data} tab="settings" />
 
-      <header className="flex flex-col gap-2">
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          {course.nameZh} · {course.year} 學年度 {semesterLabels[course.semester]}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium dark:bg-zinc-800">
-            {kindLabels[a.kind]}
-          </span>
-          <h2 className="text-xl font-semibold tracking-tight">{a.title}</h2>
-          <span className={`rounded-full px-2 py-0.5 text-xs ${statusLabels[status].className}`}>
-            {statusLabels[status].label}
-          </span>
-        </div>
-        <p className="text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
-          {dateTimeFormat.format(a.startsAt)} 至 {dateTimeFormat.format(a.endsAt)}
-        </p>
-        {a.description && (
-          // Raw Markdown for now; rendered on the student-facing page later.
-          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-800 dark:bg-zinc-900">
-            {a.description}
-          </pre>
-        )}
-      </header>
+      {a.description && (
+        // Raw Markdown for now; rendered on the student-facing page later.
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+          {a.description}
+        </pre>
+      )}
 
       <EditAssignmentForm
         action={updateAssignment.bind(null, course.id, a.id)}
@@ -115,6 +75,7 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
         hasSubmissions={submitted.size > 0}
         values={{
           kind: a.kind,
+          scoring: a.scoring,
           title: a.title,
           description: a.description,
           startsAt: toTaipeiInput(a.startsAt),

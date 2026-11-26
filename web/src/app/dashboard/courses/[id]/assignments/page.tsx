@@ -153,6 +153,12 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
                         >
                           編輯與題目 →
                         </Link>
+                        <Link
+                          href={`/dashboard/courses/${course.id}/assignments/${a.id}/grades`}
+                          className="text-sm font-medium underline-offset-4 hover:underline"
+                        >
+                          成績 →
+                        </Link>
                         <DeleteButton
                           action={deleteAssignment.bind(null, course.id, a.id)}
                           blocked={kept.has(a.id) && `有 ${kept.get(a.id)} 筆提交，不能刪除`}

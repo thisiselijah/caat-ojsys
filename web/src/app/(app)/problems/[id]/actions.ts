@@ -9,7 +9,8 @@ import { isLanguageId, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { getSubmitTargets } from "@/lib/submissions";
 import { MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
 
-export type SubmitResult = { ok: true; submissionId: number } | { ok: false; error: string };
+/** `ref`: the new submission's public reference (no id: it tells how many there are). */
+export type SubmitResult = { ok: true; ref: string } | { ok: false; error: string };
 
 /**
  * Queues a submission for judging (the judge worker picks it up via NOTIFY).
@@ -84,8 +85,8 @@ export async function submitSolution(input: {
         language,
         code: source,
       })
-      .returning({ id: submissions.id });
-    return { ok: true, submissionId: created.id };
+      .returning({ ref: submissions.ref });
+    return { ok: true, ref: created.ref };
   } catch (err) {
     if (isForeignKeyViolation(err)) return { ok: false, error: "題目或作業不存在" };
     throw err;

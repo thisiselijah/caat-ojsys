@@ -3,6 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
 import { languageLabel } from "@/lib/languages";
+import { casesLabel, pointsLabel } from "@/lib/scoring";
+import { formatRef, parseRef } from "@/lib/submission-ref";
 import { getSubmissionForViewer } from "@/lib/submissions";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
 import { Narrow } from "../../narrow";
@@ -16,7 +18,7 @@ const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
   timeZone: "Asia/Taipei",
 });
 
-export default function SubmissionPage(props: PageProps<"/submissions/[id]">) {
+export default function SubmissionPage(props: PageProps<"/submissions/[ref]">) {
   return (
     <Narrow>
       <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
@@ -26,14 +28,14 @@ export default function SubmissionPage(props: PageProps<"/submissions/[id]">) {
   );
 }
 
-async function Submission({ params }: { params: Promise<{ id: string }> }) {
+async function Submission({ params }: { params: Promise<{ ref: string }> }) {
   const user = await getCurrentUser();
   if (!user) redirect("/");
 
-  const id = Number((await params).id);
-  if (!Number.isInteger(id) || id <= 0) notFound();
+  const ref = parseRef((await params).ref);
+  if (!ref) notFound();
   // Someone else's submission looks exactly like a missing one (staff excepted).
-  const s = await getSubmissionForViewer(user, id);
+  const s = await getSubmissionForViewer(user, ref);
   if (!s) notFound();
 
   const done = isFinal(s.verdict);
@@ -48,12 +50,13 @@ async function Submission({ params }: { params: Promise<{ id: string }> }) {
 
       <header className="flex flex-col gap-3">
         <p className="text-sm text-zinc-500">
-          提交 #{s.id}
+          提交 <span className="font-mono">{formatRef(s.ref)}</span>
           {s.userId !== user.id && <> · {s.account}</>}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <VerdictBadge verdict={s.verdict} size="lg" />
-          {s.score !== null && <span className="text-2xl font-semibold tabular-nums">{s.score} 分</span>}
+          {pointsLabel(s) && <span className="text-2xl font-semibold tabular-nums">{pointsLabel(s)}</span>}
+          {casesLabel(s) && <span className="text-sm text-zinc-500 tabular-nums">{casesLabel(s)}</span>}
           {!done && <span className="text-sm text-sky-600 dark:text-sky-400">評測中，頁面會自動更新…</span>}
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">

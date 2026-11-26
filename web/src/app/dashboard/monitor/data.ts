@@ -14,7 +14,7 @@ type Health = { state: "ok" | "down" | "unknown"; text: string; detail: string }
 
 /**
  * A worker doesn't register anywhere, but each process holds one connection whose
- * last statement stays `LISTEN "submissions"` (judge/src/main.rs, listen()).
+ * last statement stays `LISTEN "submissions"` (worker/src/main.rs, listen()).
  */
 async function workerHealth(): Promise<Health> {
   const { rows } = await db.execute<{ listeners: number; hidden: number }>(sql`
@@ -48,6 +48,7 @@ async function sandboxHealth(): Promise<Health> {
 
 const listColumns = {
   id: submissions.id,
+  ref: submissions.ref,
   problemId: submissions.problemId,
   problemTitle: problems.title,
   assignmentId: submissions.assignmentId,

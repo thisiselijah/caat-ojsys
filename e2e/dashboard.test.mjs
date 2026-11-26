@@ -178,8 +178,12 @@ async function fixture() {
   return { course, assignment, problem, student, url };
 }
 
-const submission = ({ assignment, problem, student }) =>
-  id("insert into submissions (user_id, problem_id, assignment_id, language, code, verdict, score, judged_at) values ($1, $2, $3, 'cpp', 'x', 'AC', 100, now())", [student.id, problem, assignment]);
+// Judged AC, with one passed case: grades are computed from the per-case results.
+const submission = async ({ assignment, problem, student }) => {
+  const sub = await id("insert into submissions (user_id, problem_id, assignment_id, language, code, verdict, score, judged_at) values ($1, $2, $3, 'cpp', 'x', 'AC', 100, now())", [student.id, problem, assignment]);
+  await db.rows("insert into submission_results (submission_id, position, verdict, time_ms, memory_kb) values ($1, 1, 'AC', 1, 1)", [sub]);
+  return sub;
+};
 
 describe("what has submissions can't be deleted", () => {
   test("assignment, its problem, course, account and problem are refused, and say so on the page", async () => {
@@ -279,6 +283,31 @@ describe("editing an assignment", () => {
     assert.equal((await edit(f, { kind: "exam", title: "期中考", description: "說明", endsAt: taipei(end) })).status, "success");
     const a = await read(f);
     assert.deepEqual([a.kind, a.title, a.description, a.ends_at.getTime(), a.starts_at.getTime()], ["exam", "期中考", "說明", end.getTime(), before.starts_at.getTime()]);
+  });
+
+  test("scoring: proportional or all-or-nothing, kept when not sent, and the student's score follows", async () => {
+    const f = await fixture();
+    const sub = await id("insert into submissions (user_id, problem_id, assignment_id, language, code, verdict, judged_at) values ($1, $2, $3, 'cpp', 'x', 'WA', now())", [f.student.id, f.problem, f.assignment]);
+    await db.rows("insert into submission_results (submission_id, position, verdict, time_ms, memory_kb) values ($1, 1, 'AC', 1, 1), ($1, 2, 'WA', 1, 1)", [sub]);
+    const score = async () => (await page(f.student.cookie, `/courses/${f.course}/assignments/${f.assignment}`)).match(/>([\d.]+)<\/span>\s*<span[^>]*>／100/)?.[1];
+
+    assert.equal((await read(f)).scoring, "proportional");
+    assert.equal(await score(), "50", "1 of 2 cases");
+    assert.equal((await edit(f, { scoring: "all_or_nothing" })).status, "success");
+    assert.equal((await read(f)).scoring, "all_or_nothing");
+    assert.equal(await score(), "0");
+    assert.match(await page(f.student.cookie, `/courses/${f.course}/assignments/${f.assignment}`), /全對才給分/);
+    assert.equal((await edit(f, { title: "renamed" })).status, "success", "a form without the field");
+    assert.equal((await read(f)).scoring, "all_or_nothing", "keeps it");
+    assert.equal((await edit(f, { scoring: "best_effort" })).status, "error");
+
+    const create = (fields) =>
+      act(teacher.cookie, f.url, "createAssignment", [f.course, undefined, form({ kind: "exam", title: `t${fields.scoring}`, description: "", startsAt: "2030-01-01T09:00", endsAt: "2030-01-01T12:00", ...fields })]);
+    assert.equal((await create({ scoring: "all_or_nothing" })).value.status, "success");
+    assert.equal((await db.one("select scoring from assignments where title = 'tall_or_nothing'")).scoring, "all_or_nothing");
+    assert.equal((await create({})).value.status, "success");
+    assert.equal((await db.one("select scoring from assignments where title = 'tundefined'")).scoring, "proportional", "default");
+    assert.equal((await create({ scoring: "x" })).value.status, "error");
   });
 
   test("an ended assignment can be extended, and then takes submissions again", async () => {
@@ -569,7 +598,7 @@ describe("monitor", () => {
     await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
     const html = await page(teacher.cookie, "/dashboard/monitor");
     assert.match(html, /INJECTED_REASON/);
-    assert.ok(html.includes(`/submissions/${queued}`));
+    assert.ok(html.includes(`/submissions/${(await db.one("select ref from submissions where id = $1", [queued])).ref}`));
     assert.doesNotMatch(await page(ta.cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/, "teachers only");
   });
 
@@ -577,7 +606,8 @@ describe("monitor", () => {
     const problem = await id("insert into problems (title) values ('checked')");
     const run = await id("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, judged_at, message) values ($1, $2, 'cpp', 'REFERENCE_SECRET', 1, 'SE', now(), 'boom')", [teacher.id, problem]);
     const html = await page(teacher.cookie, "/dashboard/monitor");
-    assert.ok(html.includes(`/dashboard/problems/${problem}`) && !html.includes(`/submissions/${run}"`));
+    const { ref } = await db.one("select ref from submissions where id = $1", [run]);
+    assert.ok(html.includes(`/dashboard/problems/${problem}`) && !html.includes(`/submissions/${ref}`));
     assert.doesNotMatch(html, /REFERENCE_SECRET/);
   });
 

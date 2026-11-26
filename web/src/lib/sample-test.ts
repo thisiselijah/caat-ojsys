@@ -6,7 +6,7 @@ import type { SampleVerdict, TestResult } from "@/lib/test-run";
 // queue isn't involved.
 //
 // Compiling and comparing must come out as when submitting, so this mirrors
-// judge/src/judge.rs; e2e/test-run.test.mjs runs the same programs through both.
+// worker/src/judge.rs; e2e/test-run.test.mjs runs the same programs through both.
 
 const ENV = "PATH=/usr/bin:/bin";
 const SEC = 1e9;

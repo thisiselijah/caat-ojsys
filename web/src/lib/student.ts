@@ -18,6 +18,7 @@ const assignmentColumns = {
   id: assignments.id,
   courseId: assignments.courseId,
   kind: assignments.kind,
+  scoring: assignments.scoring,
   title: assignments.title,
   startsAt: assignments.startsAt,
   endsAt: assignments.endsAt,

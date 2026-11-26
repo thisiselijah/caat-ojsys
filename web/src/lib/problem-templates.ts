@@ -26,7 +26,7 @@ int main() {
 }
 `;
 
-/** The file name is fixed by the worker (judge/src/judge.rs). */
+/** The file name is fixed by the worker (worker/src/judge.rs). */
 export const INCLUDES_SOLUTION = /^[ \t]*#[ \t]*include[ \t]*"solution\.cpp"/m;
 
 /** What a student's editor starts with. */

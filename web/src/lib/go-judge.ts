@@ -1,7 +1,7 @@
 import "server-only";
 
 // The little of go-judge's REST API that 測試 needs. Submissions don't come through
-// here: judging them is the worker's job (judge/src/gojudge.rs).
+// here: judging them is the worker's job (worker/src/gojudge.rs).
 
 const RESPONSE_MARGIN_MS = 10_000;
 const DELETE_TIMEOUT_MS = 5000;
@@ -61,7 +61,7 @@ export async function deleteCachedFile(base: string, id: string): Promise<void> 
   }
 }
 
-// These three mirror RunResult in judge/src/gojudge.rs.
+// These three mirror RunResult in worker/src/gojudge.rs.
 
 /** Exit code 0. An overflowing stderr turns the status into "Output Limit Exceeded" all the same. */
 export const exitedOk = (r: RunResult) =>

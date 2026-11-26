@@ -1,12 +1,12 @@
 import { fieldClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
-import { DESCRIPTION_MAX, TITLE_MAX } from "@/lib/assignments";
+import { DESCRIPTION_MAX, TITLE_MAX, scoringLabels } from "@/lib/assignments";
 
 /** The fields that create and edit share. */
 export function AssignmentFields({
   values,
 }: {
-  values: { kind: string; title: string; description: string; startsAt: string; endsAt: string };
+  values: { kind: string; scoring: string; title: string; description: string; startsAt: string; endsAt: string };
 }) {
   return (
     <>
@@ -35,6 +35,17 @@ export function AssignmentFields({
           />
         </label>
       </div>
+      <label className="flex flex-col gap-1.5 text-sm">
+        計分方式
+        <Select
+          name="scoring"
+          defaultValue={values.scoring}
+          options={(["proportional", "all_or_nothing"] as const).map((v) => ({
+            value: v,
+            label: `${scoringLabels[v].label}：${scoringLabels[v].detail}`,
+          }))}
+        />
+      </label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1.5 text-sm">
           開始時間

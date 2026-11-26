@@ -1,7 +1,7 @@
 // Languages students can submit in. The ids match the `language` enum in the
 // DB, so drafts, reference answers and submissions share them.
 
-// Only C++ for now: the judge image (judge/go-judge.Dockerfile) has just g++,
+// Only C++ for now: the judge image (worker/go-judge.Dockerfile) has just g++,
 // and the worker compiles with `g++ -O2 -std=gnu++20`. The DB enum already
 // has c / python / java for later.
 export const languages = [

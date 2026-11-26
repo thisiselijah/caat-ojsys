@@ -2,9 +2,9 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
-import { dateTimeFormat, problemLabel } from "@/lib/assignments";
+import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
 import { getAssignmentForViewer } from "@/lib/student";
-import { bestScores } from "@/lib/submissions";
+import { formatPoints, myGrades } from "@/lib/grades";
 import { Markdown } from "@/components/markdown";
 import { KindBadge, StatusBadge } from "../../../../assignment-badges";
 import { Narrow } from "../../../../narrow";
@@ -34,12 +34,12 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
   if (!data) notFound();
   const { course, assignment, problems } = data;
   const totalScore = problems?.reduce((sum, p) => sum + p.score, 0) ?? 0;
-  // The viewer's best result per problem (share of test cases passed × the problem's score).
-  const best = problems ? await bestScores(user.id, assignment.id, problems.map((p) => p.problemId)) : new Map();
-  const earned = (p: { problemId: number; score: number }) =>
-    Math.round(((best.get(p.problemId)?.best ?? 0) * p.score) / 100);
+  // The viewer's best result per problem, scored as on the staff's grades page (src/lib/grades.ts).
+  const graded = problems ? await myGrades(user.id, assignment, problems) : null;
+  const tried = graded?.tried ?? new Set<number>();
+  const earned = (p: { problemId: number }) => graded?.best.get(p.problemId)?.points ?? 0;
   const myTotal = problems?.reduce((sum, p) => sum + earned(p), 0) ?? 0;
-  const attempted = best.size > 0;
+  const attempted = tried.size > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -56,6 +56,10 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
         <p className="text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
           {dateTimeFormat.format(assignment.startsAt)} 至 {dateTimeFormat.format(assignment.endsAt)}
         </p>
+        <p className="text-sm text-zinc-600 dark:text-zinc-300">
+          計分：<span className="font-medium">{scoringLabels[assignment.scoring].label}</span>
+          <span className="text-zinc-500">（{scoringLabels[assignment.scoring].detail}）</span>
+        </p>
       </header>
 
       {assignment.description && <Markdown>{assignment.description}</Markdown>}
@@ -71,7 +75,7 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
               題目 <span className="text-sm font-normal text-zinc-500">（{problems.length} 題，共 {totalScore} 分）</span>
               {attempted && (
                 <span className="ml-3 text-sm font-normal">
-                  我的得分 <span className="font-semibold tabular-nums">{myTotal}</span>／{totalScore}
+                  我的得分 <span className="font-semibold tabular-nums">{formatPoints(myTotal)}</span>／{totalScore}
                 </span>
               )}
             </h2>
@@ -101,9 +105,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                           {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
-                          {best.has(p.problemId) ? (
-                            <span className={earned(p) === p.score ? "font-semibold text-green-700 dark:text-green-400" : ""}>
-                              {earned(p)}
+                          {tried.has(p.problemId) ? (
+                            <span className={p.score > 0 && earned(p) >= p.score ? "font-semibold text-green-700 dark:text-green-400" : ""}>
+                              {formatPoints(earned(p))}
                             </span>
                           ) : (
                             <span className="text-zinc-400">—</span>

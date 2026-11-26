@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { Select, type SelectOption } from "@/components/select";
 import { SourceEditor } from "@/components/source-editor";
-import type { ProblemMode, Verdict } from "@/db/schema";
+import type { ProblemMode, ScoringMode, Verdict } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
 import type { TestResult } from "@/lib/test-run";
+import { casesLabel, pointsLabel } from "@/lib/scoring";
+import { formatRef } from "@/lib/submission-ref";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
 import { submitSolution } from "./actions";
 import { TestPanel, type TestState } from "./test-panel";
@@ -56,9 +58,12 @@ const utf8 = new TextEncoder();
 
 type Target = { assignmentId: number; label: string; status: AssignmentStatus; asStudent: boolean };
 type RecentSubmission = {
-  id: number;
+  ref: string;
   verdict: Verdict;
-  score: number | null;
+  passed: number;
+  total: number;
+  maxPoints: number | null;
+  scoring: ScoringMode | null;
   timeMs: number | null;
   memoryKb: number | null;
   assignmentTitle: string | null;
@@ -345,10 +350,10 @@ export function EditorPanel({
             <table className="w-full">
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
                 {recent.map((s) => (
-                  <tr key={s.id}>
+                  <tr key={s.ref}>
                     <td className="px-3 py-1.5">
-                      <Link href={`/submissions/${s.id}`} className="tabular-nums text-zinc-500 hover:underline">
-                        #{s.id}
+                      <Link href={`/submissions/${s.ref}`} className="font-mono text-zinc-500 hover:underline">
+                        {formatRef(s.ref)}
                       </Link>
                     </td>
                     <td className="py-1.5">
@@ -356,7 +361,9 @@ export function EditorPanel({
                         {isFinal(s.verdict) ? `${s.verdict} ${verdictInfo[s.verdict].label}` : verdictInfo[s.verdict].label}
                       </span>
                     </td>
-                    <td className="py-1.5 tabular-nums">{s.score !== null ? `${s.score} 分` : ""}</td>
+                    <td className="py-1.5 tabular-nums" title={casesLabel(s) ?? undefined}>
+                      {pointsLabel(s) ?? casesLabel(s) ?? ""}
+                    </td>
                     <td className="py-1.5 tabular-nums text-zinc-500">
                       {s.timeMs !== null && `${s.timeMs} ms`}
                       {s.memoryKb !== null && ` · ${(s.memoryKb / 1024).toFixed(1)} MB`}

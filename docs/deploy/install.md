@@ -103,34 +103,118 @@ sudo systemctl enable --now docker caat-oj
 ## Nginx {#nginx}
 
 ```nginx
+# 限流只算 POST（登入、提交、測試、各種表單）；瀏覽頁面和輪詢提交結果不受影響。
+# map 和 limit_req_zone 要放在 server { } 外面（conf.d/、sites-enabled/ 裡的檔案本來就在 http { } 裡）。
+map $request_method $oj_post {
+  POST    $binary_remote_addr;
+  default "";                                      # 空值不計數
+}
+map $request_method $oj_login {                    # 首頁的 POST = 登入、忘記密碼、登出
+  POST    $binary_remote_addr;
+  default "";
+}
+limit_req_zone $oj_post  zone=oj_post:10m  rate=10r/s;
+limit_req_zone $oj_login zone=oj_login:10m rate=3r/s;
+
+# 用 IP 或其他網域名稱連進來的一律不理：HTTPS 在握手時就拒絕，HTTP 直接斷線。
+# 只有用 server_name 的網域才拿得到 OJ。ssl_reject_handshake 需要 Nginx 1.19.4 以上。
+server {
+  listen 80 default_server;
+  listen [::]:80 default_server;
+  listen 443 ssl default_server;
+  listen [::]:443 ssl default_server;
+  ssl_reject_handshake on;
+  return 444;
+}
+
 server {
   listen 80;
+  listen [::]:80;
   server_name oj.example.edu.tw;
+  server_tokens off;
   return 301 https://$host$request_uri;
 }
 
 server {
   listen 443 ssl;
+  listen [::]:443 ssl;
+  http2 on;                                        # Nginx 1.25.1 起的寫法；更舊的版本改成 listen 443 ssl http2;
   server_name oj.example.edu.tw;
   ssl_certificate     /path/to/fullchain.pem;
   ssl_certificate_key /path/to/privkey.pem;
 
+  server_tokens off;                               # 錯誤頁和標頭不露出 Nginx 版本
+  # 瀏覽器一年內只用 HTTPS 連這個網址。不要加 includeSubDomains：會連帶影響學校其他子網域
+  add_header Strict-Transport-Security "max-age=31536000" always;
+
   client_max_body_size 10m;                        # 預設 1m，上傳測資會 413
 
-  location / {
+  proxy_http_version 1.1;
+  proxy_set_header Host              $http_host;   # 錯了所有表單（Server Actions）都會失敗
+  proxy_set_header X-Forwarded-Host  $http_host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Real-IP         $remote_addr; # 考試的 IP 限制用；會覆蓋用戶端自己送的值
+  proxy_buffering off;                             # 頁面是串流回應
+  proxy_read_timeout 120s;
+  limit_req_status 429;
+
+  # 登入：每個 IP 每秒 3 次，超過的先排隊（最多 100 個），不直接拒絕
+  location = / {
+    limit_req zone=oj_login burst=100;
     proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Host              $http_host;   # 錯了所有表單（Server Actions）都會失敗
-    proxy_set_header X-Forwarded-Host  $http_host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Real-IP         $remote_addr;  # 考試的 IP 限制用；會覆蓋用戶端自己送的值
-    proxy_buffering off;                           # 頁面是串流回應
-    proxy_read_timeout 120s;
+  }
+
+  # 其他：每個 IP 每秒 10 次，可瞬間衝到 100 次
+  location / {
+    limit_req zone=oj_post burst=100 nodelay;
+    proxy_pass http://127.0.0.1:3000;
   }
 }
 ```
 
+存成 `/etc/nginx/sites-available/caat-oj`，並移除 Ubuntu 預設的站台。預設站台也宣告了 `default_server`，留著的話 `nginx -t` 會報 duplicate default server：
+
+```bash
+sudo ln -s /etc/nginx/sites-available/caat-oj /etc/nginx/sites-enabled/caat-oj
+sudo rm /etc/nginx/sites-enabled/default
+sudo nginx -t && sudo systemctl reload nginx
+
+# 驗收：第一行要 200；第二行用 IP 連線要失敗（ssl … alert / handshake failure）
+curl -sI https://oj.example.edu.tw/ | head -1
+curl -skI https://主機的IP/
+```
+
+用 Let's Encrypt 時，certbot 的驗證是用正確網域連線，不受預設 server 影響。
+
+`[::]` 那幾行讓 IPv6 也連得進來：網域有 AAAA 紀錄時，有 IPv6 的電腦會優先走 IPv6。如果主機停用了 IPv6，reload 時 error log 會出現 `Address family not supported`，網站也不會套用新設定；這時把 `[::]` 開頭的 `listen` 全部刪掉即可。`nginx -t` 不會實際綁定連接埠，所以檢查不出這個問題。學生用 IPv6 連線時，考場 IP 限制看到的就是 IPv6 位址（按「使用我目前的網路」會取 /64），不用另外設定。
+
 一定要走 HTTPS：正式模式的登入 cookie 帶 `Secure`，用 `http://IP` 會登不進去。Postgres（5432）和 go-judge（5050）只綁在 127.0.0.1，不要對外開放。
+
+**限流的門檻**是以「整間電腦教室共用一個對外 IP、70 人同時登入、同時在截止前提交」估的：
+
+- 登入會排隊，最多等約 25 秒，不會被拒絕。
+- 提交可以瞬間衝到 100 次。
+
+如果 Nginx 的 error log 出現大量 `limiting requests`，或學生看到 429，就把 `rate`、`burst` 調高。帳號本身另有密碼錯誤限制（每個帳號 15 分鐘 10 次），Nginx 這層擋的是「同一個來源對大量帳號猜密碼」。
+
+### 前面還有一層代理時
+
+如果學校在 Nginx 前面還有負載平衡器或反向代理，Nginx 看到的 `$remote_addr` 都會是那台代理的 IP，造成兩個問題：
+
+- 考場 IP 限制會變成全部放行或全部擋下。
+- 限流會把所有人當成同一個來源。
+
+這時要讓 Nginx 從代理送來的標頭還原真實 IP（Debian、Ubuntu 的 nginx 已內建 realip 模組），加在上面的 `server { }` 裡：
+
+```nginx
+set_real_ip_from 10.0.0.5;          # 前面那台代理的 IP（或網段），只寫它
+real_ip_header   X-Forwarded-For;   # 依代理實際送的標頭，有的是 X-Real-IP
+real_ip_recursive on;
+```
+
+**`set_real_ip_from` 只能寫那台代理**，不要寫 `0.0.0.0/0`。否則任何人送出假的 `X-Forwarded-For`，都會被當成真實 IP，考場 IP 限制就能被繞過。
+
+設定好後，到考試的作業設定按「使用我目前的網路」，畫面上應該顯示你電腦的 IP，而不是代理的。
 
 ## 上線驗收
 

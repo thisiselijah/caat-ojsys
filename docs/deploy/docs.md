@@ -17,6 +17,7 @@ npm run preview   # 在本機看建置結果
 
 ```nginx
 # 放在 OJ 的 server { } 裡，網址為 https://oj.example.edu.tw/docs/
+location = /docs { return 301 /docs/; }   # 少打斜線時，不要落到 OJ 的 404
 location /docs/ {
   alias /opt/caat-oj/docs/.vitepress/dist/;
   auth_basic           "CAAT OJ docs";

@@ -182,7 +182,7 @@ describe("grades.csv", () => {
 describe("grades page", () => {
   test("table, statistics and the system-error notice", async () => {
     const html = await (await get(w.teacher, `${base()}/grades`)).text();
-    for (const s of ["S001", "S002", "S003", "S004", "6.67", "已退出課程", "未繳交", "評測中", "需要人工確認", "下載 CSV", "各測資通過率"]) {
+    for (const s of ["S001", "S002", "S003", "S004", "6.67", "已退出課程", "未繳交", "Judge 中", "需要人工確認", "下載 CSV", "各測資通過率"]) {
       assert.ok(html.includes(s), s);
     }
     assert.ok(html.includes(`/submissions/${w.s1Full}"`), "links the best submission");

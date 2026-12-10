@@ -15,7 +15,7 @@ import { isFinal } from "@/lib/verdicts";
 //   the earliest), so trying something new never costs points;
 // - exam: the last one, whatever its result, as on paper: the final answer counts.
 // Either way only judged submissions take part: system errors (SE, never the
-// student's fault) and those still being judged (the row says 評測中) are skipped.
+// student's fault) and those still being judged (the row says Judge 中) are skipped.
 // Computed from the per-case results, not from submissions.score, which is a
 // rounded-down percentage.
 
@@ -135,7 +135,7 @@ export type GradeStatus = "ok" | "no_submission" | "judging" | "left_course";
 export const gradeStatusLabels: Record<GradeStatus, string> = {
   ok: "已繳交",
   no_submission: "未繳交",
-  judging: "評測中",
+  judging: "Judge 中",
   left_course: "已退出課程",
 };
 

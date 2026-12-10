@@ -626,7 +626,7 @@ describe("monitor", () => {
     await db.rows("update submissions set next_attempt_at = now() + interval '20 seconds' where id = $1", [queued]);
     assert.match(await page(teacher.cookie, "/dashboard/monitor"), /秒後重試/);
     await db.rows("update submissions set verdict = 'JUDGING', next_attempt_at = null, lease_expires_at = now() - interval '1 second' where id = $1", [queued]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /評測中斷/);
+    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /Judge 中斷/);
 
     await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
     const html = await page(teacher.cookie, "/dashboard/monitor");
@@ -720,11 +720,11 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
     const bare = await id("insert into problems (title) values ('還沒有測資')");
     await id("insert into testcases (problem_id, position, input) values ($1, 1, 'no answer yet')", [bare]);
     const url = `${f.url}/${f.assignment}`;
-    assert.match(await page(teacher.cookie, url), /還沒有測資（沒有可評測的測資）/);
+    assert.match(await page(teacher.cookie, url), /還沒有測資（沒有可 Judge 的測資）/);
     const added = await act(teacher.cookie, url, "addAssignmentProblem", [f.assignment, undefined, form({ problemId: String(bare), score: "10" })]);
     assert.equal(added.value.status, "success");
-    assert.match(added.value.message, /還沒有可評測的測資/);
-    assert.match(await page(teacher.cookie, url), /沒有可評測的測資，提交都會是 0 分/);
+    assert.match(added.value.message, /還沒有可 Judge 的測資/);
+    assert.match(await page(teacher.cookie, url), /沒有可 Judge 的測資，提交都會是 0 分/);
 
     const ready = await id("insert into problems (title) values ('有測資')");
     await newCase(ready);

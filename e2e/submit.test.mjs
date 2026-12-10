@@ -166,7 +166,7 @@ test("at most 3 submissions waiting per student", async () => {
      from generate_series(1, 3)`,
     [students.userId, pid, open],
   );
-  assert.deepEqual(await submit(students), { ok: false, error: "還有提交在等待評測，請稍候" });
+  assert.deepEqual(await submit(students), { ok: false, error: "還有提交在等待 Judge，請稍候" });
 });
 
 test("staff can practise, without cooldown", async () => {

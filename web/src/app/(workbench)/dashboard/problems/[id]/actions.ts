@@ -54,7 +54,7 @@ function validate(f: Fields, changed: Set<Field>): string | null {
   if (f.mode !== "program" && f.mode !== "function") return "題型不正確";
   if (f.mode === "function") {
     if (!f.starterCode.trim()) return "函式題需要學生起始碼（函式簽名）";
-    if (!INCLUDES_SOLUTION.test(f.driverCode)) return '評測 main 需要有一行 #include "solution.cpp"';
+    if (!INCLUDES_SOLUTION.test(f.driverCode)) return 'Judge main 需要有一行 #include "solution.cpp"';
   }
   return null;
 }
@@ -142,7 +142,7 @@ async function queueCheck(tx: Tx, problemId: number, userId: number): Promise<st
     .where(and(isNotNull(submissions.checkRevision), inArray(submissions.verdict, ["PENDING", "JUDGING"]),
       or(eq(submissions.problemId, problemId), eq(submissions.userId, userId))));
   if (queued.some((q) => q.problemId === problemId && q.revision === problem.judgeRevision)) return null;
-  if (queued.length >= MAX_QUEUED_PER_USER) return "還有驗證在等待評測，請稍候";
+  if (queued.length >= MAX_QUEUED_PER_USER) return "還有驗證在等待 Judge，請稍候";
 
   // Checks keep outputs, so don't let them pile up. The last pass at this revision
   // stays: the worker relies on it while the new one runs.

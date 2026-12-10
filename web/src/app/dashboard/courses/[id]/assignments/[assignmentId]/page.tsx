@@ -82,7 +82,7 @@ async function Assignment({
           className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-900 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200"
         >
           已建立{kindLabels[a.kind]}。下一步：在下方「題目」加入題目
-          {a.kind === "exam" ? "，並在考試開始前確認每一題都有可評測的測資" : ""}。
+          {a.kind === "exam" ? "，並在考試開始前確認每一題都有可 Judge 的測資" : ""}。
         </p>
       )}
 
@@ -147,7 +147,7 @@ async function Assignment({
                           href={`/dashboard/problems/${p.problemId}`}
                           className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 hover:underline dark:bg-amber-950 dark:text-amber-300"
                         >
-                          沒有可評測的測資，提交都會是 0 分
+                          沒有可 Judge 的測資，提交都會是 0 分
                         </Link>
                       )}
                     </td>

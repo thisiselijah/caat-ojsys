@@ -354,7 +354,7 @@ export function EditorPanel({
               </button>
             ))}
           </div>
-          {judging && <span className="text-sky-600 dark:text-sky-400">評測中，自動更新…</span>}
+          {judging && <span className="text-sky-600 dark:text-sky-400">Judge 中，自動更新…</span>}
         </div>
         <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto text-xs">
           {panel === "test" ? (

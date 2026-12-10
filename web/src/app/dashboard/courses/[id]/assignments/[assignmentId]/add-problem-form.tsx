@@ -32,7 +32,7 @@ export function AddProblemForm({
             defaultValue={prev?.problemId ?? ""}
             options={options.map((p) => ({
               value: String(p.id),
-              label: `#${p.id} ${p.title}${p.judgeable === 0 ? "（沒有可評測的測資）" : ""}`,
+              label: `#${p.id} ${p.title}${p.judgeable === 0 ? "（沒有可 Judge 的測資）" : ""}`,
             }))}
           />
         </label>

@@ -8,7 +8,7 @@ export const fieldLabels = {
   memoryLimitMb: "記憶體限制",
   mode: "題型",
   starterCode: "學生起始碼",
-  driverCode: "評測 main",
+  driverCode: "Judge main",
   referenceCode: "參考解",
 } as const;
 

@@ -1,6 +1,6 @@
 import { verdictInfo, verdictText, type ShownVerdict } from "@/lib/verdicts";
 
-/** "AC 通過", "WA 答案錯誤", "評測中"… */
+/** "AC 通過", "WA 答案錯誤", "Judge 中"… */
 export function VerdictBadge({ verdict, size = "sm" }: { verdict: ShownVerdict; size?: "sm" | "lg" }) {
   const info = verdictInfo[verdict];
   return (

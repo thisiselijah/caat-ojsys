@@ -46,20 +46,20 @@ async function MonitorView() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <StatusCard title="評測 worker" health={worker} />
-        <StatusCard title="go-judge 沙箱" health={sandbox} />
-        <StatusCard title="評測佇列" health={health} />
+        <StatusCard title="Judge worker" health={worker} />
+        <StatusCard title="go-judge sandbox" health={sandbox} />
+        <StatusCard title="Judge queue" health={health} />
       </div>
 
-      <StatGroup title="目前">
-        <Stat label="等待評測" value={queue.waiting} />
-        <Stat label="評測中" value={queue.judging} />
-        <Stat label="等待重試" value={queue.retrying} />
-        <Stat label="最久已等" value={queue.waiting ? duration(queue.oldestWait) : "—"} />
+      <StatGroup title="Now">
+        <Stat label="Waiting for judging" value={queue.waiting} />
+        <Stat label="Judging" value={queue.judging} />
+        <Stat label="Waiting for restart" value={queue.retrying} />
+        <Stat label="Longest wait" value={queue.waiting ? duration(queue.oldestWait) : "—"} />
       </StatGroup>
 
       <StatGroup title="過去 24 小時" note="不含參考解驗證">
-        <Stat label="完成評測" value={day.total} detail={`最近 1 小時 ${day.lastHour}`} />
+        <Stat label="完成 Judge" value={day.total} detail={`最近 1 小時 ${day.lastHour}`} />
         <Stat label="系統錯誤（SE）" value={day.systemErrors} alert={day.systemErrors > 0} />
         <Stat label="提交到出結果（中位數）" value={duration(day.median)} />
         <Stat label="提交到出結果（95%）" value={duration(day.p95)} />
@@ -91,7 +91,7 @@ async function MonitorView() {
                 <td className="px-4 py-2">{s.problemTitle}</td>
                 <td className="px-4 py-2 whitespace-nowrap">
                   {s.verdict === "JUDGING"
-                    ? "評測中"
+                    ? "Judge 中"
                     : s.retryIn !== null && s.retryIn > 0
                       ? `${Math.ceil(s.retryIn)} 秒後重試`
                       : "等待中"}

@@ -32,8 +32,8 @@ const SAFETY_CLOCK_SECONDS = 15;
 /** Once this has passed the remaining samples are skipped. */
 const TOTAL_BUDGET_MS = 20_000;
 
-const MISMATCH = "無法和本題的評測程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
-const UNVERIFIED = "此題的評測程式無法使用或尚未通過驗證，請聯絡助教";
+const MISMATCH = "無法和本題的 Judge 程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
+const UNVERIFIED = "此題的 Judge 程式無法使用或尚未通過驗證，請聯絡助教";
 
 export type TestProblem = {
   memoryLimitKb: number;

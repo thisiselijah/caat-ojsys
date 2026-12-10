@@ -67,9 +67,9 @@ SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生�
 
 函式題編譯失敗時，g++ 的訊息會引用評測 main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
 
-- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有評測 main）。
+- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有Judge main）。
 - 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式簽名、不要自己寫 main。
-- 單獨成功、題目還沒驗證過：SE（可能是評測 main 的錯），不扣分。
+- 單獨成功、題目還沒驗證過：SE（可能是Judge main 的錯），不扣分。
 
 > 題目頁的「測試」不經過 worker（`web/src/lib/sample-test.ts`，只比對範例、不看時間），但編譯參數與輸出比對要和這裡一致：
 > 改 `src/judge.rs` 的這兩部分時請一起改，`e2e/test-run.test.mjs` 會比對兩邊。

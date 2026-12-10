@@ -57,7 +57,7 @@ export const fieldGroups: { title: string; description?: string; fields: FieldDe
     ],
   },
   {
-    title: "評測",
+    title: "Judge",
     fields: [
       {
         key: "go_judge_url",

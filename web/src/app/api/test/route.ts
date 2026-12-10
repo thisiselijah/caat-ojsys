@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
       .select({ driver: problems.driverCode, revision: problems.judgeRevision })
       .from(problems)
       .where(eq(problems.id, problem.id));
-    if (!hidden?.driver) return reply({ status: "unavailable", message: "此題的評測程式無法使用，請聯絡助教" });
+    if (!hidden?.driver) return reply({ status: "unavailable", message: "此題的 Judge 程式無法使用，請聯絡助教" });
     driver = hidden.driver;
     const [passed] = await db
       .select({ id: submissions.id })

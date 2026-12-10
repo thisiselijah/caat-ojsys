@@ -36,8 +36,8 @@ const CHECK_OUTPUT_MAX: usize = 32 << 20;
 const PREVIEW_MAX_CHARS: usize = 4000;
 
 const MISMATCH: &str =
-    "無法和本題的評測程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
-const UNVERIFIED: &str = "此題的評測程式無法使用或尚未通過驗證，請聯絡助教";
+    "無法和本題的 Judge 程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
+const UNVERIFIED: &str = "此題的 Judge 程式無法使用或尚未通過驗證，請聯絡助教";
 
 /// Judges `job`. `Err` means the judging system failed (go-judge unreachable,
 /// hung, or an internal sandbox error): never the student's fault, the caller
@@ -89,7 +89,7 @@ pub async fn judge(
             }
             return Ok(compile_error(
                 &r,
-                Some("學生起始碼和評測 main 無法一起編譯："),
+                Some("學生起始碼和 Judge main 無法一起編譯："),
             ));
         }
     }

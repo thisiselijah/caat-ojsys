@@ -87,7 +87,7 @@ export async function submitSolution(input: {
         inArray(submissions.verdict, ["PENDING", "JUDGING"]),
       ),
     );
-  if (queued >= MAX_QUEUED_PER_USER) return { ok: false, error: "還有提交在等待評測，請稍候" };
+  if (queued >= MAX_QUEUED_PER_USER) return { ok: false, error: "還有提交在等待 Judge，請稍候" };
 
   try {
     const [created] = await db

@@ -453,7 +453,7 @@ describe("submitting", () => {
     assert.equal((await submit(w.both, w, null)).ok, true, "no cooldown");
     assert.equal((await db.one("select practice from submissions where ref = $1", [first.ref])).practice, true);
     assert.equal((await submit(w.both, w, w.hw)).ok, true);
-    assert.match((await submit(w.both, w, w.hw)).error, /太頻繁|等待評測/);
+    assert.match((await submit(w.both, w, w.hw)).error, /太頻繁|等待 Judge/);
   });
 
   test("a TA who studies a course gets their score there", async () => {

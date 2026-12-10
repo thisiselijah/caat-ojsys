@@ -50,7 +50,7 @@ const MAX_ATTEMPTS: i16 = 3;
 /// Time for the judge loops to hand work back on shutdown (compose allows 30 s).
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(20);
 /// Shown to the student; the cause is in the log.
-const GAVE_UP: &str = "評測系統暫時無法完成這次評測（已重試多次），請聯絡助教";
+const GAVE_UP: &str = "Judge 系統暫時無法完成這次 Judge（已重試多次），請聯絡助教";
 
 struct Worker {
     pool: PgPool,

@@ -266,7 +266,7 @@ export async function addAssignmentProblem(
     status: "success",
     message:
       judgeable === 0
-        ? `已加入題目 #${problemId}。注意：這題還沒有可評測的測資，補上之前學生提交都會是 0 分`
+        ? `已加入題目 #${problemId}。注意：這題還沒有可 Judge 的測資，補上之前學生提交都會是 0 分`
         : `已加入題目 #${problemId}`,
   };
 }

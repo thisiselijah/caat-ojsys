@@ -72,7 +72,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
             <>
               <p>
                 <span className="font-medium">尚未公布成績</span>
-                <span className="text-zinc-500">：學生只看得到「已評測」，看不到結果、測資與分數。</span>
+                <span className="text-zinc-500">：學生只看得到「已 Judge」，看不到結果、測資與分數。</span>
               </p>
               <ActionButton
                 key="release"
@@ -93,9 +93,9 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
         <>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p className="max-w-prose text-sm text-zinc-500 dark:text-zinc-400">
-              計分方式：<span className="font-medium text-zinc-700 dark:text-zinc-200">{scoringLabels[a.scoring].label}</span>（{scoringLabels[a.scoring].detail}）。{countedRuleLabels[grades.rule]}{a.kind === "exam" ? "（考試）" : "（作業）"}，編譯錯誤以 0 分計；系統錯誤和評測中的提交不算。
+              計分方式：<span className="font-medium text-zinc-700 dark:text-zinc-200">{scoringLabels[a.scoring].label}</span>（{scoringLabels[a.scoring].detail}）。{countedRuleLabels[grades.rule]}{a.kind === "exam" ? "（考試）" : "（作業）"}，編譯錯誤以 0 分計；系統錯誤和 Judge 中的提交不算。
               {pending > 0 && (
-                <span className="text-sky-700 dark:text-sky-300">還有 {pending} 筆評測中，分數可能會變。</span>
+                <span className="text-sky-700 dark:text-sky-300">還有 {pending} 筆 Judge 中，分數可能會變。</span>
               )}
             </p>
             <a
@@ -194,7 +194,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
             <section className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-800 dark:bg-amber-950/40">
               <h3 className="font-medium">需要人工確認：有系統錯誤（SE）的提交</h3>
               <p className="text-zinc-600 dark:text-zinc-300">
-                系統錯誤不是學生的問題，以 0 分計。確認評測機正常後，請通知學生重新提交。
+                系統錯誤不是學生的問題，以 0 分計。確認 Judge 正常後，請通知學生重新提交。
               </p>
               <ul className="flex flex-wrap gap-x-4 gap-y-1">
                 {withErrors.map((r) => (

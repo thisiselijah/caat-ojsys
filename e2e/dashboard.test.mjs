@@ -744,6 +744,24 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
   });
 });
 
+describe("appearance", () => {
+  test("every kind of page has the toggle, and the theme is set before the page is painted", async () => {
+    const teacher = await user("teacher");
+    const f = await fixture();
+    const problem = await id("insert into problems (title) values ('theme')");
+    for (const url of ["/", "/password", "/dashboard/problems", `/dashboard/problems/${problem}`, `/courses/${f.course}`]) {
+      const html = await page(teacher.cookie, url);
+      // Once: on the student pages in the sidebar, not in the footer as well.
+      assert.equal(html.match(/role="group" aria-label="外觀"/g)?.length, 1, url);
+      // In <head>, ahead of the styles' use: no white flash on a dark page.
+      const head = html.slice(0, html.indexOf("</head>"));
+      assert.match(head, /<script>[^<]*__setTheme/, url);
+      // The server can't know the choice: no button claims to be it.
+      assert.doesNotMatch(html, /aria-label="(跟隨系統|淺色|深色)" aria-pressed=/, url);
+    }
+  });
+});
+
 describe("the problem bank", () => {
   let teacher;
   before(async () => {

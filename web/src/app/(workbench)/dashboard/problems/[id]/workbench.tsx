@@ -8,6 +8,7 @@ import type { ProblemMode } from "@/db/schema";
 import { DeleteButton } from "@/components/delete-button";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
 import { Markdown } from "@/components/markdown";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { ProblemStatement } from "@/components/problem-statement";
 import { Select } from "@/components/select";
 import { getLanguage, DEFAULT_LANGUAGE } from "@/lib/languages";
@@ -151,6 +152,7 @@ export function Workbench({ data }: { data: Data }) {
           ) : null}
         </p>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <ThemeToggle className="mr-1" />
           <button
             type="button"
             aria-pressed={studentView}

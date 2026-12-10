@@ -8,7 +8,7 @@ import { Footer } from "@/components/footer";
 export default function TuiLayout({ children }: LayoutProps<"/">) {
   return (
     <>
-      <main className="flex flex-1 items-center justify-center bg-zinc-100 px-6 py-16 dark:bg-black">
+      <main className="flex flex-1 items-center justify-center bg-zinc-100 px-6 py-16 dark:bg-zinc-900">
         <div className="grid w-full max-w-5xl items-center gap-12 md:grid-cols-2">
           <h1 className="text-center text-5xl font-bold tracking-tight text-zinc-900 sm:text-6xl md:text-left dark:text-zinc-100">
             Online Judge System

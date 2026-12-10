@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { logout } from "@/app/actions/auth";
 import { footerHeightClass } from "@/components/footer";
+import { ThemeToggle } from "@/components/theme-toggle";
 import type { AssignmentKind, CourseRole } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
 
@@ -205,6 +206,7 @@ export function SidebarShell({
             <p className="truncate font-medium">{account}</p>
             <p className="text-xs text-zinc-500">{identityLabel}</p>
           </div>
+          <ThemeToggle />
           <form action={logout}>
             <button
               type="submit"

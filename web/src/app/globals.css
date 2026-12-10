@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+/* Dark is a class on <html>, set from the 外觀 toggle or the device (src/lib/theme.ts). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #ffffff;
   --foreground: #171717;
@@ -13,11 +16,25 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+:root {
+  color-scheme: light;
+}
+
+:root.dark {
+  /*
+   * Dark grey rather than black, and greyer than Tailwind's zinc (which leans blue):
+   * the darkest steps of zinc are lifted here, so every dark: class follows.
+   * 500 is lifted too: secondary text keeps its contrast on the lighter ground.
+   */
+  --color-zinc-950: oklch(21% 0.003 286);
+  --color-zinc-900: oklch(25.5% 0.003 286);
+  --color-zinc-800: oklch(30.5% 0.004 286);
+  --color-zinc-700: oklch(38.5% 0.006 286);
+  --color-zinc-500: oklch(60% 0.012 286);
+  --background: var(--color-zinc-950);
+  --foreground: #ededed;
+  /* Scrollbars, date pickers and other parts the browser draws. */
+  color-scheme: dark;
 }
 
 body {

@@ -1,13 +1,16 @@
 """Points of a submission and the one counted per problem (web/src/lib/scoring.ts pointsFor,
-web/src/lib/grades.ts lastByProblem), transcribed below. Keep them in step with the code.
+web/src/lib/grades.ts countedByProblem), transcribed below. Keep them in step with the code.
 
 pointsFor(score, passed, total, mode):
   total <= 0             → 0
   all_or_nothing         → score if passed == total else 0
   proportional           → score * passed / total
 
-lastByProblem: over the submissions in id order, each one that counts (countsForGrade:
-judged, and not a system error) replaces the one before.
+countedByProblem: over the submissions in id order, only those that count (countsForGrade:
+judged, and not a system error) take part.
+  last (exams)     each one replaces the one before
+  best (homework)  one replaces the chosen only with more points, or as many and a larger
+                   share of cases passed (ties keep the earlier one)
 """
 
 import z3
@@ -46,9 +49,9 @@ prove("passing more cases never lowers the points",
 prove("a problem without cases earns nothing",
       z3.ForAll([score, passed, mode], points(score, passed, 0, mode) == 0))
 
-# lastByProblem over N submissions of one problem, every combination of states.
+# countedByProblem over N submissions of one problem, every combination of states.
 N = 6
-print(f"scoring: the counted one of {N} submissions (every judging / SE / judged combination)")
+print(f"scoring, exams: the last of {N} submissions (every judging / SE / judged combination)")
 judged = [z3.Bool(f"judged{i}") for i in range(N)]  # not PENDING / JUDGING
 se = [z3.Bool(f"se{i}") for i in range(N)]
 pas = [z3.Int(f"passed{i}") for i in range(N)]
@@ -79,4 +82,30 @@ prove("no later submission counts: it is the last one",
       z3.Implies(z3.And(inputs_ok, chosen >= 0), z3.And(*[z3.Implies(i > chosen, z3.Not(counts[i])) for i in range(N)])))
 prove("a judged, non-SE last submission is the chosen one, whatever its points",
       z3.Implies(z3.And(inputs_ok, counts[N - 1]), chosen == N - 1))
+
+print(f"scoring, homework: the best of {N} submissions (every judging / SE / passed / total combination)")
+share = [z3.If(tot[i] > 0, z3.ToReal(pas[i]) / tot[i], z3.RealVal(0)) for i in range(N)]
+best = z3.IntVal(-1)
+for i in range(N):
+    better = z3.Or(
+        best == -1,
+        z3.Or(*[z3.And(best == j, z3.Or(pts[i] > pts[j], z3.And(pts[i] == pts[j], share[i] > share[j]))) for j in range(i)]),
+    )
+    best = z3.If(z3.And(counts[i], better), z3.IntVal(i), best)
+best_points = at(pts, best)
+best_share = at(share, best)
+
+prove("one is chosen iff some submission is judged and not a system error",
+      z3.Implies(inputs_ok, (best >= 0) == z3.Or(*counts)))
+prove("the chosen one is judged and not a system error",
+      z3.Implies(z3.And(inputs_ok, best >= 0), at(counts, best)))
+prove("no counting submission has more points than the chosen one",
+      z3.Implies(z3.And(inputs_ok, best >= 0), z3.And(*[z3.Implies(counts[i], pts[i] <= best_points) for i in range(N)])))
+prove("among those with as many points, none passed a larger share",
+      z3.Implies(z3.And(inputs_ok, best >= 0),
+                 z3.And(*[z3.Implies(z3.And(counts[i], pts[i] == best_points), share[i] <= best_share) for i in range(N)])))
+prove("ties go to the earliest: no earlier counting one is just as good",
+      z3.Implies(z3.And(inputs_ok, best >= 0),
+                 z3.And(*[z3.Implies(z3.And(counts[i], i < best), z3.Or(pts[i] < best_points, z3.And(pts[i] == best_points, share[i] < best_share)))
+                          for i in range(N)])))
 done()

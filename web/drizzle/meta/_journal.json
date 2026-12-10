@@ -155,6 +155,13 @@
       "when": 1795712544594,
       "tag": "0021_exam_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796916867524,
+      "tag": "0022_revoked_sessions",
+      "breakpoints": true
     }
   ]
 }

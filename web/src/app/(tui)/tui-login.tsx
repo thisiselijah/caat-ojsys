@@ -76,13 +76,18 @@ export function TuiLogin() {
   const params = useSearchParams();
   const joined = params.get("joined") === "1";
   const reset = params.get("reset") === "1";
+  const idle = params.get("idle") === "1";
   const send = (input: Input) => startTransition(() => dispatch(input));
 
-  const notice = (joined || reset) && (
+  const notice = (joined || reset) ? (
     <p role="status" className="mb-4 text-green-400">
       {joined ? "✓ 已加入課程，請用原本的密碼登入。" : "✓ 已設定新密碼，請重新登入。"}
     </p>
-  );
+  ) : idle ? (
+    <p role="status" className="mb-4 text-amber-400">
+      已超過 10 分鐘沒有操作，為了安全已自動登出，請重新登入。
+    </p>
+  ) : null;
 
   if (term.step === "menu") {
     return (

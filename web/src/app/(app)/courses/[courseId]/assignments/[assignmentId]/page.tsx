@@ -5,7 +5,7 @@ import { canManageCourse, getCurrentUser } from "@/lib/auth";
 import { allowedHere, enforceExamLock } from "@/lib/exam";
 import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
 import { getAssignmentForViewer } from "@/lib/student";
-import { formatPoints, myGrades } from "@/lib/grades";
+import { countedRule, formatPoints, myGrades } from "@/lib/grades";
 import { Markdown } from "@/components/markdown";
 import { KindBadge, StatusBadge } from "../../../../assignment-badges";
 import { Narrow } from "../../../../narrow";
@@ -95,7 +95,11 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
               )}
             </h2>
             {problems.length > 0 && (
-              <p className="-mt-2 text-sm text-zinc-500 dark:text-zinc-400">每題以最後一次提交計分，之後再交會取代先前的分數。</p>
+              <p className="-mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+                {countedRule(assignment.kind) === "last"
+                  ? "每題以最後一次提交計分，之後再交會取代先前的分數，即使比較低。"
+                  : "每題取得分最高的那次提交，之後再交不會讓分數變低。"}
+              </p>
             )}
             {problems.length === 0 ? (
               <p className="text-sm text-zinc-500">這份{assignment.kind === "exam" ? "考試" : "作業"}還沒有題目。</p>

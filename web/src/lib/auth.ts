@@ -3,7 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assignments, users, type Identity } from "@/db/schema";
+import { assignments, revokedSessions, users, type Identity } from "@/db/schema";
 import { openExamsFor } from "@/lib/exam";
 import { getSession } from "@/lib/session";
 
@@ -20,9 +20,10 @@ export const taCourseIdsSql = sql<number[]>`coalesce((
 ), '{}')`;
 
 /**
- * The logged-in user, or null. The cookie only holds the user id and session
- * version; the rest is read from the DB so changes (a new password, a TA
- * appointed or removed, a deleted account) take effect immediately.
+ * The logged-in user, or null. The cookie only holds the user id, session
+ * version and session id; the rest is read from the DB so changes (a new
+ * password, a logout, a TA appointed or removed, a deleted account) take effect
+ * immediately.
  * Wrapped in React `cache` so it runs once per request.
  *
  * Reads cookies, so callers must render inside <Suspense>.
@@ -40,7 +41,16 @@ export const getCurrentUser = cache(async () => {
       activeSession: users.activeSession,
     })
     .from(users)
-    .where(and(eq(users.id, session.userId), eq(users.sessionVersion, session.version)))
+    .where(
+      and(
+        eq(users.id, session.userId),
+        eq(users.sessionVersion, session.version),
+        // Logged out (src/lib/session.ts deleteSession): this token is dead, copies included.
+        session.sid
+          ? sql`NOT EXISTS (SELECT 1 FROM ${revokedSessions} WHERE ${revokedSessions.sid} = ${session.sid})`
+          : undefined,
+      ),
+    )
     .limit(1);
   if (!row) return null;
   const { activeSession, ...user } = row;

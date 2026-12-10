@@ -411,6 +411,29 @@ describe("accounts and passwords", () => {
     assert.match(invite.value.message, /已是課程成員/);
   });
 
+  test("logging out ends the session on the server: a copy of the cookie stops working", async () => {
+    const a = await account();
+    const here = jar((await login(a.account, PASSWORD)).cookies);
+    const other = jar((await login(a.account, PASSWORD)).cookies);
+    assert.ok(await signedIn(here));
+    const copy = here;
+
+    const out = await act(here, "/", "logout", []);
+    assert.equal(out.location, "/");
+    assert.equal(out.cookies.session, "", "the cookie is cleared");
+    assert.equal(await signedIn(copy), false, "the copied cookie is dead");
+    assert.equal(await signedIn(other), true, "another login of the account isn't touched");
+    assert.equal(await n("revoked_sessions"), 1);
+
+    // After 10 idle minutes the page calls idleLogout: the same, and the login says why.
+    const idle = await act(other, "/courses", "idleLogout", []);
+    assert.equal(idle.location, "/?idle=1");
+    assert.equal(await signedIn(other), false);
+    assert.match(await page(null, "/?idle=1"), /已超過 10 分鐘沒有操作/);
+    // Logging out without a session is harmless.
+    assert.equal((await act(null, "/", "logout", [])).location, "/");
+  });
+
   test("changing the password signs out everywhere else, not here", async () => {
     const a = await account();
     const here = (await login(a.account, PASSWORD)).cookies;

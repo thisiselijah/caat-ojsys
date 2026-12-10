@@ -178,7 +178,7 @@ const ACTIONS = {
   updateTestcase: { who: "staff", url: P, args: async (w) => [w.p, w.answered, await caseVersion(w), form({ input: "9", output: "9" })] },
 };
 // For anyone, or for whoever holds the password or the link: tested by themselves.
-const OPEN = ["login", "logout", "changePassword", "requestJoin", "completeJoin", "requestPasswordReset", "completeReset", "submitSolution"];
+const OPEN = ["login", "logout", "idleLogout", "changePassword", "requestJoin", "completeJoin", "requestPasswordReset", "completeReset", "submitSolution"];
 
 const GROUPS = {
   teacher: { allowed: ["teacher"], refused: ["ta", "taB", "both", "student", "visitor"] },

@@ -44,6 +44,17 @@ export const users = pgTable(
   (t) => [uniqueIndex("users_account_lower_idx").on(sql`lower(${t.account})`)],
 );
 
+/**
+ * Sessions ended by logging out (their `sid`, src/lib/session.ts). The cookie is
+ * a signed token that stays valid until it expires, so getCurrentUser also checks
+ * here: a copy of the cookie is worthless once its owner logs out. Rows go once
+ * the token would have expired anyway.
+ */
+export const revokedSessions = pgTable("revoked_sessions", {
+  sid: text("sid").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 /** One-time links to set a new password. Only the token's SHA-256 is stored. */
 export const passwordResets = pgTable(
   "password_resets",

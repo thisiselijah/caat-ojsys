@@ -4,6 +4,7 @@ import { AutoRefresh } from "@/app/(app)/submissions/auto-refresh";
 import { dateTimeFormat, scoringLabels } from "@/lib/assignments";
 import {
   assignmentGrades,
+  countedRuleLabels,
   formatPoints,
   gradeStatistics,
   gradeStatusLabels,
@@ -92,7 +93,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
         <>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p className="max-w-prose text-sm text-zinc-500 dark:text-zinc-400">
-              計分方式：<span className="font-medium text-zinc-700 dark:text-zinc-200">{scoringLabels[a.scoring].label}</span>（{scoringLabels[a.scoring].detail}）。每題以最後一次提交計分，編譯錯誤以 0 分計；系統錯誤和評測中的提交不算，改看前一次。
+              計分方式：<span className="font-medium text-zinc-700 dark:text-zinc-200">{scoringLabels[a.scoring].label}</span>（{scoringLabels[a.scoring].detail}）。{countedRuleLabels[grades.rule]}{a.kind === "exam" ? "（考試）" : "（作業）"}，編譯錯誤以 0 分計；系統錯誤和評測中的提交不算。
               {pending > 0 && (
                 <span className="text-sky-700 dark:text-sky-300">還有 {pending} 筆評測中，分數可能會變。</span>
               )}
@@ -276,7 +277,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
                     各測資通過率（由低到高，{cases.length} 筆）
                   </summary>
                   <p className="px-4 pb-2 text-sm text-zinc-500 dark:text-zinc-400">
-                    只計算每位學生各題計分的那次（最後一次）提交，且要有成功編譯執行。通過率特別低時，先確認測資的答案是否正確。
+                    只計算每位學生各題計分的那次提交，且要有成功編譯執行。通過率特別低時，先確認測資的答案是否正確。
                   </p>
                   <div className="max-h-96 overflow-auto border-t border-zinc-200 dark:border-zinc-800">
                     <table className="w-full text-left text-sm">

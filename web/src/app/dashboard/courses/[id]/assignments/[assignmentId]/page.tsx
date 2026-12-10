@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { assignmentProblems, problems, submissions, testcases } from "@/db/schema";
 import { DeleteButton } from "@/components/delete-button";
 import { addAssignmentProblem, removeAssignmentProblem, updateAssignment, updateProblemScore } from "../actions";
-import { problemLabel, toTaipeiInput } from "@/lib/assignments";
+import { kindLabels, problemLabel, toTaipeiInput } from "@/lib/assignments";
 import { AssignmentHeader } from "./assignment-header";
 import { loadAssignment } from "./data";
 import { AddProblemForm } from "./add-problem-form";
@@ -23,13 +23,21 @@ export default function AssignmentPage(
   return (
     // params and the session are request-time data, so everything streams in.
     <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
-      <Assignment params={props.params} />
+      <Assignment params={props.params} searchParams={props.searchParams} />
     </Suspense>
   );
 }
 
-async function Assignment({ params }: { params: Promise<{ id: string; assignmentId: string }> }) {
+async function Assignment({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string; assignmentId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const data = await loadAssignment(params);
+  // Just made by the form on the course's list (createAssignment).
+  const created = (await searchParams).created === "1";
   const { assignment: a, course } = data;
 
   const items = await db
@@ -67,6 +75,16 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
   return (
     <div className="flex flex-col gap-6">
       <AssignmentHeader data={data} tab="settings" />
+
+      {created && items.length === 0 && (
+        <p
+          role="status"
+          className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-900 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200"
+        >
+          已建立{kindLabels[a.kind]}。下一步：在下方「題目」加入題目
+          {a.kind === "exam" ? "，並在考試開始前確認每一題都有可評測的測資" : ""}。
+        </p>
+      )}
 
       {a.description && (
         // Raw Markdown for now; rendered on the student-facing page later.

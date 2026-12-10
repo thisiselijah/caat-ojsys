@@ -2,7 +2,7 @@ import "server-only";
 import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, problems, testcases, type AssignmentKind, type ScoringMode, type Verdict } from "@/db/schema";
-import { problemLabel } from "@/lib/assignments";
+import { countedRule, problemLabel, type CountedRule } from "@/lib/assignments";
 import { formatPoints, pointsFor } from "@/lib/scoring";
 import { isFinal } from "@/lib/verdicts";
 
@@ -94,16 +94,8 @@ async function tallies(assignmentId: number, userId?: number): Promise<Submissio
 /** Whether a submission is the one to count when it is the latest: judged, and not by a failing system. */
 export const countsForGrade = (verdict: Verdict) => isFinal(verdict) && verdict !== "SE";
 
-export type CountedRule = "best" | "last";
-
-/** Homework counts the best submission, an exam the last one. */
-export const countedRule = (kind: AssignmentKind): CountedRule => (kind === "exam" ? "last" : "best");
-
-/** For the UI: which submission counts, in a sentence. */
-export const countedRuleLabels: Record<CountedRule, string> = {
-  best: "每題取得分最高的那次提交（同分取較早的）",
-  last: "每題以最後一次提交計分，即使比之前低",
-};
+// Defined with the other assignment rules, where forms in the browser can use them too.
+export { countedRule, countedRuleLabels, type CountedRule } from "@/lib/assignments";
 
 const share = (t: { passed: number; total: number }) => (t.total > 0 ? t.passed / t.total : 0);
 

@@ -10,7 +10,8 @@ import { useState } from "react";
 export function UseNetworkButton({ mine }: { mine: { ip: string; network: string } | null }) {
   const [added, setAdded] = useState(false);
   if (!mine) {
-    return <span className="text-xs text-zinc-500">無法偵測目前的網路（網站前面沒有 Nginx 傳來 IP）</span>;
+    // No address: no Nginx in front (development), see docs/deploy/install.md.
+    return <span className="text-xs text-zinc-500">偵測不到你目前的 IP，請手動填寫考場的網段。</span>;
   }
   const add = (e: React.MouseEvent<HTMLButtonElement>) => {
     const field = e.currentTarget.form?.elements.namedItem("allowedIps");

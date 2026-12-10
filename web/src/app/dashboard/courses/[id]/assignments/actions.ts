@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
 import { and, count, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation, isUniqueViolation } from "@/db/errors";
@@ -18,7 +19,7 @@ import { requireAssignmentManager, requireCourseManager } from "@/lib/auth";
 import { HAS_SUBMISSIONS } from "@/lib/deletion";
 import { parseIpRules } from "@/lib/exam";
 import type { DeleteResult } from "@/components/delete-button";
-import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, kindLabels, parseTaipeiInput, toTaipeiInput } from "@/lib/assignments";
+import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, parseTaipeiInput, toTaipeiInput } from "@/lib/assignments";
 
 // ── Assignments ─────────────────────────────────────────────────────────────
 
@@ -34,13 +35,15 @@ type AssignmentInput = {
   allowedIps: string | null;
 };
 
-export type CreateAssignmentState =
-  | ({ status: "error"; message: string } & AssignmentInput)
-  | { status: "success"; message: string }
-  | undefined;
+/** The form field an error is about, to show it there; none = about the whole form. */
+export type AssignmentField = keyof AssignmentInput;
+type FieldError = { field?: AssignmentField; message: string };
+
+// Success never comes back from creating: it goes to the new assignment's page.
+export type CreateAssignmentState = ({ status: "error" } & FieldError & AssignmentInput) | undefined;
 
 export type EditAssignmentState =
-  | ({ status: "error"; message: string; version: string } & AssignmentInput)
+  | ({ status: "error"; version: string } & FieldError & AssignmentInput)
   | { status: "success"; message: string }
   | undefined;
 
@@ -63,23 +66,27 @@ function readAssignment(formData: FormData): AssignmentInput {
   };
 }
 
-/** What create and edit both check: returns the dates, or why not. */
-function checkAssignment({ kind, scoring, title, description, startsAt, endsAt, allowedIps }: AssignmentInput) {
-  if (allowedIps !== null) {
-    if (allowedIps.length > 5000) return "考場 IP 最多 5000 字";
-    const { errors } = parseIpRules(allowedIps);
-    if (errors.length) return `考場 IP 格式不正確：${errors.slice(0, 3).join("、")}`;
-  }
-  if (!(assignmentKindEnum.enumValues as readonly string[]).includes(kind)) return "類型不正確";
-  if (scoring !== "" && !(scoringModeEnum.enumValues as readonly string[]).includes(scoring)) return "計分方式不正確";
-  if (title.length < 1 || title.length > TITLE_MAX) return `名稱長度需為 1–${TITLE_MAX} 字`;
-  if (description.length > DESCRIPTION_MAX) return `說明最多 ${DESCRIPTION_MAX} 字`;
-  if (title.includes("\0") || description.includes("\0")) return "名稱與說明不能包含 NUL 字元";
+/** What create and edit both check: returns the dates, or why not. In the order of the form. */
+function checkAssignment({ kind, scoring, title, description, startsAt, endsAt, allowedIps }: AssignmentInput):
+  | { start: Date; end: Date }
+  | Required<FieldError> {
+  const no = (field: AssignmentField, message: string) => ({ field, message });
+  if (!(assignmentKindEnum.enumValues as readonly string[]).includes(kind)) return no("kind", "類型不正確");
+  if (title.length < 1 || title.length > TITLE_MAX) return no("title", `名稱長度需為 1–${TITLE_MAX} 字`);
+  if (title.includes("\0")) return no("title", "名稱不能包含 NUL 字元");
+  if (scoring !== "" && !(scoringModeEnum.enumValues as readonly string[]).includes(scoring)) return no("scoring", "計分方式不正確");
   const start = parseTaipeiInput(startsAt);
-  if (!start) return "開始時間格式不正確";
+  if (!start) return no("startsAt", "開始時間格式不正確");
   const end = parseTaipeiInput(endsAt);
-  if (!end) return "截止時間格式不正確";
-  if (end <= start) return "截止時間必須晚於開始時間";
+  if (!end) return no("endsAt", "截止時間格式不正確");
+  if (end <= start) return no("endsAt", "截止時間必須晚於開始時間");
+  if (allowedIps !== null) {
+    if (allowedIps.length > 5000) return no("allowedIps", "考場 IP 最多 5000 字");
+    const { errors } = parseIpRules(allowedIps);
+    if (errors.length) return no("allowedIps", `考場 IP 格式不正確：${errors.slice(0, 3).join("、")}`);
+  }
+  if (description.length > DESCRIPTION_MAX) return no("description", `說明最多 ${DESCRIPTION_MAX} 字`);
+  if (description.includes("\0")) return no("description", "說明不能包含 NUL 字元");
   return { start, end };
 }
 
@@ -93,16 +100,17 @@ export async function createAssignment(
 
   const input = readAssignment(formData);
   const { kind, title, description } = input;
-  const fail = (message: string) => ({ status: "error" as const, message, ...input });
+  const fail = (message: string, field?: AssignmentField) => ({ status: "error" as const, message, ...(field && { field }), ...input });
 
   // Bound arguments come back from the client, so don't trust their type.
   if (!Number.isInteger(courseId)) return fail("參數錯誤");
   const checked = checkAssignment(input);
-  if (typeof checked === "string") return fail(checked);
+  if ("message" in checked) return fail(checked.message, checked.field);
   const { start, end } = checked;
 
+  let created: number;
   try {
-    await db.insert(assignments).values({
+    [{ id: created }] = await db.insert(assignments).values({
       courseId,
       kind: kind as AssignmentKind,
       scoring: (input.scoring || "proportional") as ScoringMode,
@@ -112,14 +120,14 @@ export async function createAssignment(
       startsAt: start,
       endsAt: end,
       createdBy: user.id,
-    });
+    }).returning({ id: assignments.id });
   } catch (err) {
     if (isForeignKeyViolation(err)) return fail("課程不存在，可能已被刪除");
     throw err;
   }
 
-  refresh();
-  return { status: "success", message: `已建立${kindLabels[kind as AssignmentKind]}「${title}」` };
+  // Next comes adding problems, on the new assignment's page.
+  redirect(`/dashboard/courses/${courseId}/assignments/${created}?created=1`);
 }
 
 /**
@@ -136,12 +144,12 @@ export async function updateAssignment(
 
   const input = readAssignment(formData);
   const version = String(formData.get("version") ?? "");
-  const fail = (message: string) => ({ status: "error" as const, message, version, ...input });
+  const fail = (message: string, field?: AssignmentField) => ({ status: "error" as const, message, ...(field && { field }), version, ...input });
   if (!Number.isInteger(courseId) || !Number.isInteger(assignmentId)) return fail("參數錯誤");
   const checked = checkAssignment(input);
-  if (typeof checked === "string") return fail(checked);
+  if ("message" in checked) return fail(checked.message, checked.field);
 
-  const error = await db.transaction(async (tx) => {
+  const error = await db.transaction(async (tx): Promise<FieldError | string | null> => {
     // FOR UPDATE also holds back new submissions until this is done.
     const [current] = await tx
       .select()
@@ -156,14 +164,14 @@ export async function updateAssignment(
     // The inputs stop at minutes: a time nobody changed keeps its seconds.
     const start = input.startsAt === toTaipeiInput(current.startsAt) ? current.startsAt : checked.start;
     const end = input.endsAt === toTaipeiInput(current.endsAt) ? current.endsAt : checked.end;
-    if (end <= start) return "截止時間必須晚於開始時間";
+    if (end <= start) return { field: "endsAt", message: "截止時間必須晚於開始時間" };
     if (start !== current.startsAt && start.getTime() > Date.now()) {
       const [submitted] = await tx
         .select({ id: submissions.id })
         .from(submissions)
         .where(eq(submissions.assignmentId, assignmentId))
         .limit(1);
-      if (submitted) return "已有提交，開始時間不能改到未來（學生會看不到題目）";
+      if (submitted) return { field: "startsAt", message: "已有提交，開始時間不能改到未來（學生會看不到題目）" };
     }
 
     await tx
@@ -180,7 +188,8 @@ export async function updateAssignment(
       .where(eq(assignments.id, assignmentId));
     return null;
   });
-  if (error) return fail(error);
+  if (typeof error === "string") return fail(error);
+  if (error) return fail(error.message, error.field);
 
   refresh();
   return { status: "success", message: "已儲存" };

@@ -260,7 +260,7 @@ describe("allowed IPs", () => {
       const { html } = await get(w.teacher, settings, from(ip));
       assert.ok(html.includes(`使用我目前的網路（${network}）`), `${ip} → ${network}`);
     }
-    assert.ok((await get(w.teacher, settings)).html.includes("無法偵測目前的網路"), "no Nginx in front");
+    assert.ok((await get(w.teacher, settings)).html.includes("偵測不到你目前的 IP"), "no Nginx in front");
     assert.ok((await get(w.teacher, `/dashboard/courses/${w.course}/assignments`, from("10.9.8.7"))).html.includes("10.9.8.0/24"), "when creating, too");
   });
 

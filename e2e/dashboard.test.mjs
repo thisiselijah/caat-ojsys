@@ -303,11 +303,16 @@ describe("editing an assignment", () => {
 
     const create = (fields) =>
       act(teacher.cookie, f.url, "createAssignment", [f.course, undefined, form({ kind: "exam", title: `t${fields.scoring}`, description: "", startsAt: "2030-01-01T09:00", endsAt: "2030-01-01T12:00", ...fields })]);
-    assert.equal((await create({ scoring: "all_or_nothing" })).value.status, "success");
-    assert.equal((await db.one("select scoring from assignments where title = 'tall_or_nothing'")).scoring, "all_or_nothing");
-    assert.equal((await create({})).value.status, "success");
+    // Creating goes on to the new assignment, to add its problems.
+    const made = await create({ scoring: "all_or_nothing" });
+    const row = await db.one("select id, scoring from assignments where title = 'tall_or_nothing'");
+    assert.equal(made.location, `/dashboard/courses/${f.course}/assignments/${row.id}?created=1`);
+    assert.equal(row.scoring, "all_or_nothing");
+    assert.match(await page(teacher.cookie, made.location), /已建立考試。下一步：在下方「題目」加入題目/);
+    assert.ok((await create({})).location);
     assert.equal((await db.one("select scoring from assignments where title = 'tundefined'")).scoring, "proportional", "default");
-    assert.equal((await create({ scoring: "x" })).value.status, "error");
+    const bad = (await create({ scoring: "x" })).value;
+    assert.deepEqual([bad.status, bad.field], ["error", "scoring"], "the error names its field");
   });
 
   test("an ended assignment can be extended, and then takes submissions again", async () => {
@@ -324,6 +329,7 @@ describe("editing an assignment", () => {
     assert.equal((await edit(f, { title: "first" }, teacher, version)).status, "success");
     const second = await edit(f, { title: "second" }, await taUser(f.course), version);
     assert.equal(second.status, "error");
+    assert.equal(second.field, undefined, "about the whole form");
     assert.match(second.message, /已被其他人修改/);
     assert.equal(second.version, version);
     assert.equal((await read(f)).title, "first");
@@ -335,13 +341,17 @@ describe("editing an assignment", () => {
     assert.equal((await edit(f, { startsAt: later })).status, "success");
     const g = await fixture();
     await submission(g);
-    assert.match((await edit(g, { startsAt: later })).message, /已有提交/);
+    const refused = await edit(g, { startsAt: later });
+    assert.match(refused.message, /已有提交/);
+    assert.equal(refused.field, "startsAt");
   });
 
   test("bad input is refused", async () => {
     const f = await fixture();
-    for (const bad of [{ title: " " }, { kind: "quiz" }, { endsAt: "2026-02-30T10:00" }, { endsAt: "2000-01-01T00:00" }, { title: "a\0b" }]) {
-      assert.equal((await edit(f, bad)).status, "error", JSON.stringify(bad));
+    for (const bad of [{ title: " " }, { kind: "quiz" }, { endsAt: "2026-02-30T10:00" }, { endsAt: "2000-01-01T00:00" }, { title: "a\0b" }, { allowedIps: "nope" }]) {
+      const res = await edit(f, bad);
+      assert.equal(res.status, "error", JSON.stringify(bad));
+      assert.equal(res.field, Object.keys(bad)[0], `the error is shown at its field: ${JSON.stringify(bad)}`);
     }
     assert.equal((await read(f)).title, "hw");
   });

@@ -8,6 +8,37 @@ export const scoringLabels: Record<ScoringMode, { label: string; detail: string 
   all_or_nothing: { label: "全對才給分", detail: "所有測資都通過才拿到該題配分，否則 0 分" },
 };
 
+/** Which submission counts per problem (src/lib/grades.ts): homework the best one, an exam the last. */
+export type CountedRule = "best" | "last";
+export const countedRule = (kind: AssignmentKind): CountedRule => (kind === "exam" ? "last" : "best");
+
+/** For the UI: which submission counts, in a sentence. */
+export const countedRuleLabels: Record<CountedRule, string> = {
+  best: "每題取得分最高的那次提交（同分取較早的）",
+  last: "每題以最後一次提交計分，即使比之前低",
+};
+
+/** A new exam lasts this long unless changed; homework is open for a week. */
+export const EXAM_DEFAULT_MINUTES = 120;
+
+/**
+ * Whether saving this would put students into exam mode within the hour (or right
+ * away): the forms ask first. Times as in the form; malformed ones don't count.
+ */
+export function examLocksSoon(kind: string, startsAt: string, endsAt: string, now = Date.now()): boolean {
+  if (kind !== "exam") return false;
+  const start = parseTaipeiInput(startsAt);
+  const end = parseTaipeiInput(endsAt);
+  if (!start || !end || end <= start) return false;
+  return end.getTime() > now && start.getTime() <= now + 60 * 60 * 1000;
+}
+
+/** "YYYY-MM-DDTHH:mm" plus some minutes, or null if malformed. */
+export function addMinutes(value: string, minutes: number): string | null {
+  const date = parseTaipeiInput(value);
+  return date && toTaipeiInput(new Date(date.getTime() + minutes * 60 * 1000));
+}
+
 export const TITLE_MAX = 200;
 export const DESCRIPTION_MAX = 50_000;
 export const SCORE_MAX = 1000;

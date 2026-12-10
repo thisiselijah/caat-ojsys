@@ -731,4 +731,121 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
     const fine = await act(teacher.cookie, url, "addAssignmentProblem", [f.assignment, undefined, form({ problemId: String(ready), score: "10" })]);
     assert.equal(fine.value.message, `已加入題目 #${ready}`);
   });
+
+  test("two test cases added at once can't pass the limit or share a position", async () => {
+    const problem = await id("insert into problems (title) values ('limit')");
+    await db.rows("insert into testcases (problem_id, position, input, output) select $1, g, '1', '1' from generate_series(1, 98) g", [problem]);
+    const add = () => act(teacher.cookie, P(problem), "addTestcase", [problem, undefined, form({ input: "1", output: "1" })]);
+    const results = await Promise.all([add(), add(), add(), add()]);
+    assert.equal(results.filter((r) => r.value.status === "success").length, 2);
+    assert.match(results.find((r) => r.value.status === "error").value.message, /最多 100 筆/);
+    const { total, positions } = await db.one("select count(*)::int total, count(distinct position)::int positions from testcases where problem_id = $1", [problem]);
+    assert.deepEqual({ total, positions }, { total: 100, positions: 100 });
+  });
+});
+
+describe("the problem bank", () => {
+  let teacher;
+  before(async () => {
+    teacher = await user("teacher");
+  });
+  const bank = (query = "") => page(teacher.cookie, `/dashboard/problems${query}`);
+  // The row of one problem, from its title to the end of the row.
+  const row = (html, title) => html.slice(html.indexOf(`>${title}</a>`)).split("</tr>")[0];
+
+  test("a problem that can't be used as is shows why; a ready one shows nothing", async () => {
+    const tag = `bank${serial++}`;
+    const empty = await id(`insert into problems (title) values ('${tag}-empty')`);
+    const unanswered = await id(`insert into problems (title, reference_language, reference_code) values ('${tag}-unanswered', 'cpp', 'x')`);
+    await db.rows("insert into testcases (problem_id, position, input, output) values ($1, 1, '1', '1'), ($1, 2, '2', null)", [unanswered]);
+    const stale = await id(`insert into problems (title, reference_language, reference_code) values ('${tag}-stale', 'cpp', 'x')`);
+    const ready = await id(`insert into problems (title, reference_language, reference_code) values ('${tag}-ready', 'cpp', 'x')`);
+    const failing = await id(`insert into problems (title, reference_language, reference_code) values ('${tag}-failing', 'cpp', 'x')`);
+    for (const p of [stale, ready, failing]) await db.rows("insert into testcases (problem_id, position, input, output) values ($1, 1, '1', '1')", [p]);
+    // A check of the problem as it is now (adding a case moved its revision on), or of the one before.
+    const check = (p, verdict, behind = 0) =>
+      db.rows(
+        "insert into submissions (user_id, problem_id, language, code, verdict, score, check_revision) select $1, id, 'cpp', 'x', $3, $4, judge_revision - $5 from problems where id = $2",
+        [teacher.id, p, verdict, verdict === "AC" ? 100 : 0, behind],
+      );
+    await check(stale, "AC", 1);
+    await check(ready, "WA");
+    await check(ready, "AC"); // the latest check counts
+    await check(failing, "WA");
+
+    const html = await bank(`?q=${tag}`);
+    assert.match(row(html, `${tag}-empty`), /還沒有測資/);
+    assert.match(row(html, `${tag}-empty`), /沒有參考解/);
+    assert.match(row(html, `${tag}-unanswered`), /1 筆測資沒有答案/);
+    assert.match(row(html, `${tag}-unanswered`), /參考解還沒驗證過/);
+    assert.match(row(html, `${tag}-stale`), /題目改過，參考解還沒重新驗證/);
+    assert.match(row(html, `${tag}-failing`), /參考解驗證沒有通過（WA）/);
+    assert.doesNotMatch(row(html, `${tag}-ready`), /role="tooltip"/);
+    assert.ok(empty && unanswered);
+
+    const issues = await bank(`?q=${tag}&show=issues`);
+    assert.doesNotMatch(issues, new RegExp(`${tag}-ready`));
+    assert.match(issues, new RegExp(`${tag}-failing`));
+    assert.match(issues, /符合 4／\d+ 題/);
+  });
+
+  test("search by number or name, filter by use; the filter is in the address", async () => {
+    const tag = `find${serial++}`;
+    const used = await id(`insert into problems (title) values ('${tag} Used')`);
+    const idle = await id(`insert into problems (title) values ('${tag} Idle')`);
+    const f = await fixture();
+    await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, 2, 10)", [f.assignment, used]);
+
+    assert.match(await bank(`?q=%23${idle}`), new RegExp(`${tag} Idle`));
+    assert.doesNotMatch(await bank(`?q=%23${idle}`), new RegExp(`${tag} Used`));
+    assert.match(await bank(`?q=${tag.toUpperCase()}+used`), new RegExp(`${tag} Used`));
+    const unused = await bank(`?q=${tag}&show=unused`);
+    assert.match(unused, new RegExp(`${tag} Idle`));
+    assert.doesNotMatch(unused, new RegExp(`${tag} Used`));
+    assert.match(await bank(`?q=${tag}&show=used`), new RegExp(`${tag} Used`));
+    assert.match(await bank("?q=nothing-matches-this"), /沒有符合的題目/);
+    // Junk in the address is the plain list, not an error.
+    assert.match(await bank("?show=junk"), /共 \d+ 題/);
+  });
+
+  test("where a problem is used, and an exam in progress, show in the list", async () => {
+    const tag = `use${serial++}`;
+    const problem = await id(`insert into problems (title) values ('${tag}')`);
+    const f = await fixture();
+    const exam = await id(
+      "insert into assignments (course_id, title, kind, starts_at, ends_at) values ($1, '期中考', 'exam', now() - interval '10 minutes', now() + interval '1 hour')",
+      [f.course],
+    );
+    await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $3, 2, 10), ($2, $3, 1, 10)", [f.assignment, exam, problem]);
+    const html = row(await bank(`?q=${tag}`), tag);
+    assert.match(html, /2 份作業/);
+    assert.match(html, /考試「期中考」/);
+    assert.match(html, new RegExp(`href="/dashboard/courses/${f.course}/assignments/${exam}"`));
+    assert.match(html, /考試進行中/);
+
+    await db.rows("update assignments set ends_at = now() - interval '1 minute', starts_at = now() - interval '2 hours' where id = $1", [exam]);
+    assert.doesNotMatch(row(await bank(`?q=${tag}`), tag), /考試進行中/);
+  });
+
+  test("the new-problem form names the field it refuses", async () => {
+    const create = (fields) =>
+      act(teacher.cookie, "/dashboard/problems/new", "createProblem", [undefined, form({ title: "t", description: "", timeLimitMs: "1000", memoryLimitMb: "256", ...fields })]);
+    const cases = [
+      [{ title: " " }, "title"],
+      [{ title: "a\0b" }, "title"],
+      [{ timeLimitMs: "1.5" }, "timeLimitMs"],
+      [{ memoryLimitMb: "8" }, "memoryLimitMb"],
+      [{ description: "x\0" }, "description"],
+      // Several wrong: the first in the form.
+      [{ title: "", memoryLimitMb: "0" }, "title"],
+    ];
+    for (const [fields, field] of cases) {
+      const res = await create(fields);
+      assert.equal(res.value?.field, field, JSON.stringify(fields));
+      assert.equal(res.value.status, "error");
+    }
+    const html = await page(teacher.cookie, "/dashboard/problems/new");
+    assert.match(html, /插入範本/);
+    assert.match(html, />預覽</);
+  });
 });

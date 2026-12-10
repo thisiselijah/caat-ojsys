@@ -2,9 +2,8 @@
 
 import { Fragment, useState, useTransition } from "react";
 import { ActionButton, DeleteButton } from "@/components/delete-button";
-import { addTestcase, deleteTestcase, setSample } from "@/app/dashboard/problems/actions";
 import { TESTCASES_MAX } from "@/app/dashboard/problems/constants";
-import { loadTestcase } from "./actions";
+import { addTestcase, deleteTestcase, loadTestcase, setSample } from "./actions";
 import type { Workbench } from "./data";
 import { TestcaseEditor } from "./testcase-editor";
 import { TestcaseForm } from "./testcase-form";

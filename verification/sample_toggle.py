@@ -1,4 +1,4 @@
-"""Publishing a test case as a sample (web/src/app/dashboard/problems/actions.ts, setSample).
+"""Publishing a test case as a sample (web/src/app/(workbench)/dashboard/problems/[id]/actions.ts, setSample).
 
 A tab shows each case as it was when the page was rendered, which may be out of
 date: another tab (or another TA) can have changed it since. The tab shows

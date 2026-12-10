@@ -101,7 +101,7 @@ describe("verdicts", () => {
 
   test("unsupported language is SE", async () => {
     await worker();
-    assert.equal((await judged(await submit("print(3)", problemId, "python"))).verdict, "SE");
+    assert.equal((await judged(await submit("class Main {}", problemId, "java"))).verdict, "SE");
   });
 
   test("NUL in compiler output can still be saved", async () => {

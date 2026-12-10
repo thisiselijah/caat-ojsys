@@ -3,12 +3,13 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { problems, submissions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { isLanguageId, MAX_SOURCE_BYTES } from "@/lib/languages";
+import { isLanguageId, languageRefusal, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { getVisibleProblem } from "@/lib/problems";
 import { testOnSamples } from "@/lib/sample-test";
 import { getSettings } from "@/lib/settings";
 import type { TestResult } from "@/lib/test-run";
 import { withTestSlot } from "@/lib/test-slots";
+import { blockedForProblem, examLock } from "@/lib/exam";
 
 /** JSON can take up to 6 bytes for one of the source. */
 const MAX_BODY_BYTES = MAX_SOURCE_BYTES * 6 + 1024;
@@ -37,6 +38,10 @@ export async function POST(request: NextRequest) {
     return reply({ error: "參數錯誤" }, 400);
   }
   if (!isLanguageId(language)) return reply({ error: "不支援的語言" }, 400);
+  // During an exam: its problems only, from where it may be taken (src/lib/exam.ts).
+  const lock = await examLock(user.id);
+  if (lock && !lock.problems.has(problemId)) return reply({ error: "考試期間只能測試這場考試的題目" }, 403);
+  if (lock && blockedForProblem(lock, problemId)) return reply({ error: "這場考試只能在指定的考場電腦作答" }, 403);
   if (typeof code !== "string" || code.trim() === "") return reply({ error: "程式碼是空的" }, 400);
   const source = code.replace(/\r\n/g, "\n");
   if (Buffer.byteLength(source, "utf8") > MAX_SOURCE_BYTES) {
@@ -49,6 +54,9 @@ export async function POST(request: NextRequest) {
   if (problem.samples.length === 0) {
     return reply({ status: "unavailable", message: "這題沒有範例測資，無法測試" });
   }
+
+  const refusal = languageRefusal(problem.mode, language);
+  if (refusal) return reply({ error: refusal }, 400);
 
   let driver: string | null = null;
   let verified = false;
@@ -79,7 +87,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await withTestSlot(user.id, () =>
-      testOnSamples(base, source, { memoryLimitKb: problem.memoryLimitKb, driver, verified, samples: problem.samples }),
+      testOnSamples(base, language, source, { memoryLimitKb: problem.memoryLimitKb, driver, verified, samples: problem.samples }),
     );
     return "refused" in result ? reply({ error: result.refused }, 429) : reply(result);
   } catch (err) {

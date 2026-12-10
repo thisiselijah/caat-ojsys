@@ -22,6 +22,7 @@ import type { Workbench as Data } from "./data";
 import { fieldLabels, type Field, type Fields } from "./fields";
 import { BackToBank, linkButtonClass, PaneTabs } from "./ui";
 import { useEdits } from "./use-edits";
+import { useUnsavedWarning } from "./use-unsaved-warning";
 
 const SourceEditor = dynamic(() => import("@/components/source-editor").then((m) => m.SourceEditor), {
   ssr: false,
@@ -73,6 +74,7 @@ export function Workbench({ data }: { data: Data }) {
   const mode = values.mode as ProblemMode;
   const changed = Object.keys(edits) as Field[];
   const dirty = changed.length > 0;
+  useUnsavedWarning(dirty);
   // Title and statement don't affect judging.
   const status = readiness(data, changed.some((key) => key !== "title" && key !== "description"));
   const judging = data.check !== null && !isFinal(data.check.verdict);

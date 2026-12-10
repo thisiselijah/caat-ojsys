@@ -10,6 +10,7 @@ import { isFinal } from "@/lib/verdicts";
 import { Narrow } from "../narrow";
 import { VerdictBadge } from "../verdict-badge";
 import { AutoRefresh } from "./auto-refresh";
+import { examLock } from "@/lib/exam";
 
 export const metadata: Metadata = { title: "我的提交 | CAAT OJ" };
 
@@ -36,8 +37,10 @@ export default function MySubmissionsPage() {
 async function SubmissionList() {
   const user = await getCurrentUser();
   if (!user) redirect("/");
+  // During an exam: only its submissions (src/lib/exam.ts).
+  const lock = await examLock(user.id);
 
-  const list = await listMySubmissions(user, { limit: 100 });
+  const list = await listMySubmissions(user, { limit: 100, assignmentIds: lock?.exams.map((e) => e.id) });
   if (list.length === 0) {
     return (
       <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700">

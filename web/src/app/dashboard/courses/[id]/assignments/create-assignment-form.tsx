@@ -10,7 +10,9 @@ export function CreateAssignmentForm({
   action,
   defaultStartsAt,
   defaultEndsAt,
+  myNetwork,
 }: {
+  myNetwork: { ip: string; network: string } | null;
   action: (prev: CreateAssignmentState, formData: FormData) => Promise<CreateAssignmentState>;
   /** "YYYY-MM-DDTHH:mm" in Taiwan time. */
   defaultStartsAt: string;
@@ -26,9 +28,11 @@ export function CreateAssignmentForm({
     >
       <h3 className="font-medium">新增作業／考試</h3>
       <AssignmentFields
+        myNetwork={myNetwork}
         values={{
           kind: prev?.kind ?? "homework",
           scoring: prev?.scoring || "proportional",
+          allowedIps: prev?.allowedIps ?? "",
           title: prev?.title ?? "",
           description: prev?.description ?? "",
           startsAt: prev?.startsAt ?? defaultStartsAt,

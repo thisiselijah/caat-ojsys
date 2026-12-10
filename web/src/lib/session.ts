@@ -1,7 +1,10 @@
 import "server-only";
 import { createHmac, randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
+import { eq } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
+import { db } from "@/db";
+import { users } from "@/db/schema";
 
 const COOKIE_NAME = "session";
 // Outlives the session and logout. It never logs anyone in: it only tells a device
@@ -10,8 +13,11 @@ const DEVICE_COOKIE = "device";
 const DEVICE_MAX_AGE_SECONDS = 180 * 24 * 60 * 60;
 const MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
-/** `version` is users.session_version when the token was issued. */
-type SessionPayload = { userId: number; version: number };
+/**
+ * `version` is users.session_version when the token was issued. `sid` names this
+ * login: the latest one is users.active_session, the only one valid during an exam.
+ */
+type SessionPayload = { userId: number; version: number; sid: string | null };
 type SessionUser = { id: number; sessionVersion: number };
 
 function getSecret(): string {
@@ -37,7 +43,10 @@ const COOKIE_OPTIONS = {
 } as const;
 
 export async function createSession(user: SessionUser): Promise<void> {
-  const token = await new SignJWT({ userId: user.id, version: user.sessionVersion } satisfies SessionPayload)
+  const sid = randomUUID();
+  // The newest login of the account: during an exam it signs out the others (src/lib/exam.ts).
+  await db.update(users).set({ activeSession: sid }).where(eq(users.id, user.id));
+  const token = await new SignJWT({ userId: user.id, version: user.sessionVersion, sid } satisfies SessionPayload)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${MAX_AGE_SECONDS}s`)
@@ -74,7 +83,11 @@ export async function getSession(): Promise<SessionPayload | null> {
     const { payload } = await jwtVerify(token, getKey(), { algorithms: ["HS256"] });
     if (typeof payload.userId !== "number") return null;
     // Tokens from before versions existed count as version 0, the column's default.
-    return { userId: payload.userId, version: typeof payload.version === "number" ? payload.version : 0 };
+    return {
+      userId: payload.userId,
+      version: typeof payload.version === "number" ? payload.version : 0,
+      sid: typeof payload.sid === "string" ? payload.sid : null,
+    };
   } catch {
     return null; // expired or tampered
   }

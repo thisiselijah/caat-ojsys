@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
 import type { TestcaseFormState } from "@/app/dashboard/problems/actions";
 import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
@@ -17,7 +17,19 @@ export function TestcaseForm({
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
   const [sizeError, setSizeError] = useState<string | null>(null);
-  const prev = state?.status === "error" ? state : undefined;
+  const [, startSubmit] = useTransition();
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Not <form action>: React resets such a form after every submit, which would
+  // throw away the chosen files when the server refuses them. Cleared on success only.
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    startSubmit(() => formAction(data));
+  };
+  useEffect(() => {
+    if (state?.status === "success") formRef.current?.reset();
+  }, [state]);
 
   // Checked here too: the Server Action body limit would reject huge files with a generic error.
   const checkSize = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -31,7 +43,7 @@ export function TestcaseForm({
   };
 
   return (
-    <form action={formAction} className="flex flex-col gap-3">
+    <form ref={formRef} onSubmit={submit} className="flex flex-col gap-3">
       <div className="grid gap-3 md:grid-cols-2">
         {(["input", "output"] as const).map((side) => (
           <div key={side} className="flex flex-col gap-1.5 text-sm">
@@ -41,8 +53,6 @@ export function TestcaseForm({
               name={side}
               rows={6}
               spellCheck={false}
-              key={prev ? `${side}-err` : `${side}-ok`}
-              defaultValue={prev?.[side]}
               className={`font-mono text-xs ${fieldClass}`}
             />
             <input
@@ -57,7 +67,7 @@ export function TestcaseForm({
       </div>
       <div className="flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-2 text-sm">
-          <input name="isSample" type="checkbox" defaultChecked={prev?.isSample} className="size-4" />
+          <input name="isSample" type="checkbox" className="size-4" />
           範例測資（學生看得到）
         </label>
         <button type="submit" disabled={pending} className={primaryButtonClass}>

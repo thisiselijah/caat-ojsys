@@ -4,6 +4,7 @@ import { getCurrentUser, isStaff } from "@/lib/auth";
 import { TuiWindow } from "@/components/tui-frame";
 import { TuiMenu, TuiMenuHint, type TuiMenuItem } from "@/components/tui-menu";
 import { TuiLogin } from "./tui-login";
+import { enforceExamLock } from "@/lib/exam";
 
 export default function Home() {
   return (
@@ -25,6 +26,8 @@ async function HomeMenu() {
   if (!user) {
     return <TuiLogin />;
   }
+  // During an exam a student stays in it (src/lib/exam.ts).
+  await enforceExamLock(user.id, "elsewhere");
 
   const items: TuiMenuItem[] = isStaff(user)
     ? [

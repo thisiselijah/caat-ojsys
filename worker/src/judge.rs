@@ -1,7 +1,10 @@
 //! Judging one submission: compile once, run every test case, compare output.
 //!
-//! Function problems: what is submitted is solution.cpp, linked into the
-//! problem's hidden driver (main.cpp) by an #include. Students never get
+//! Languages (keep web/src/lib/sample-test.ts and web/src/lib/languages.ts in step):
+//! C11 and C++17 with GCC, Python 3.12 (whose "compile" is a syntax check).
+//!
+//! Function problems are C++ only: what is submitted is solution.cpp, linked
+//! into the problem's hidden driver (main.cpp) by an #include. Students never get
 //! compiler output that could show the driver.
 //!
 //! A check is the same thing for the reference answer, so it proves exactly
@@ -14,7 +17,9 @@ use anyhow::{Result, bail};
 use crate::db::{CaseResult, Job, Outcome, Problem, Testcase};
 use crate::gojudge::{Cmd, CopyIn, GoJudge, RunResult, StdFile};
 
-const ENV: &str = "PATH=/usr/bin:/bin";
+const ENV: &str = "PATH=/usr/local/bin:/usr/bin:/bin";
+/// From the python:3.12 base image of the sandbox (go-judge.Dockerfile).
+const PYTHON: &str = "/usr/local/bin/python3.12";
 const SEC: u64 = 1_000_000_000;
 const MB: u64 = 1 << 20;
 /// Compiler output kept for CE (characters).
@@ -45,8 +50,11 @@ pub async fn judge(
     problem: &Problem,
     cases: &[Testcase],
 ) -> Result<Outcome> {
-    if job.language != "cpp" {
+    let Some(lang) = Lang::parse(&job.language) else {
         return Ok(system_error(format!("不支援的語言：{}", job.language)));
+    };
+    if problem.mode == "function" && lang != Lang::Cpp {
+        return Ok(system_error("函式題只支援 C++".into()));
     }
     // A check still compiles, to prove the signature before there is test data.
     if cases.is_empty() && !job.is_check {
@@ -90,16 +98,19 @@ pub async fn judge(
             solution: &job.code,
             driver,
         },
-        None => Build::Program(&job.code),
+        None => Build::Program {
+            lang,
+            code: &job.code,
+        },
     };
     let compiled = gj.run(base, compiler(build)).await?;
 
-    let exe = compiled.file_ids.get("main").map(|id| CachedExe {
+    let exe = compiled.file_ids.get(lang.program()).map(|id| CachedExe {
         gj: gj.clone(),
         base: base.to_string(),
         id: id.clone(),
     });
-    // Success is "g++ exited with 0 and left a program": a pile of warnings
+    // Success is "the compiler exited with 0 and left a program": a pile of warnings
     // overflowing the stderr collector must not turn into a CE.
     let exe = match exe {
         Some(exe) if compiled.exited_ok() => exe,
@@ -119,13 +130,60 @@ pub async fn judge(
 
     // ── Run each test case ────────────────────────────────────────────────
     Ok(aggregate(
-        run_cases(gj, base, &exe.id, problem, cases, job.is_check).await?,
+        run_cases(gj, base, lang, &exe.id, problem, cases, job.is_check).await?,
     ))
+}
+
+/// A language students can submit in (the DB enum also has `java`, not offered).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    C,
+    Cpp,
+    Python,
+}
+
+impl Lang {
+    pub fn parse(id: &str) -> Option<Self> {
+        match id {
+            "c" => Some(Self::C),
+            "cpp" => Some(Self::Cpp),
+            "python" => Some(Self::Python),
+            _ => None,
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Self::C => "main.c",
+            Self::Cpp => "main.cpp",
+            Self::Python => "main.py",
+        }
+    }
+
+    /// What the build leaves for running: a binary, or the checked source.
+    fn program(self) -> &'static str {
+        match self {
+            Self::C | Self::Cpp => "main",
+            Self::Python => "main.py",
+        }
+    }
+
+    /// The command that runs `program()` (in the sandbox's working directory).
+    fn run_args(self) -> Vec<String> {
+        match self {
+            Self::C | Self::Cpp => vec!["main".into()],
+            // -B: no .pyc next to the source (the directory is thrown away anyway).
+            Self::Python => vec![PYTHON.into(), "-B".into(), "main.py".into()],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 enum Build<'a> {
-    Program(&'a str),
+    Program {
+        lang: Lang,
+        code: &'a str,
+    },
     WithDriver {
         solution: &'a str,
         driver: &'a str,
@@ -138,34 +196,32 @@ enum Build<'a> {
     SyntaxAlone(&'a str),
 }
 
+const GCC_FLAGS: [&str; 3] = ["-O2", "-pipe", "-DONLINE_JUDGE"];
+
 fn compiler(build: Build) -> Cmd {
-    let mut args = vec![
-        "/usr/bin/g++",
-        "-O2",
-        "-std=gnu++20",
-        "-pipe",
-        "-DONLINE_JUDGE",
-    ];
-    if !matches!(build, Build::Program(_)) {
-        args.extend(["-include", "prelude.h"]);
-    }
-    let (sources, output): (Vec<(&str, &str)>, bool) = match build {
-        Build::Program(code) => (vec![("main.cpp", code)], true),
-        Build::WithDriver { solution, driver } => {
-            (vec![("main.cpp", driver), ("solution.cpp", solution)], true)
+    let (args, sources, cached): (Vec<&str>, Vec<(&str, &str)>, Vec<&str>) = match build {
+        Build::Program { lang, code } => {
+            let args = match lang {
+                Lang::C => [
+                    &["/usr/bin/gcc", "-std=gnu11"][..],
+                    &GCC_FLAGS,
+                    &["-o", "main", "main.c", "-lm"],
+                ]
+                .concat(),
+                Lang::Cpp => [
+                    &["/usr/bin/g++", "-std=gnu++17"][..],
+                    &GCC_FLAGS,
+                    &["-o", "main", "main.cpp"],
+                ]
+                .concat(),
+                // Only a syntax check: a SyntaxError is a CE, as in the compiled languages.
+                Lang::Python => vec![PYTHON, "-m", "py_compile", "main.py"],
+            };
+            (args, vec![(lang.source(), code)], vec![lang.program()])
         }
-        Build::SyntaxWithDriver { solution, driver } => (
-            vec![("main.cpp", driver), ("solution.cpp", solution)],
-            false,
-        ),
-        Build::SyntaxAlone(code) => (vec![("solution.cpp", code)], false),
+        _ => cpp_with_driver(build),
     };
-    if output {
-        args.extend(["-o", "main"]);
-    } else {
-        args.push("-fsyntax-only");
-    }
-    args.push(sources[0].0);
+    let needs_prelude = !matches!(build, Build::Program { .. });
 
     let mut copy_in: HashMap<String, CopyIn> = sources
         .iter()
@@ -174,7 +230,7 @@ fn compiler(build: Build) -> Cmd {
             (name.to_string(), CopyIn::Content { content })
         })
         .collect();
-    if !matches!(build, Build::Program(_)) {
+    if needs_prelude {
         let content = PRELUDE.to_string();
         copy_in.insert("prelude.h".into(), CopyIn::Content { content });
     }
@@ -204,8 +260,42 @@ fn compiler(build: Build) -> Cmd {
         proc_limit: 50,
         copy_in,
         copy_out: vec!["stdout", "stderr"],
-        copy_out_cached: if output { vec!["main"] } else { vec![] },
+        copy_out_cached: cached,
     }
+}
+
+/// Function problems (C++ only): (g++ arguments, sources, cached outputs).
+fn cpp_with_driver<'a>(
+    build: Build<'a>,
+) -> (
+    Vec<&'static str>,
+    Vec<(&'static str, &'a str)>,
+    Vec<&'static str>,
+) {
+    let mut args = [
+        &["/usr/bin/g++", "-std=gnu++17"][..],
+        &GCC_FLAGS,
+        &["-include", "prelude.h"],
+    ]
+    .concat();
+    let (sources, output): (Vec<(&str, &str)>, bool) = match build {
+        Build::Program { .. } => unreachable!("whole programs are built by compiler()"),
+        Build::WithDriver { solution, driver } => {
+            (vec![("main.cpp", driver), ("solution.cpp", solution)], true)
+        }
+        Build::SyntaxWithDriver { solution, driver } => (
+            vec![("main.cpp", driver), ("solution.cpp", solution)],
+            false,
+        ),
+        Build::SyntaxAlone(code) => (vec![("solution.cpp", code)], false),
+    };
+    if output {
+        args.extend(["-o", "main"]);
+    } else {
+        args.push("-fsyntax-only");
+    }
+    args.push(sources[0].0);
+    (args, sources, if output { vec!["main"] } else { vec![] })
 }
 
 /// A function solution didn't build with the driver. The compiler's output
@@ -289,6 +379,7 @@ fn compile_error(compiled: &RunResult, heading: Option<&str>) -> Outcome {
 async fn run_cases(
     gj: &GoJudge,
     base: &str,
+    lang: Lang,
     exe: &str,
     problem: &Problem,
     cases: &[Testcase],
@@ -310,7 +401,7 @@ async fn run_cases(
             .run(
                 base,
                 Cmd {
-                    args: vec!["main".into()],
+                    args: lang.run_args(),
                     env: vec![ENV.into()],
                     files: [
                         StdFile::Content {
@@ -334,7 +425,7 @@ async fn run_cases(
                     stack_limit: memory,
                     proc_limit: 1,
                     copy_in: HashMap::from([(
-                        "main".into(),
+                        lang.program().into(),
                         CopyIn::Cached {
                             file_id: exe.into(),
                         },
@@ -578,6 +669,35 @@ mod tests {
         let mut files: Vec<_> = cmd.copy_in.keys().cloned().collect();
         files.sort();
         assert_eq!(files, ["prelude.h", "solution.cpp"]);
+    }
+
+    #[test]
+    fn each_language_builds_and_runs_with_its_toolchain() {
+        let build = |lang| compiler(Build::Program { lang, code: "x" });
+        let c = build(Lang::C);
+        assert_eq!(c.args[..2], ["/usr/bin/gcc", "-std=gnu11"]);
+        assert!(c.args.ends_with(&["main.c".into(), "-lm".into()]));
+        assert_eq!(c.copy_out_cached, ["main"]);
+        let cpp = build(Lang::Cpp);
+        assert_eq!(cpp.args[..2], ["/usr/bin/g++", "-std=gnu++17"]);
+        assert_eq!(cpp.copy_out_cached, ["main"]);
+        assert!(
+            !cpp.copy_in.contains_key("prelude.h"),
+            "whole programs bring their own headers"
+        );
+        let py = build(Lang::Python);
+        assert_eq!(py.args, [PYTHON, "-m", "py_compile", "main.py"]);
+        assert_eq!(py.copy_out_cached, ["main.py"]);
+        assert_eq!(Lang::Python.run_args(), [PYTHON, "-B", "main.py"]);
+        assert_eq!(Lang::C.run_args(), ["main"]);
+        // Function problems: C++17 with the prelude, whatever is submitted.
+        let f = compiler(Build::WithDriver {
+            solution: "s",
+            driver: "d",
+        });
+        assert_eq!(f.args[..2], ["/usr/bin/g++", "-std=gnu++17"]);
+        assert!(f.copy_in.contains_key("prelude.h"));
+        assert_eq!(Lang::parse("java"), None);
     }
 
     #[test]

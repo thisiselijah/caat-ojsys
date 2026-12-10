@@ -4,11 +4,13 @@ import { useMemo, useSyncExternalStore } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { cpp } from "@codemirror/lang-cpp";
 import { indentUnit } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { getLanguage, type LanguageId } from "@/lib/languages";
 
-// One entry per supported language (see src/lib/languages.ts).
-const languageExtensions: Record<LanguageId, () => ReturnType<typeof cpp>> = { cpp };
+// One entry per supported language (see src/lib/languages.ts). Python has no
+// highlighting yet: @codemirror/lang-python isn't installed, so it's plain text.
+const languageExtensions: Record<LanguageId, () => Extension> = { cpp, c: cpp, python: () => [] };
 const languageExtension = (lang: LanguageId) => languageExtensions[lang]();
 
 /** Follows the OS light/dark setting, like the rest of the site. */

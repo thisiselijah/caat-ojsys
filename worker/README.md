@@ -8,12 +8,21 @@
                                       worker: LISTEN + SKIP LOCKED ◀┘
                                                    │  POST /run（編譯一次，逐筆測資執行）
                                                    ▼
-                                            go-judge（Docker，g++）
+                                            go-judge（Docker，GCC、Python）
 ```
 
 - **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 取出最舊的 `PENDING`，
   所以可以同時開多個 worker／多台機器。新提交由資料庫 trigger 發 `NOTIFY submissions` 立即喚醒 worker，另有 10 秒輪詢作為保險。
-- **目前只支援 C++**：`g++ -O2 -std=gnu++20 -pipe -DONLINE_JUDGE`。
+- **語言**（工具鏈裝在 `go-judge.Dockerfile` 的沙箱映像裡，以 `python:3.12-slim-trixie` 為基底）：
+
+  | 語言 | 編譯／檢查 | 執行 |
+  |---|---|---|
+  | C11 | `gcc -std=gnu11 -O2 -pipe -DONLINE_JUDGE -o main main.c -lm`（GCC 14） | `main` |
+  | C++17 | `g++ -std=gnu++17 -O2 -pipe -DONLINE_JUDGE -o main main.cpp`（GCC 14） | `main` |
+  | Python 3.12 | `python3.12 -m py_compile main.py`（語法錯誤判 CE） | `python3.12 -B main.py` |
+
+  函式題只支援 C++（評測 main 是 C++）；網站送出前就會擋下其他語言。時間與記憶體限制三種語言相同。
+  網站的「測試」（`web/src/lib/sample-test.ts`）用同一套指令，改這裡要一起改。
 - **判定**：每筆測資都會執行（才算得出部分分數）；總結果為「全部 AC 則 AC，否則第一個失敗的結果」，
   分數 = 通過筆數 ÷ 總筆數 × 100。輸出比對忽略每行行尾空白與檔尾空行。
 

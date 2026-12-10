@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useTransition } from "react";
 import { ActionButton, DeleteButton } from "@/components/delete-button";
-import { addTestcase, deleteTestcase, toggleSample } from "@/app/dashboard/problems/actions";
+import { addTestcase, deleteTestcase, setSample } from "@/app/dashboard/problems/actions";
 import { TESTCASES_MAX } from "@/app/dashboard/problems/constants";
 import { loadTestcase } from "./actions";
 import type { Workbench } from "./data";
@@ -91,10 +91,17 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
                           範例
                         </span>
                       )}
-                      <ActionButton
-                        action={toggleSample.bind(null, problemId, c.id)}
-                        label={c.isSample ? "取消" : "設為範例"}
-                      />
+                      {c.isSample ? (
+                        <ActionButton key="hide" action={setSample.bind(null, problemId, c.id, false)} label="取消" />
+                      ) : (
+                        // Keyed apart, so a finished confirmation doesn't carry over to the other button.
+                        <ActionButton
+                          key="publish"
+                          action={setSample.bind(null, problemId, c.id, true)}
+                          label="設為範例"
+                          confirmText="學生會看到這筆的輸入與答案，確定公開？"
+                        />
+                      )}
                     </td>
                     <td className="py-2 text-right whitespace-nowrap">
                       <button type="button" onClick={() => edit(c.id)} disabled={loading} className={`mr-3 ${linkButtonClass}`}>

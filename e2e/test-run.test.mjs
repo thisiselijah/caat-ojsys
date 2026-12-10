@@ -78,11 +78,11 @@ async function post(who, body, headers = {}) {
   const text = await res.text();
   return { status: res.status, text, json: text ? JSON.parse(text) : null, caching: res.headers.get("cache-control") };
 }
-const run = (p, code, who = p.student) => post(who, { problemId: p.id, language: "cpp", code });
+const run = (p, code, who = p.student, language = "cpp") => post(who, { problemId: p.id, language, code });
 
 /** The same code as a real submission, judged by the worker. */
-async function submitted(p, code) {
-  const s = await id("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', $4)", [p.student.id, p.id, p.assignment, code]);
+async function submitted(p, code, language = "cpp") {
+  const s = await id("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, $4, $5)", [p.student.id, p.id, p.assignment, language, code]);
   const row = await until(`submission ${s}`, async () => {
     const r = await db.one("select * from submissions where id = $1", [s]);
     return !["PENDING", "JUDGING"].includes(r.verdict) && r;
@@ -107,25 +107,59 @@ describe("the same answer as submitting", () => {
     "a noisy stderr is fine": [main("std::cerr<<std::string(100000,'e');std::cout<<a+b;")],
     "not UTF-8": [main("std::cout<<char(255)<<char(254);")],
     "ONLINE_JUDGE is defined": [main("\n#ifdef ONLINE_JUDGE\nstd::cout<<a+b;\n#endif\n")],
-    "C++20": [main("std::cout<<add(a,b);", "#include <concepts>\nstd::integral auto add(std::integral auto x,std::integral auto y){return x+y;}\n")],
+    "C++17": [main("auto [x, y] = std::pair(a, b);if constexpr (true) std::cout<<x+y;")],
+    "C++20 is not C++17": [main("std::cout<<add(a,b);", "#include <concepts>\nstd::integral auto add(std::integral auto x,std::integral auto y){return x+y;}\n")],
     "doesn't compile": ["int main(){ return x; }\n"],
     "function: right": [SOLUTION, "function"],
     "function: wrong": [solution("return a*b;"), "function"],
     "function: doesn't compile alone": [solution("return nope;"), "function"],
     "function: another signature, verified problem": ["class Solution{public:int sum(int a,int b){return a+b;}};\n", "function", true],
     "function: its own main, verified problem": [`${SOLUTION}int main(){}\n`, "function", true],
+    "C: right": ["#include <stdio.h>\nint main(void){long long a,b;scanf(\"%lld %lld\",&a,&b);printf(\"%lld\\n\",a+b);return 0;}\n", "program", false, "c"],
+    "C: the math library is linked": ["#include <math.h>\n#include <stdio.h>\nint main(void){double a,b;scanf(\"%lf %lf\",&a,&b);printf(\"%.0f\\n\",sqrt((a+b)*(a+b)));return 0;}\n", "program", false, "c"],
+    "C: C11, not C++": ["#include <stdio.h>\nint main(void){int a,b;std::cin>>a>>b;}\n", "program", false, "c"],
+    "C: wrong": ["#include <stdio.h>\nint main(void){int a,b;scanf(\"%d %d\",&a,&b);printf(\"%d\\n\",a*b);return 0;}\n", "program", false, "c"],
+    "Python: right": ["a, b = map(int, input().split())\nprint(a + b)\n", "program", false, "python"],
+    "Python: wrong": ["a, b = map(int, input().split())\nprint(a - b)\n", "program", false, "python"],
+    "Python: a syntax error is a compile error": ["print(1 +\n", "program", false, "python"],
+    "Python: an exception is a runtime error": ["a, b = map(int, input().split())\nprint(a + b)\nraise SystemExit(3)\n", "program", false, "python"],
+    "Python: 3.12": ["import sys\nassert sys.version_info[:2] == (3, 12), sys.version\na, b = map(int, input().split())\nprint(a + b)\n", "program", false, "python"],
   };
 
-  for (const [name, [code, mode, verified]] of Object.entries(PROGRAMS)) {
+  // Beyond agreeing: what each language's cases must come out as when submitted.
+  const EXPECTED = {
+    "C++17": "AC",
+    "C++20 is not C++17": "CE",
+    "C: right": "AC",
+    "C: the math library is linked": "AC",
+    "C: C11, not C++": "CE",
+    "C: wrong": "WA",
+    "Python: right": "AC",
+    "Python: wrong": "WA",
+    "Python: a syntax error is a compile error": "CE",
+    "Python: an exception is a runtime error": "RE",
+    "Python: 3.12": "AC",
+  };
+
+  for (const [name, [code, mode, verified, language = "cpp"]] of Object.entries(PROGRAMS)) {
     test(name, async () => {
       const p = await problem({ mode, verified });
-      const { status, json } = await run(p, code);
+      const { status, json } = await run(p, code, p.student, language);
       assert.equal(status, 200, JSON.stringify(json));
-      const real = await submitted(p, code);
+      const real = await submitted(p, code, language);
+      if (EXPECTED[name]) assert.equal(real.verdict, EXPECTED[name], real.message ?? "");
       if (real.verdict === "CE") assert.deepEqual(json, { status: "compile_error", message: real.message });
       else assert.deepEqual(json, { status: "done", samples: real.samples });
     });
   }
+
+  test("function problems take C++ only", async () => {
+    const p = await problem({ mode: "function", verified: true });
+    for (const language of ["c", "python"]) {
+      const { status, json } = await run(p, "print(1)\n", p.student, language);
+      assert.deepEqual([status, json], [400, { error: "函式題只能用 C++" }], language);
+    }
+  });
 
   test("function: not verified yet is nobody's fault", async () => {
     const p = await problem({ mode: "function" });
@@ -236,7 +270,7 @@ describe("who may test", () => {
     for (const [body, status] of [
       [{ ...good, problemId: String(p.id) }, 400],
       [{ ...good, problemId: 2 ** 40 }, 400],
-      [{ ...good, language: "python" }, 400],
+      [{ ...good, language: "java" }, 400],
       [{ ...good, code: " " }, 400],
       [{ ...good, code: ["x"] }, 400],
       [{ ...good, code: "x".repeat(64 * 1024 + 1) }, 400],

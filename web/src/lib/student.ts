@@ -10,7 +10,7 @@ import {
   type CourseRole,
 } from "@/db/schema";
 import { canManageCourse, isTeacher, type CurrentUser } from "@/lib/auth";
-import { assignmentStatusSql } from "@/lib/assignment-status";
+import { assignmentStatusSql, resultsHiddenSql } from "@/lib/assignment-status";
 
 type Viewer = CurrentUser;
 
@@ -19,6 +19,7 @@ const assignmentColumns = {
   courseId: assignments.courseId,
   kind: assignments.kind,
   scoring: assignments.scoring,
+  resultsHidden: resultsHiddenSql,
   title: assignments.title,
   startsAt: assignments.startsAt,
   endsAt: assignments.endsAt,

@@ -148,6 +148,13 @@
       "when": 1795707585473,
       "tag": "0020_assignment_scoring",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795712544594,
+      "tag": "0021_exam_mode",
+      "breakpoints": true
     }
   ]
 }

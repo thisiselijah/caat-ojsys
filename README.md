@@ -1,4 +1,5 @@
 # CAAT OJ
+CAAT Lab 的線上評測系統，支援 C11、C++17 與 Python 3.12（函式題只支援 C++）。
 
 ## 系統架構
 ```bash
@@ -9,16 +10,17 @@ caat-ojsys
 └── worker   # manage judge tasks
 ```
 
-## 資料庫
-
-CAAT Lab 的線上評測系統，目前只支援 C++。
-
 | 目錄 | 內容 |
 |--|--|
 | `web/` | Next.js 網站：學生端、管理後台、測試 API |
 | `worker/` | Rust 評測 worker，以 `submissions` 表當佇列 |
 | `e2e/` | 端對端測試 |
 | `compose.yaml` | 開發環境：PostgreSQL、Mailpit、go-judge、worker |
+
+## 資料庫 Schemas
+
+`<placeholder>`
+
 
 ## 部署
 
@@ -164,6 +166,7 @@ server {
     proxy_set_header Host              $http_host;   # 錯了所有表單（Server Actions）都會失敗
     proxy_set_header X-Forwarded-Host  $http_host;
     proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP         $remote_addr;  # 考試的 IP 限制用；會覆蓋用戶端自己送的值
     proxy_buffering off;                           # 頁面是串流回應
     proxy_read_timeout 120s;
   }
@@ -179,13 +182,26 @@ server {
 3. 建一題並「儲存並驗證」，確認參考解 AC。
 4. 用一個學生帳號走完邀請、收信、測試、提交。
 
+### 腳本
+
+`scripts/` 底下的腳本把下面的步驟包起來，從哪個目錄執行都可以（都有 `--help`）。用擁有程式目錄的 `oj` 帳號執行；
+`oj` 不在 docker 群組時加上 `DOCKER="sudo docker"`。
+
+| 腳本 | 做什麼 |
+|--|--|
+| `scripts/deploy.sh` | 第一次設定完成後的部署與每次更新：檢查設定 → 備份 → 起資料庫與沙箱 → 停網站與 worker → `npm ci`、build、migration → 重建 worker → 啟動網站 → 確認有回應。`--dry-run` 只檢查設定並列出步驟 |
+| `scripts/export.sh` | 匯出資料庫到 `~/caat-oj-backups/oj-<日期>-<時間>.dump`（權限 600，匯出後會驗證能讀回）；`-o 檔案` 指定位置，`--sql` 匯出成 SQL |
+| `scripts/clean.sh` | 清空所有資料（帳號、課程、題目、提交…），保留資料表結構與 migration 紀錄，id 從 1 重新開始。會先自動備份，並要求輸入資料庫名稱確認；`--keep-settings` 保留系統設定。清空後要用 `npm run user:create` 重建教師帳號 |
+
+更新時：`git pull` 之後執行 `scripts/deploy.sh`。
+
 ### 備份與還原
 
 ```bash
 cd /opt/caat-oj
 
 # 備份：建議每天執行並複製到另一台機器。內容含密碼雜湊和 SMTP 設定，不要放在 repo 目錄裡
-(umask 077; sudo docker compose exec -T db pg_dump -U oj -Fc oj > ~/oj-$(date +%F).dump)
+scripts/export.sh        # 等同：(umask 077; sudo docker compose exec -T db pg_dump -U oj -Fc oj > ~/oj-$(date +%F).dump)
 
 # 還原：先停網站和 worker
 sudo systemctl stop caat-oj && sudo docker compose stop worker

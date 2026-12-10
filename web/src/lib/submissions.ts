@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   assignmentProblems,
@@ -14,7 +14,8 @@ import {
   type Verdict,
 } from "@/db/schema";
 import { canManageCourse, isStaff, isTeacher, type CurrentUser } from "@/lib/auth";
-import { assignmentStatusSql } from "@/lib/assignment-status";
+import { assignmentStatusSql, resultsHiddenSql } from "@/lib/assignment-status";
+import type { ShownVerdict } from "@/lib/verdicts";
 import type { AssignmentStatus } from "@/lib/assignments";
 
 type Viewer = CurrentUser;
@@ -84,11 +85,39 @@ const listColumns = {
   timeMs: submissions.timeMs,
   memoryKb: submissions.memoryKb,
   createdAt: submissions.createdAt,
+  courseId: assignments.courseId,
+  resultsHidden: resultsHiddenSql,
 };
 
-/** The viewer's own submissions, newest first (optionally for one problem). */
-export async function listMySubmissions(viewer: Viewer, opts: { problemId?: number; limit?: number } = {}) {
-  return db
+// Shown during an unreleased exam: they say nothing about the test data.
+const ALWAYS_SHOWN: ShownVerdict[] = ["PENDING", "JUDGING", "CE", "SE"];
+
+/**
+ * What the viewer may see of a submission: an exam's results stay hidden from its
+ * students until the staff release them, so a judged one says only that it was
+ * judged — no verdict, cases, time, memory or points. A compile or system error
+ * is still shown (it is about the code or the judge, not the test data).
+ * Done here, on the server: what isn't shown isn't sent either.
+ */
+function shown<T extends { verdict: ShownVerdict; resultsHidden: boolean; courseId: number | null }>(
+  viewer: Viewer,
+  row: T,
+): T & { hidden: boolean } {
+  const hidden = row.resultsHidden && !(row.courseId !== null && canManageCourse(viewer, row.courseId));
+  if (!hidden) return { ...row, hidden: false };
+  const masked = { ...row, passed: 0, total: 0, timeMs: null, memoryKb: null };
+  return ALWAYS_SHOWN.includes(row.verdict) ? { ...masked, hidden: false } : { ...masked, hidden: true, verdict: "HIDDEN" };
+}
+
+/**
+ * The viewer's own submissions, newest first, optionally for one problem or only
+ * in some assignments (an exam: src/lib/exam.ts).
+ */
+export async function listMySubmissions(
+  viewer: Viewer,
+  opts: { problemId?: number; assignmentIds?: number[]; limit?: number } = {},
+) {
+  const rows = await db
     .select(listColumns)
     .from(submissions)
     .innerJoin(problems, eq(problems.id, submissions.problemId))
@@ -102,10 +131,12 @@ export async function listMySubmissions(viewer: Viewer, opts: { problemId?: numb
         eq(submissions.userId, viewer.id),
         isNull(submissions.checkRevision),
         opts.problemId ? eq(submissions.problemId, opts.problemId) : undefined,
+        opts.assignmentIds ? inArray(submissions.assignmentId, opts.assignmentIds.length ? opts.assignmentIds : [-1]) : undefined,
       ),
     )
     .orderBy(desc(submissions.id))
     .limit(opts.limit ?? 50);
+  return rows.map((row) => shown(viewer, row as typeof row & { verdict: ShownVerdict }));
 }
 
 export type SubmissionListItem = Awaited<ReturnType<typeof listMySubmissions>>[number];
@@ -143,6 +174,8 @@ export async function getSubmissionForViewer(viewer: Viewer, ref: string) {
   // Practice has no course: only its author and teachers see it.
   const manages = row.courseId === null ? isTeacher(viewer) : canManageCourse(viewer, row.courseId);
   if (row.userId !== viewer.id && !manages) return null;
+  const visible = shown(viewer, row as typeof row & { verdict: ShownVerdict });
+  if (visible.hidden) return { ...visible, results: [] };
 
   const results = await db
     .select({
@@ -158,5 +191,5 @@ export async function getSubmissionForViewer(viewer: Viewer, ref: string) {
     .where(eq(submissionResults.submissionId, submissionId))
     .orderBy(submissionResults.position);
 
-  return { ...row, results };
+  return { ...visible, results };
 }

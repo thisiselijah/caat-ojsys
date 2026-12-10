@@ -176,7 +176,7 @@ function CourseItem({
         </div>
 
         <div className="flex items-baseline justify-between gap-4">
-          <h3 className="font-medium">修課名單（{memberCount} 人）</h3>
+          <h3 className="font-medium">修課名單 ({memberCount}) </h3>
           <Link
             href={`/dashboard/courses/${course.id}/members`}
             className="font-medium underline underline-offset-4"

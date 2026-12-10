@@ -52,6 +52,8 @@ function parseProblem(formData: FormData): ParsedProblem {
 
   if (title.length < 1 || title.length > TITLE_MAX) return fail(`題目名稱長度需為 1–${TITLE_MAX} 字`);
   if (description.length > DESCRIPTION_MAX) return fail(`題目敘述最多 ${DESCRIPTION_MAX} 字`);
+  // PostgreSQL text can't hold NUL: refuse it here instead of failing the insert.
+  if (title.includes("\0") || description.includes("\0")) return fail("題目名稱與敘述不能包含 NUL 字元");
   const time = Number(timeLimitMs);
   if (!Number.isInteger(time) || time < TIME_LIMIT_MS.min || time > TIME_LIMIT_MS.max) {
     return fail(`時間限制需為 ${TIME_LIMIT_MS.min}–${TIME_LIMIT_MS.max} ms 的整數`);
@@ -170,13 +172,18 @@ export async function deleteTestcase(problemId: number, testcaseId: number): Pro
   return undefined;
 }
 
-/** Bound: `toggleSample.bind(null, problemId, testcaseId)`. Samples are shown to students. */
-export async function toggleSample(problemId: number, testcaseId: number): Promise<DeleteResult> {
+/**
+ * Bound: `setSample.bind(null, problemId, testcaseId, sample)`. Samples are shown to students.
+ * Sets the value the button asked for rather than flipping it: a stale tab's
+ * 「取消」 must never publish a case someone else has hidden meanwhile
+ * (verification/sample_toggle.py checks both against every interleaving).
+ */
+export async function setSample(problemId: number, testcaseId: number, sample: boolean): Promise<DeleteResult> {
   await requireStaff();
-  if (!isId(problemId) || !isId(testcaseId)) return { error: "參數錯誤" };
+  if (!isId(problemId) || !isId(testcaseId) || typeof sample !== "boolean") return { error: "參數錯誤" };
   await db
     .update(testcases)
-    .set({ isSample: sql`NOT ${testcases.isSample}` })
+    .set({ isSample: sample })
     .where(and(eq(testcases.id, testcaseId), eq(testcases.problemId, problemId)));
   refresh();
   return undefined;

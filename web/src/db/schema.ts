@@ -35,6 +35,9 @@ export const users = pgTable(
     emailVerified: boolean("email_verified").notNull().default(false),
     // Bumped by a password change: sessions issued before it stop working.
     sessionVersion: integer("session_version").notNull().default(0),
+    // The session of the latest login (its `sid`). During an exam only that one
+    // counts, so the account can't be used on two computers (src/lib/exam.ts).
+    activeSession: text("active_session"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   // "e24101234" and "E24101234" are one account.
@@ -224,6 +227,10 @@ export const assignments = pgTable(
       .references(() => courses.id, { onDelete: "cascade" }),
     kind: assignmentKindEnum("kind").notNull().default("homework"),
     scoring: scoringModeEnum("scoring").notNull().default("proportional"),
+    // Exams: students see their results only once this is set (and has passed).
+    resultsReleasedAt: timestamp("results_released_at", { withTimezone: true }),
+    // Exams: IPs / CIDR ranges students may take it from, one per line; "" = anywhere.
+    allowedIps: text("allowed_ips").notNull().default(""),
     title: text("title").notNull(),
     description: text("description").notNull().default(""), // Markdown
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),

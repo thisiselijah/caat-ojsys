@@ -1,12 +1,16 @@
-# go-judge sandbox with the C++ toolchain.
-# The official image ships only the go-judge binary; programs run with the
-# container's /usr, /lib … mounted read-only (see mount.yaml), so the
-# compiler has to be installed here.
+# go-judge sandbox with the toolchains students submit in:
+#   C11 / C++17   GCC from Debian trixie (gcc / g++, 14.x)
+#   Python 3.12   the official python image (trixie ships 3.13), in /usr/local
+# Keep worker/src/judge.rs and web/src/lib/sample-test.ts in step with this.
+#
+# The official go-judge image ships only its binary; programs run with the
+# container's /usr, /lib … mounted read-only (see mount.yaml), so the compilers
+# and the interpreter have to be installed here. /usr/local is under /usr.
 FROM criyle/go-judge:v1.14.1 AS go-judge
 
-FROM debian:trixie-slim
+FROM python:3.12-slim-trixie
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends g++ \
+    && apt-get install -y --no-install-recommends gcc g++ libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go-judge /opt/go-judge /opt/mount.yaml /opt/
 WORKDIR /opt

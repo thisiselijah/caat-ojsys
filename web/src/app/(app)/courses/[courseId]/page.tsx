@@ -7,6 +7,7 @@ import { getCourseForViewer } from "@/lib/student";
 import { semesterLabels } from "@/app/dashboard/courses/constants";
 import { KindBadge, StatusBadge } from "../../assignment-badges";
 import { Narrow } from "../../narrow";
+import { enforceExamLock } from "@/lib/exam";
 
 export default function CoursePage(props: PageProps<"/courses/[courseId]">) {
   return (
@@ -21,6 +22,8 @@ export default function CoursePage(props: PageProps<"/courses/[courseId]">) {
 async function Course({ params }: { params: Promise<{ courseId: string }> }) {
   const user = await getCurrentUser();
   if (!user) redirect("/");
+  // During an exam a student stays in it (src/lib/exam.ts).
+  await enforceExamLock(user.id, "elsewhere");
 
   const courseId = Number((await params).courseId);
   if (!Number.isInteger(courseId) || courseId <= 0) notFound();

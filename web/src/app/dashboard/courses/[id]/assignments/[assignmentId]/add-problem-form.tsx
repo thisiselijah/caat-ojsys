@@ -13,7 +13,8 @@ export function AddProblemForm({
 }: {
   action: (prev: AddProblemState, formData: FormData) => Promise<AddProblemState>;
   /** Problems from the bank that aren't in this assignment yet. */
-  options: { id: number; title: string }[];
+  /** `judgeable`: cases with an answer. */
+  options: { id: number; title: string; judgeable: number }[];
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
   const prev = state?.status === "error" ? state : undefined;
@@ -29,7 +30,10 @@ export function AddProblemForm({
             className="min-w-48"
             placeholder="選擇題目…"
             defaultValue={prev?.problemId ?? ""}
-            options={options.map((p) => ({ value: String(p.id), label: `#${p.id} ${p.title}` }))}
+            options={options.map((p) => ({
+              value: String(p.id),
+              label: `#${p.id} ${p.title}${p.judgeable === 0 ? "（沒有可評測的測資）" : ""}`,
+            }))}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-zinc-500">

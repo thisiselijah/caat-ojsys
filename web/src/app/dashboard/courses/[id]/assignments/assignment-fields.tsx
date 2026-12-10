@@ -1,12 +1,24 @@
 import { fieldClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { DESCRIPTION_MAX, TITLE_MAX, scoringLabels } from "@/lib/assignments";
+import { UseNetworkButton } from "./use-network-button";
 
 /** The fields that create and edit share. */
 export function AssignmentFields({
   values,
+  myNetwork,
 }: {
-  values: { kind: string; scoring: string; title: string; description: string; startsAt: string; endsAt: string };
+  /** Where the form was opened from, for 「使用我目前的網路」 (src/lib/exam.ts currentNetwork). */
+  myNetwork: { ip: string; network: string } | null;
+  values: {
+    kind: string;
+    scoring: string;
+    title: string;
+    description: string;
+    startsAt: string;
+    endsAt: string;
+    allowedIps: string | null;
+  };
 }) {
   return (
     <>
@@ -68,6 +80,20 @@ export function AssignmentFields({
           />
         </label>
       </div>
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span>
+          考場 IP <span className="text-zinc-500">（只用於考試；每行一個 IP 或網段，例如 140.116.1.0/24；留空＝不限制）</span>
+        </span>
+        <textarea
+          name="allowedIps"
+          rows={2}
+          spellCheck={false}
+          placeholder={"140.116.1.0/24\n2001:288:7001::/48"}
+          defaultValue={values.allowedIps ?? ""}
+          className={`font-mono ${fieldClass}`}
+        />
+        <UseNetworkButton mine={myNetwork} />
+      </label>
       <label className="flex flex-col gap-1.5 text-sm">
         <span>
           說明 <span className="text-zinc-500">（Markdown，選填）</span>

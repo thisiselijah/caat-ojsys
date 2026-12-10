@@ -3,11 +3,12 @@
 import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
-import { submissions } from "@/db/schema";
+import { problems, submissions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { isLanguageId, MAX_SOURCE_BYTES } from "@/lib/languages";
+import { isLanguageId, languageRefusal, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { getSubmitTargets } from "@/lib/submissions";
 import { MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
+import { allowedHere, examLock } from "@/lib/exam";
 
 /** `ref`: the new submission's public reference (no id: it tells how many there are). */
 export type SubmitResult = { ok: true; ref: string } | { ok: false; error: string };
@@ -36,6 +37,11 @@ export async function submitSolution(input: {
     return { ok: false, error: `程式碼超過 ${MAX_SOURCE_BYTES / 1024} KB` };
   }
 
+  // Function problems are C++ only: their driver is C++.
+  const [problem] = await db.select({ mode: problems.mode }).from(problems).where(eq(problems.id, problemId as number));
+  const refusal = problem && languageRefusal(problem.mode, language);
+  if (refusal) return { ok: false, error: refusal };
+
   // Where may this user submit this problem?
   const { targets, practice } = await getSubmitTargets(user, problemId as number);
   if (assignmentId === null) {
@@ -45,6 +51,15 @@ export async function submitSolution(input: {
     if (!target) return { ok: false, error: "你不能提交到這份作業" };
     if (target.status === "upcoming") return { ok: false, error: "作業尚未開始" };
     if (target.status === "ended") return { ok: false, error: "作業已截止" };
+  }
+
+  // During an exam: only to the exam, and only from where it may be taken (src/lib/exam.ts).
+  const lock = await examLock(user.id);
+  if (lock) {
+    if (assignmentId === null || !lock.exams.some((e) => e.id === assignmentId)) {
+      return { ok: false, error: "考試期間只能提交這場考試的題目" };
+    }
+    if (!allowedHere(lock, assignmentId as number)) return { ok: false, error: "這場考試只能在指定的考場電腦作答" };
   }
 
   // Throttle: a short cooldown (not for practice), and a cap on submissions still waiting.

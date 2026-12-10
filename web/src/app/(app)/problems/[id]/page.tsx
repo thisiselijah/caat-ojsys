@@ -8,6 +8,7 @@ import { ProblemStatement } from "@/components/problem-statement";
 import { studentTemplate } from "@/lib/problem-templates";
 import { UsageList } from "../usage-list";
 import { CodeEditor } from "./code-editor";
+import { blockedForProblem, enforceExamLock } from "@/lib/exam";
 
 export default function ProblemPage(props: PageProps<"/problems/[id]">) {
   return (
@@ -32,6 +33,16 @@ async function Problem({
   const problemId = Number(id);
   if (!Number.isInteger(problemId) || problemId <= 0) notFound();
 
+  // During an exam: its problems only, from where it may be taken (src/lib/exam.ts).
+  const lock = await enforceExamLock(user.id, { problemId });
+  if (lock && blockedForProblem(lock, problemId)) {
+    return (
+      <p role="alert" className="mx-auto max-w-xl rounded-xl border border-red-300 bg-red-50 p-6 text-center text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+        這場考試只能在指定的考場電腦作答。你目前的 IP：<span className="font-mono">{lock.ip ?? "無法判斷"}</span>。請在考場作答，或告知監考人員。
+      </p>
+    );
+  }
+
   // Problems the user may not see get the same 404 as missing ones,
   // so students can't probe which ids exist.
   const problem = await getVisibleProblem(user, problemId);
@@ -39,7 +50,10 @@ async function Problem({
 
   // ?a=<assignmentId> (links from an assignment page) preselects where to submit.
   const a = Number((await searchParams).a);
-  const { targets, practice } = await getSubmitTargets(user, problem.id);
+  const submit = await getSubmitTargets(user, problem.id);
+  // During an exam it can only go to the exam.
+  const targets = lock ? submit.targets.filter((t) => lock.exams.some((e) => e.id === t.assignmentId)) : submit.targets;
+  const practice = lock ? false : submit.practice;
 
   return (
     // Container query (@4xl ≈ 56rem of *content* width, not viewport): two panes
@@ -52,6 +66,7 @@ async function Problem({
           <ProblemStatement
             problem={{ ...problem, memoryLimitMb: problem.memoryLimitKb / 1024 }}
             meta={
+              !lock &&
               problem.usages.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-zinc-500">出現於</span>
@@ -76,6 +91,7 @@ async function Problem({
           <CodeEditor
             // Another kind of problem, another draft and template.
             key={problem.mode}
+            owner={user.account}
             problemId={problem.id}
             mode={problem.mode}
             sampleCount={problem.samples.length}

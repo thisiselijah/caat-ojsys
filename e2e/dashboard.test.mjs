@@ -636,3 +636,66 @@ describe("monitor", () => {
     assert.equal((await states())[1], "down");
   });
 });
+
+describe("authoring guards (bugs postponed on 2026-11-22)", () => {
+  const P = (p) => `/dashboard/problems/${p}`;
+  const newCase = async (problem, sample = false) =>
+    id("insert into testcases (problem_id, position, input, output, is_sample) values ($1, 1, '1', '1', $2)", [problem, sample]);
+  const isSample = async (tc) => (await db.one("select is_sample from testcases where id = $1", [tc])).is_sample;
+
+  test("setSample sets, never flips: a stale 「取消」 can't publish a case", async () => {
+    const problem = await id("insert into problems (title) values ('samples')");
+    const tc = await newCase(problem);
+    const set = (value) => act(teacher.cookie, P(problem), "setSample", [problem, tc, value]);
+    await set(true);
+    await set(true);
+    assert.equal(await isSample(tc), true, "publishing twice is still published");
+    await set(false);
+    await set(false); // the second tab, still showing the case as a sample
+    assert.equal(await isSample(tc), false, "hiding twice is still hidden");
+    assert.equal((await set("true")).value.error, "參數錯誤");
+    assert.equal(await isSample(tc), false);
+  });
+
+  test("a NUL character in a test case or a new problem is refused, not a 500", async () => {
+    const problem = await id("insert into problems (title) values ('nul')");
+    const add = (fields) => act(teacher.cookie, P(problem), "addTestcase", [problem, undefined, form(fields)]);
+    assert.match((await add({ input: "a\0b", output: "1" })).value.message, /NUL/);
+    const binary = new File([new Uint8Array([0x31, 0x00, 0x32])], "1.in");
+    assert.match((await add({ input: "", inputFile: binary, output: "1" })).value.message, /NUL/);
+    assert.equal((await db.one("select count(*)::int n from testcases where problem_id = $1", [problem])).n, 0);
+    assert.equal((await add({ input: "1 2", output: "3" })).value.status, "success");
+
+    const create = (fields) =>
+      act(teacher.cookie, "/dashboard/problems/new", "createProblem", [undefined, form({ title: "t", description: "", timeLimitMs: "1000", memoryLimitMb: "256", ...fields })]);
+    assert.match((await create({ title: "a\0b" })).value.message, /NUL/);
+    assert.match((await create({ description: "x\0" })).value.message, /NUL/);
+  });
+
+  test("any whole number of ms is a time limit, in the form as on the server", async () => {
+    const html = await page(teacher.cookie, "/dashboard/problems/new");
+    const input = html.match(/<input[^>]*name="timeLimitMs"[^>]*>/)?.[0];
+    assert.ok(input, "the time limit field is rendered");
+    assert.match(input, / step="1"/);
+    const res = await act(teacher.cookie, "/dashboard/problems/new", "createProblem", [undefined, form({ title: "150ms", description: "", timeLimitMs: "150", memoryLimitMb: "256" })]);
+    assert.match(res.location ?? "", /^\/dashboard\/problems\/\d+$/);
+    assert.equal((await db.one("select time_limit_ms from problems where title = '150ms'")).time_limit_ms, 150);
+  });
+
+  test("a problem nobody can be judged on is flagged when added to an assignment", async () => {
+    const f = await fixture();
+    const bare = await id("insert into problems (title) values ('還沒有測資')");
+    await id("insert into testcases (problem_id, position, input) values ($1, 1, 'no answer yet')", [bare]);
+    const url = `${f.url}/${f.assignment}`;
+    assert.match(await page(teacher.cookie, url), /還沒有測資（沒有可評測的測資）/);
+    const added = await act(teacher.cookie, url, "addAssignmentProblem", [f.assignment, undefined, form({ problemId: String(bare), score: "10" })]);
+    assert.equal(added.value.status, "success");
+    assert.match(added.value.message, /還沒有可評測的測資/);
+    assert.match(await page(teacher.cookie, url), /沒有可評測的測資，提交都會是 0 分/);
+
+    const ready = await id("insert into problems (title) values ('有測資')");
+    await newCase(ready);
+    const fine = await act(teacher.cookie, url, "addAssignmentProblem", [f.assignment, undefined, form({ problemId: String(ready), score: "10" })]);
+    assert.equal(fine.value.message, `已加入題目 #${ready}`);
+  });
+});

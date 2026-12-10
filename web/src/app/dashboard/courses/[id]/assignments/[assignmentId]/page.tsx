@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { and, asc, count, eq, isNull, notInArray } from "drizzle-orm";
+import { and, asc, count, eq, isNull, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, problems, submissions } from "@/db/schema";
+import { assignmentProblems, problems, submissions, testcases } from "@/db/schema";
 import { DeleteButton } from "@/components/delete-button";
 import { addAssignmentProblem, removeAssignmentProblem, updateAssignment, updateProblemScore } from "../actions";
 import { problemLabel, toTaipeiInput } from "@/lib/assignments";
@@ -11,6 +11,11 @@ import { loadAssignment } from "./data";
 import { AddProblemForm } from "./add-problem-form";
 import { EditAssignmentForm } from "./edit-assignment-form";
 import { ScoreInput } from "./score-input";
+import { currentNetwork } from "@/lib/exam";
+
+// Cases with an answer: the only ones students are judged on. With none, every
+// submission ends up with 0 points.
+const judgeableCases = sql<number>`(SELECT count(*)::int FROM ${testcases} WHERE ${testcases.problemId} = ${problems.id} AND ${testcases.output} IS NOT NULL)`;
 
 export default function AssignmentPage(
   props: PageProps<"/dashboard/courses/[id]/assignments/[assignmentId]">,
@@ -34,6 +39,7 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
       timeLimitMs: problems.timeLimitMs,
       memoryLimitKb: problems.memoryLimitKb,
       score: assignmentProblems.score,
+      judgeable: judgeableCases,
     })
     .from(assignmentProblems)
     .innerJoin(problems, eq(assignmentProblems.problemId, problems.id))
@@ -51,7 +57,7 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
   );
 
   const options = await db
-    .select({ id: problems.id, title: problems.title })
+    .select({ id: problems.id, title: problems.title, judgeable: judgeableCases })
     .from(problems)
     .where(items.length ? notInArray(problems.id, items.map((i) => i.problemId)) : undefined)
     .orderBy(asc(problems.id));
@@ -73,9 +79,11 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
         action={updateAssignment.bind(null, course.id, a.id)}
         version={a.updatedAt.toISOString()}
         hasSubmissions={submitted.size > 0}
+        myNetwork={await currentNetwork()}
         values={{
           kind: a.kind,
           scoring: a.scoring,
+          allowedIps: a.allowedIps,
           title: a.title,
           description: a.description,
           startsAt: toTaipeiInput(a.startsAt),
@@ -116,6 +124,14 @@ async function Assignment({ params }: { params: Promise<{ id: string; assignment
                       <Link href={`/problems/${p.problemId}`} className="underline-offset-4 hover:underline">
                         {p.title}
                       </Link>
+                      {p.judgeable === 0 && (
+                        <Link
+                          href={`/dashboard/problems/${p.problemId}`}
+                          className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 hover:underline dark:bg-amber-950 dark:text-amber-300"
+                        >
+                          沒有可評測的測資，提交都會是 0 分
+                        </Link>
+                      )}
                     </td>
                     <td className="py-2 pr-4 tabular-nums text-zinc-500">
                       {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB

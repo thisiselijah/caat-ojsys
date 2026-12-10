@@ -6,6 +6,7 @@ import { getCurrentUser, isStaff } from "@/lib/auth";
 import { listVisibleProblems } from "@/lib/problems";
 import { UsageList } from "./usage-list";
 import { Narrow } from "../narrow";
+import { enforceExamLock } from "@/lib/exam";
 
 export const metadata: Metadata = { title: "題目 | CAAT OJ" };
 
@@ -26,6 +27,8 @@ export default function ProblemsPage() {
 async function ProblemList() {
   const user = await getCurrentUser();
   if (!user) redirect("/");
+  // During an exam a student stays in it (src/lib/exam.ts).
+  await enforceExamLock(user.id, "elsewhere");
 
   const list = await listVisibleProblems(user);
   const staff = isStaff(user);

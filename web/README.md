@@ -995,7 +995,8 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 - 題目敘述以 Markdown 顯示（`src/components/markdown.tsx`）：支援 GFM（表格等）與數學式
   `$...$`／`$$...$$`（KaTeX）。原始 HTML 不會被執行，會以純文字顯示。
 - 題目頁右側有程式碼編輯器（CodeMirror 6，`src/app/(app)/problems/[id]/editor-panel.tsx`）：
-  C++20；函式題的預設內容是該題的起始碼，其他題是 `src/lib/languages.ts` 的範本。草稿依「題目 × 題型 × 語言」自動存在瀏覽器 localStorage，
+  C11、C++17、Python 3.12（函式題只有 C++）；函式題的預設內容是該題的起始碼，其他題是 `src/lib/languages.ts` 裡各語言的範本。
+  Python 目前沒有語法上色（沒有安裝 `@codemirror/lang-python`）。草稿依「帳號 × 題目 × 題型 × 語言」自動存在瀏覽器 localStorage，
   並記住上次選的語言；深淺色跟隨系統。編輯器只在瀏覽器載入（`next/dynamic` + `ssr: false`），不影響頁面首次載入。
 
 ### 作業與考試
@@ -1034,6 +1035,20 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
 - 有系統錯誤（SE）的提交會列在「需要人工確認」。
 - 提交紀錄可依題目、結果、學號開頭篩選，每頁 50 筆，標出助教與已退出課程的人。
 
+### 考試模式
+
+類型為「考試」的作業，在開放時間內對該課程的**學生**有以下限制（`src/lib/exam.ts`）。老師與該課助教不受影響。
+
+- **只能待在考試裡**：課程、題庫、其他作業與題目都會導回考試頁；送出、「測試」與提交紀錄 API 也只接受考試的題目。
+  側邊欄只列出考試，每頁頂端顯示考試名稱與剩餘時間（以資料庫時間為準，不受學生電腦時鐘影響）。
+- **結果公布前看不到**：判完的提交只顯示「已評測」，對錯、每筆測資、時間、記憶體、分數都不送到瀏覽器；
+  編譯錯誤與系統錯誤照常顯示。老師或助教在成績頁按「公布成績」（`assignments.results_released_at`）後才看得到，也能取消公布。
+- **只有最後一次登入有效**：每次登入都記在 `users.active_session`；考試中，其他裝置上的舊登入下一個請求就會被登出。
+- **考場 IP**（選填）：作業的「考場 IP」每行一個 IP 或 CIDR。在考場用老師或助教的電腦打開作業設定，按「使用我目前的網路」
+  會自動加入目前的網段（IPv4 取 /24、IPv6 取 /64）；監考電腦和學生不在同一網段時要手動修正。不在範圍內只看得到考試頁與提示（含自己的 IP），打不開題目、不能送出或測試。
+  IP 取自 Nginx 設定的 `X-Real-IP`（見根目錄 README 的 Nginx 設定）；沒有經過 Nginx 時取不到 IP，有設定考場 IP 的考試一律擋下。
+- migration 0021：已結束的既有考試自動視為已公布。
+
 ### 系統監控
 
 後台「系統監控」（`src/app/dashboard/monitor/`），只有教師可看，每 5 秒更新：
@@ -1057,7 +1072,7 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
   - 由網站直接呼叫 go-judge（`src/lib/sample-test.ts`），所以**網站伺服器要連得到 go-judge**。編譯參數與比對規則和 worker 各有一份，
     改 `worker/src/judge.rs` 時要一起改；`e2e/test-run.test.mjs` 會拿同一批程式比對兩邊的結果。
   - 每個網站程序同時最多跑 4 個測試，其餘排隊最多 15 秒；每人一次一個、間隔 2 秒（`src/lib/test-slots.ts`）。
-- 限制：目前只支援 C++；程式碼 64 KB 以內；學生每 10 秒最多提交一次，同時最多 3 筆等待評測。
+- 限制：C11、C++17、Python 3.12（編譯與執行方式見 `worker/README.md`），函式題只支援 C++；程式碼 64 KB 以內；學生每 10 秒最多提交一次，同時最多 3 筆等待評測。
 - 提交後，編輯器下方的「提交紀錄」每 1.5 秒自動更新，直到評測完成。
 - 提交的得分一律依該作業的配分與計分方式顯示，例如「6.67／10 分」，並附「通過 2／3 筆測資」；練習提交不計分，只顯示通過筆數（`src/lib/scoring.ts`）。
   `submissions.score`（通過比例，無條件捨去）只留給 worker 與系統內部，畫面不再顯示。
@@ -1069,7 +1084,7 @@ docker compose up -d   # 在 repo 根目錄，啟動 PostgreSQL + Mailpit
   由資料庫的 `gen_submission_ref()` 產生（migration 0019，隨機來源是 `gen_random_uuid()`），有唯一約束。
   送出提交、`/api/submissions` 與各列表都只給 `ref`；`id` 只在伺服器內部與教師的工作台使用。
 - 作業頁顯示每題的最高得分（通過比例 × 該題配分，算法見「成績與提交紀錄」）與總分。
-- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0020（0020 是作業的計分方式；0019 是提交代碼；0018 是課程制助教；0017 是刪除保護、密碼重設與登入限制；NOTIFY trigger；0014 是 worker 的重試與租約欄位；0015–0016 是函式題與參考解驗證）。
+- 資料表：`submissions`（同時是評測佇列）、`submission_results`；migration 0012–0021（0021 是考試模式；0020 是作業的計分方式；0019 是提交代碼；0018 是課程制助教；0017 是刪除保護、密碼重設與登入限制；NOTIFY trigger；0014 是 worker 的重試與租約欄位；0015–0016 是函式題與參考解驗證）。
 
 本機開發時要評測：
 

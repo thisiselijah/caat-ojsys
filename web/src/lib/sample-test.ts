@@ -1,5 +1,6 @@
 import "server-only";
 import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, type Cmd, type RunResult } from "@/lib/go-judge";
+import type { LanguageId } from "@/lib/languages";
 import type { SampleVerdict, TestResult } from "@/lib/test-run";
 
 // 測試: is the code right on the samples? Time isn't judged, nothing is stored and the
@@ -8,7 +9,17 @@ import type { SampleVerdict, TestResult } from "@/lib/test-run";
 // Compiling and comparing must come out as when submitting, so this mirrors
 // worker/src/judge.rs; e2e/test-run.test.mjs runs the same programs through both.
 
-const ENV = "PATH=/usr/bin:/bin";
+const ENV = "PATH=/usr/local/bin:/usr/bin:/bin";
+const PYTHON = "/usr/local/bin/python3.12";
+const GCC_FLAGS = ["-O2", "-pipe", "-DONLINE_JUDGE"];
+
+/** Per language, as Lang in the worker: the source file, what the build leaves, and how to run it. */
+const toolchains: Record<LanguageId, { source: string; program: string; build: string[]; run: string[] }> = {
+  c: { source: "main.c", program: "main", build: ["/usr/bin/gcc", "-std=gnu11", ...GCC_FLAGS, "-o", "main", "main.c", "-lm"], run: ["main"] },
+  cpp: { source: "main.cpp", program: "main", build: ["/usr/bin/g++", "-std=gnu++17", ...GCC_FLAGS, "-o", "main", "main.cpp"], run: ["main"] },
+  // Only a syntax check: a SyntaxError is a CE, as in the compiled languages.
+  python: { source: "main.py", program: "main.py", build: [PYTHON, "-m", "py_compile", "main.py"], run: [PYTHON, "-B", "main.py"] },
+};
 const SEC = 1e9;
 const MB = 1 << 20;
 const PRELUDE = "#include <bits/stdc++.h>\nusing namespace std;\n";
@@ -32,15 +43,17 @@ export type TestProblem = {
   samples: { input: string; output: string }[];
 };
 
-export async function testOnSamples(base: string, code: string, problem: TestProblem): Promise<TestResult> {
+/** `language`: C++ for function problems (the route refuses anything else). */
+export async function testOnSamples(base: string, language: LanguageId, code: string, problem: TestProblem): Promise<TestResult> {
   const { driver } = problem;
+  const tool = toolchains[driver === null ? language : "cpp"];
   const compiled = await runCommand(
     base,
     driver === null
-      ? compiler({ "main.cpp": code }, { prelude: false, output: true })
+      ? program(language, code)
       : compiler({ "main.cpp": driver, "solution.cpp": code }, { prelude: true, output: true }),
   );
-  const exe = compiled.fileIds?.main;
+  const exe = compiled.fileIds?.[tool.program];
   try {
     if (!exe || !exitedOk(compiled)) {
       if (!isProgramFailure(compiled)) throw new Error(`compiling a test: ${compiled.status} ${compiled.error ?? ""}`);
@@ -56,14 +69,37 @@ export async function testOnSamples(base: string, code: string, problem: TestPro
         ? { status: "compile_error", message: MISMATCH }
         : { status: "unavailable", message: UNVERIFIED };
     }
-    return { status: "done", samples: await runSamples(base, exe, problem) };
+    return { status: "done", samples: await runSamples(base, tool, exe, problem) };
   } finally {
     if (exe) await deleteCachedFile(base, exe);
   }
 }
 
+/** A whole program in any language. */
+function program(language: LanguageId, code: string): Cmd {
+  const tool = toolchains[language];
+  return {
+    ...buildLimits,
+    args: tool.build,
+    copyIn: { [tool.source]: { content: code } },
+    copyOutCached: [tool.program],
+  };
+}
+
+const buildLimits = {
+  env: [ENV],
+  files: [{ content: "" }, { name: "stdout", max: 64 * 1024, pipe: true }, { name: "stderr", max: 64 * 1024, pipe: true }],
+  cpuLimit: 10 * SEC,
+  clockLimit: 30 * SEC,
+  memoryLimit: 1024 * MB,
+  stackLimit: 256 * MB,
+  procLimit: 50,
+  copyOut: ["stdout", "stderr"],
+} satisfies Partial<Cmd>;
+
+/** Function problems: C++ with the driver and the prelude. */
 function compiler(sources: Record<string, string>, { prelude, output }: { prelude: boolean; output: boolean }): Cmd {
-  const args = ["/usr/bin/g++", "-O2", "-std=gnu++20", "-pipe", "-DONLINE_JUDGE"];
+  const args = ["/usr/bin/g++", "-std=gnu++17", ...GCC_FLAGS];
   if (prelude) args.push("-include", "prelude.h");
   if (output) args.push("-o", "main");
   else args.push("-fsyntax-only");
@@ -72,19 +108,7 @@ function compiler(sources: Record<string, string>, { prelude, output }: { prelud
   const copyIn = Object.fromEntries(Object.entries(sources).map(([name, content]) => [name, { content }]));
   if (prelude) copyIn["prelude.h"] = { content: PRELUDE };
 
-  return {
-    args,
-    env: [ENV],
-    files: [{ content: "" }, { name: "stdout", max: 64 * 1024, pipe: true }, { name: "stderr", max: 64 * 1024, pipe: true }],
-    cpuLimit: 10 * SEC,
-    clockLimit: 30 * SEC,
-    memoryLimit: 1024 * MB,
-    stackLimit: 256 * MB,
-    procLimit: 50,
-    copyIn,
-    copyOut: ["stdout", "stderr"],
-    copyOutCached: output ? ["main"] : [],
-  };
+  return { ...buildLimits, args, copyIn, copyOutCached: output ? ["main"] : [] };
 }
 
 function compilerMessage(r: RunResult): string {
@@ -95,7 +119,12 @@ function compilerMessage(r: RunResult): string {
   return out.length > MESSAGE_MAX_CHARS ? `${out.slice(0, MESSAGE_MAX_CHARS)}\n…（已截斷）` : out;
 }
 
-async function runSamples(base: string, exe: string, problem: TestProblem): Promise<SampleVerdict[]> {
+async function runSamples(
+  base: string,
+  tool: (typeof toolchains)[LanguageId],
+  exe: string,
+  problem: TestProblem,
+): Promise<SampleVerdict[]> {
   const memory = problem.memoryLimitKb * 1024;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   const verdicts: SampleVerdict[] = [];
@@ -107,7 +136,7 @@ async function runSamples(base: string, exe: string, problem: TestProblem): Prom
       continue;
     }
     const r = await runCommand(base, {
-      args: ["main"],
+      args: tool.run,
       env: [ENV],
       files: [
         { content: sample.input },
@@ -119,7 +148,7 @@ async function runSamples(base: string, exe: string, problem: TestProblem): Prom
       memoryLimit: memory,
       stackLimit: memory,
       procLimit: 1,
-      copyIn: { main: { fileId: exe } },
+      copyIn: { [tool.program]: { fileId: exe } },
       copyOut: ["stdout"],
       copyOutCached: [],
     });

@@ -39,7 +39,8 @@ export function ProblemForm({
             required
             min={TIME_LIMIT_MS.min}
             max={TIME_LIMIT_MS.max}
-            step={100}
+            // Any whole number of ms, as the server accepts (verification/limits.py).
+            step={1}
             defaultValue={prev?.timeLimitMs ?? TIME_LIMIT_MS.default}
             className={`tabular-nums ${fieldClass}`}
           />

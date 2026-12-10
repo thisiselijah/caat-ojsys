@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignments, users, type Identity } from "@/db/schema";
+import { openExamsFor } from "@/lib/exam";
 import { getSession } from "@/lib/session";
 
 // Who may do what:
@@ -30,13 +31,25 @@ export const getCurrentUser = cache(async () => {
   const session = await getSession();
   if (!session) return null;
 
-  const [user] = await db
-    .select({ id: users.id, account: users.account, identity: users.identity, taCourseIds: taCourseIdsSql })
+  const [row] = await db
+    .select({
+      id: users.id,
+      account: users.account,
+      identity: users.identity,
+      taCourseIds: taCourseIdsSql,
+      activeSession: users.activeSession,
+    })
     .from(users)
     .where(and(eq(users.id, session.userId), eq(users.sessionVersion, session.version)))
     .limit(1);
+  if (!row) return null;
+  const { activeSession, ...user } = row;
 
-  return user ?? null;
+  // During an exam only the latest login counts: the account signed in somewhere
+  // else since this session began, so this one is out (src/lib/exam.ts).
+  if (session.sid !== activeSession && (await openExamsFor(user.id)).length > 0) return null;
+
+  return user;
 });
 
 export type CurrentUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;

@@ -12,6 +12,8 @@ import {
 } from "@/lib/grades";
 import { formatRef } from "@/lib/submission-ref";
 import { verdictInfo } from "@/lib/verdicts";
+import { ActionButton } from "@/components/delete-button";
+import { setResultsReleased } from "../../actions";
 import { AssignmentHeader } from "../assignment-header";
 import { loadAssignment } from "../data";
 
@@ -49,6 +51,38 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
     <div className="flex flex-col gap-6">
       <AssignmentHeader data={data} tab="grades" />
       <AutoRefresh active={pending > 0} ms={5000} />
+
+      {a.kind === "exam" && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
+          {a.resultsReleasedAt ? (
+            <>
+              <p>
+                <span className="font-medium text-green-700 dark:text-green-400">已公布成績</span>
+                <span className="text-zinc-500">（{dateTimeFormat.format(a.resultsReleasedAt)}），學生看得到自己的結果與分數。</span>
+              </p>
+              <ActionButton
+                key="hide"
+                action={setResultsReleased.bind(null, a.id, false)}
+                label="取消公布"
+                confirmText="學生將再也看不到結果與分數，確定？"
+              />
+            </>
+          ) : (
+            <>
+              <p>
+                <span className="font-medium">尚未公布成績</span>
+                <span className="text-zinc-500">：學生只看得到「已評測」，看不到結果、測資與分數。</span>
+              </p>
+              <ActionButton
+                key="release"
+                action={setResultsReleased.bind(null, a.id, true)}
+                label="公布成績"
+                confirmText={data.status === "open" ? "考試還在進行中，現在公布嗎？" : "學生將看到自己的結果與分數，確定公布？"}
+              />
+            </>
+          )}
+        </section>
+      )}
 
       {problems.length === 0 ? (
         <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700">

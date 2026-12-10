@@ -11,7 +11,9 @@ export function EditAssignmentForm({
   version,
   hasSubmissions,
   values,
+  myNetwork,
 }: {
+  myNetwork: { ip: string; network: string } | null;
   action: (prev: EditAssignmentState, formData: FormData) => Promise<EditAssignmentState>;
   version: string;
   hasSubmissions: boolean;
@@ -28,7 +30,7 @@ export function EditAssignmentForm({
         <input type="hidden" name="version" value={prev?.version ?? version} />
         {/* Remounted once saved, to start from what is stored. */}
         <div key={version} className="flex flex-col gap-3">
-          <AssignmentFields values={prev ?? values} />
+          <AssignmentFields values={prev ?? values} myNetwork={myNetwork} />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" disabled={pending} className={primaryButtonClass}>

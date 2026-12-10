@@ -17,6 +17,7 @@ import {
 } from "@/lib/assignments";
 import { CreateAssignmentForm } from "./create-assignment-form";
 import { assignmentStatusSql } from "@/lib/assignment-status";
+import { currentNetwork } from "@/lib/exam";
 
 export default function CourseAssignmentsPage(props: PageProps<"/dashboard/courses/[id]/assignments">) {
   return (
@@ -86,6 +87,7 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
         action={createAssignment.bind(null, course.id)}
         defaultStartsAt={defaults.startsAt}
         defaultEndsAt={defaults.endsAt}
+        myNetwork={await currentNetwork()}
       />
 
       <section className="flex flex-col gap-3">

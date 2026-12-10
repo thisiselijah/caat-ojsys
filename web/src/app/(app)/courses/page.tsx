@@ -8,6 +8,7 @@ import { getListedCourses } from "@/lib/student";
 import { roleLabels, semesterLabels } from "@/app/dashboard/courses/constants";
 import { KindBadge, StatusBadge } from "../assignment-badges";
 import { Narrow } from "../narrow";
+import { enforceExamLock } from "@/lib/exam";
 
 export const metadata: Metadata = { title: "總覽 | CAAT OJ" };
 
@@ -28,6 +29,8 @@ export default function OverviewPage() {
 async function Overview() {
   const user = await getCurrentUser();
   if (!user) redirect("/");
+  // During an exam a student stays in it (src/lib/exam.ts).
+  await enforceExamLock(user.id, "elsewhere");
 
   const teacher = isTeacher(user);
   const courses = await getListedCourses(user);

@@ -107,7 +107,7 @@ test("invalid submissions are rejected and not stored", async () => {
   await rejected(students, { assignmentId: foreign }, "你不能提交到這份作業");
   await rejected(students, { assignmentId: null }, "請選擇要提交的作業");
   await rejected(students, { code: "  " }, "程式碼是空的");
-  await rejected(students, { language: "python" }, "不支援的語言");
+  await rejected(students, { language: "java" }, "不支援的語言");
   await rejected(students, { problemId: "1; drop" }, "參數錯誤");
   await rejected(null, {}, "請先登入");
   assert.equal((await db.rows("select id from submissions")).length, 0);
@@ -267,6 +267,9 @@ describe("function problems on the web", () => {
   test("a function is submitted and judged; a check in the queue doesn't count against it", async () => {
     await db.rows("update submissions set verdict = 'AC' where user_id = $1 and verdict = 'JUDGING'", [students.userId]);
     await skipCooldown();
+    for (const language of ["c", "python"]) {
+      assert.deepEqual(await submit(students, { problemId: fn, language, code: "print(1)" }), { ok: false, error: "函式題只能用 C++" }, language);
+    }
     const sent = await submit(students, { problemId: fn, code: reference });
     assert.equal((await judged(sent.ref)).score, 100);
   });

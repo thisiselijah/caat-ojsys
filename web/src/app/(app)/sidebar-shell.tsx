@@ -35,12 +35,15 @@ export function SidebarShell({
   staff,
   allCourses,
   courses,
+  exam = false,
 }: {
   account: string;
   identityLabel: string;
   staff: boolean;
   allCourses: boolean;
   courses: SidebarCourse[];
+  /** During an exam: only the exam is listed, and nothing that leads away from it. */
+  exam?: boolean;
 }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false); // desktop
@@ -125,9 +128,11 @@ export function SidebarShell({
           aria-label="側邊欄"
           className={"min-h-0 flex-1 overflow-y-auto p-3 " + (collapsed ? "md:hidden" : "")}
         >
-          {link("/courses", "總覽", { exact: true })}
+          {!exam && link("/courses", "總覽", { exact: true })}
 
-          <p className="mt-5 mb-1 px-2 text-xs font-medium text-zinc-400">{allCourses ? "所有課程" : "我的課程"}</p>
+          <p className="mt-5 mb-1 px-2 text-xs font-medium text-zinc-400">
+            {exam ? "考試中" : allCourses ? "所有課程" : "我的課程"}
+          </p>
           {courses.length === 0 ? (
             <p className="px-2 text-sm text-zinc-500">{allCourses ? "還沒有任何課程" : "尚未加入任何課程"}</p>
           ) : (
@@ -184,8 +189,8 @@ export function SidebarShell({
           )}
 
           <p className="mt-5 mb-1 px-2 text-xs font-medium text-zinc-400">其他</p>
-          {link("/submissions", "我的提交")}
-          {link("/problems", "所有題目")}
+          {link("/submissions", exam ? "考試的提交" : "我的提交")}
+          {!exam && link("/problems", "所有題目")}
           {staff && link("/dashboard", "管理後台")}
           {link("/password", "修改密碼")}
         </nav>

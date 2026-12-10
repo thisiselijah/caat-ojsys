@@ -4,30 +4,27 @@ import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { Select, type SelectOption } from "@/components/select";
 import { SourceEditor } from "@/components/source-editor";
-import type { ProblemMode, ScoringMode, Verdict } from "@/db/schema";
+import type { ProblemMode, ScoringMode } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
 import type { TestResult } from "@/lib/test-run";
+import { LEGACY_DRAFT_PREFIX, draftKey } from "@/lib/draft-key";
 import { casesLabel, pointsLabel } from "@/lib/scoring";
 import { formatRef } from "@/lib/submission-ref";
-import { isFinal, verdictInfo } from "@/lib/verdicts";
+import { isFinal, verdictInfo, verdictText, type ShownVerdict } from "@/lib/verdicts";
 import { submitSolution } from "./actions";
 import { TestPanel, type TestState } from "./test-panel";
 import {
   DEFAULT_LANGUAGE,
   MAX_SOURCE_BYTES,
   getLanguage,
-  isLanguageId,
-  languages,
+  languagesFor,
   type LanguageId,
 } from "@/lib/languages";
 
-// Drafts live in this browser only (per problem, kind of problem and language), so a refresh
-// or switching languages doesn't lose work. Storage can be unavailable
-// (private mode, blocked site data), so every access is guarded.
+// Drafts live in this browser only (per account, problem, kind of problem and language:
+// src/lib/draft-key.ts), so a refresh or switching languages doesn't lose work. Storage
+// can be unavailable (private mode, blocked site data), so every access is guarded.
 const LANG_KEY = "oj:lang";
-// A whole program is no draft for a function problem, and the other way round.
-const draftKey = (problemId: number, mode: ProblemMode, lang: LanguageId) =>
-  `oj:draft:${problemId}:${lang}${mode === "function" ? ":function" : ""}`;
 
 function load(key: string): string | null {
   try {
@@ -51,15 +48,24 @@ function remove(key: string) {
   } catch {}
 }
 
-const loadDraft = (problemId: number, mode: ProblemMode, lang: LanguageId, template: string) =>
-  load(draftKey(problemId, mode, lang)) ?? template;
+/** Drafts saved before they were per account could be anyone's: drop them. */
+function removeLegacyDrafts() {
+  try {
+    const legacy: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(LEGACY_DRAFT_PREFIX)) legacy.push(key);
+    }
+    for (const key of legacy) localStorage.removeItem(key);
+  } catch {}
+}
 
 const utf8 = new TextEncoder();
 
 type Target = { assignmentId: number; label: string; status: AssignmentStatus; asStudent: boolean };
 type RecentSubmission = {
   ref: string;
-  verdict: Verdict;
+  verdict: ShownVerdict;
   passed: number;
   total: number;
   maxPoints: number | null;
@@ -108,6 +114,7 @@ const timeFormat = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourC
  * are selectable); `practice` lets staff submit without an assignment.
  */
 export function EditorPanel({
+  owner,
   problemId,
   mode,
   template,
@@ -116,6 +123,8 @@ export function EditorPanel({
   practice,
   defaultAssignmentId,
 }: {
+  /** The logged-in account: drafts are kept per account. */
+  owner: string;
   problemId: number;
   mode: ProblemMode;
   template: string;
@@ -124,11 +133,19 @@ export function EditorPanel({
   practice: boolean;
   defaultAssignmentId: number | null;
 }) {
+  // Function problems are C++ only; otherwise the language last used, if offered.
+  const available = languagesFor(mode);
   const [lang, setLang] = useState<LanguageId>(() => {
     const saved = load(LANG_KEY);
-    return isLanguageId(saved) ? saved : DEFAULT_LANGUAGE;
+    return available.find((l) => l.id === saved)?.id ?? (available.some((l) => l.id === DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : available[0].id);
   });
-  const [code, setCode] = useState(() => loadDraft(problemId, mode, lang, template));
+  // A function problem starts from its signature; a whole program from the language's template.
+  const templateFor = (l: LanguageId) => (mode === "function" ? template : getLanguage(l).template);
+  const keyOf = (l: LanguageId) => draftKey(owner, problemId, l, mode === "function");
+  const [code, setCode] = useState(() => {
+    removeLegacyDrafts();
+    return load(keyOf(lang)) ?? templateFor(lang);
+  });
   const [confirmReset, setConfirmReset] = useState(false);
   const bytes = utf8.encode(code).length;
   const lines = code.split("\n").length;
@@ -180,14 +197,14 @@ export function EditorPanel({
 
   const switchLanguage = (next: LanguageId) => {
     setLang(next);
-    setCode(loadDraft(problemId, mode, next, template));
+    setCode(load(keyOf(next)) ?? templateFor(next));
     setConfirmReset(false);
     save(LANG_KEY, next);
   };
 
   const resetToTemplate = () => {
-    remove(draftKey(problemId, mode, lang));
-    setCode(template);
+    remove(keyOf(lang));
+    setCode(templateFor(lang));
     setConfirmReset(false);
   };
 
@@ -231,10 +248,10 @@ export function EditorPanel({
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-2">
           <span className="text-zinc-500">語言</span>
-          {languages.length > 1 ? (
+          {available.length > 1 ? (
             <Select
               size="sm"
-              options={languages.map((l) => ({ value: l.id, label: l.label }))}
+              options={available.map((l) => ({ value: l.id, label: l.label }))}
               value={lang}
               onValueChange={switchLanguage}
             />
@@ -268,7 +285,7 @@ export function EditorPanel({
           value={code}
           onChange={(value) => {
             setCode(value);
-            save(draftKey(problemId, mode, lang), value);
+            save(keyOf(lang), value);
           }}
         />
       </div>
@@ -358,7 +375,7 @@ export function EditorPanel({
                     </td>
                     <td className="py-1.5">
                       <span className={`rounded px-1.5 py-0.5 font-medium ${verdictInfo[s.verdict].className}`}>
-                        {isFinal(s.verdict) ? `${s.verdict} ${verdictInfo[s.verdict].label}` : verdictInfo[s.verdict].label}
+                        {verdictText(s.verdict)}
                       </span>
                     </td>
                     <td className="py-1.5 tabular-nums" title={casesLabel(s) ?? undefined}>

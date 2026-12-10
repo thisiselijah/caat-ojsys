@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
-import { getCurrentUser } from "@/lib/auth";
+import { canManageCourse, getCurrentUser } from "@/lib/auth";
+import { allowedHere, enforceExamLock } from "@/lib/exam";
 import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
 import { getAssignmentForViewer } from "@/lib/student";
 import { formatPoints, myGrades } from "@/lib/grades";
@@ -30,12 +31,19 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
     notFound();
   }
 
+  // During an exam: this exam only, and only from where it may be taken (src/lib/exam.ts).
+  const lock = await enforceExamLock(user.id, { assignmentId });
+  const ipBlocked = lock !== null && !allowedHere(lock, assignmentId);
+
   const data = await getAssignmentForViewer(user, courseId, assignmentId);
   if (!data) notFound();
-  const { course, assignment, problems } = data;
+  const { course, assignment } = data;
+  const problems = ipBlocked ? null : data.problems;
   const totalScore = problems?.reduce((sum, p) => sum + p.score, 0) ?? 0;
+  // An exam's scores wait for the staff to release them.
+  const scoresHidden = assignment.resultsHidden && !canManageCourse(user, course.id);
   // The viewer's best result per problem, scored as on the staff's grades page (src/lib/grades.ts).
-  const graded = problems ? await myGrades(user.id, assignment, problems) : null;
+  const graded = problems && !scoresHidden ? await myGrades(user.id, assignment, problems) : null;
   const tried = graded?.tried ?? new Set<number>();
   const earned = (p: { problemId: number }) => graded?.best.get(p.problemId)?.points ?? 0;
   const myTotal = problems?.reduce((sum, p) => sum + earned(p), 0) ?? 0;
@@ -65,7 +73,12 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
       {assignment.description && <Markdown>{assignment.description}</Markdown>}
 
       <section className="flex flex-col gap-3">
-        {problems === null ? (
+        {ipBlocked ? (
+          <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-6 text-center text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            這場考試只能在指定的考場電腦作答。你目前的 IP：<span className="font-mono">{lock?.ip ?? "無法判斷"}</span>
+            。請在考場作答，或告知監考人員。
+          </p>
+        ) : problems === null ? (
           <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
             尚未開始，題目將於 {dateTimeFormat.format(assignment.startsAt)} 開放。
           </p>
@@ -73,7 +86,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
           <>
             <h2 className="font-medium">
               題目 <span className="text-sm font-normal text-zinc-500">（{problems.length} 題，共 {totalScore} 分）</span>
-              {attempted && (
+              {scoresHidden ? (
+                <span className="ml-3 text-sm font-normal text-zinc-500">成績將於公布後顯示</span>
+              ) : attempted && (
                 <span className="ml-3 text-sm font-normal">
                   我的得分 <span className="font-semibold tabular-nums">{formatPoints(myTotal)}</span>／{totalScore}
                 </span>
@@ -105,7 +120,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                           {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
-                          {tried.has(p.problemId) ? (
+                          {scoresHidden ? (
+                            <span className="text-zinc-400">—</span>
+                          ) : tried.has(p.problemId) ? (
                             <span className={p.score > 0 && earned(p) >= p.score ? "font-semibold text-green-700 dark:text-green-400" : ""}>
                               {formatPoints(earned(p))}
                             </span>

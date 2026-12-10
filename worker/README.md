@@ -1,128 +1,15 @@
 # CAAT OJ — 評測 worker（Rust）
 
-把學生的提交送進 [go-judge](../go-judge) 沙箱編譯、執行，比對輸出後把結果寫回資料庫。
-
-```
-瀏覽器 ──提交──▶ Next.js ──INSERT submissions (PENDING)──▶ PostgreSQL
-                                     trigger: NOTIFY submissions │
-                                      worker: LISTEN + SKIP LOCKED ◀┘
-                                                   │  POST /run（編譯一次，逐筆測資執行）
-                                                   ▼
-                                            go-judge（Docker，GCC、Python）
-```
-
-- **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 取出最舊的 `PENDING`，
-  所以可以同時開多個 worker／多台機器。新提交由資料庫 trigger 發 `NOTIFY submissions` 立即喚醒 worker，另有 10 秒輪詢作為保險。
-- **語言**（工具鏈裝在 `go-judge.Dockerfile` 的沙箱映像裡，以 `python:3.12-slim-trixie` 為基底）：
-
-  | 語言 | 編譯／檢查 | 執行 |
-  |---|---|---|
-  | C11 | `gcc -std=gnu11 -O2 -pipe -DONLINE_JUDGE -o main main.c -lm`（GCC 14） | `main` |
-  | C++17 | `g++ -std=gnu++17 -O2 -pipe -DONLINE_JUDGE -o main main.cpp`（GCC 14） | `main` |
-  | Python 3.12 | `python3.12 -m py_compile main.py`（語法錯誤判 CE） | `python3.12 -B main.py` |
-
-  函式題只支援 C++（評測 main 是 C++）；網站送出前就會擋下其他語言。時間與記憶體限制三種語言相同。
-  網站的「測試」（`web/src/lib/sample-test.ts`）用同一套指令，改這裡要一起改。
-- **判定**：每筆測資都會執行（才算得出部分分數）；總結果為「全部 AC 則 AC，否則第一個失敗的結果」，
-  分數 = 通過筆數 ÷ 總筆數 × 100。輸出比對忽略每行行尾空白與檔尾空行。
-
-| 結果 | 意義 |
-|---|---|
-| AC / WA | 通過／答案錯誤 |
-| TLE / MLE / OLE | 超過時間／記憶體／輸出上限（輸出上限 = 正確答案 ×2 + 1 MB） |
-| RE | 執行錯誤（非 0 結束碼、segfault 等） |
-| CE | 編譯錯誤，編譯訊息存在 `submissions.message` |
-| SE | 系統錯誤（題目沒有測資、沙箱重試後仍失敗），不是學生的問題，不給分也不算 0 分 |
-
-沙箱的 `Internal Error`、`File Error` 一律不算學生的結果（不會變成 CE／RE）。
-stderr 和編譯警告超量不影響判定；只有 **stdout** 超量才是 OLE。
-
-## 容錯
-
-| 狀況 | 行為 |
-|---|---|
-| go-judge 停機、卡住、沙箱或 g++ 壞掉 | 不領取新提交；評到一半的放回佇列，**不計次數**，恢復後自動繼續 |
-| 沙箱正常，但這筆提交仍讓評測失敗 | 等 5 秒、20 秒各重試一次；第 3 次失敗判 SE |
-| 評測途中 go-judge 斷線（崩潰、被重啟） | 計一次（否則讓沙箱崩潰的提交會無限重試） |
-| worker 當掉 | 租約 60 秒到期後由其他 worker 接手，計一次 |
-| 評測很久 | 每 10 秒延長租約，不會被重複評測 |
-| 失去租約的 worker | 中止評測，也無法寫回結果（每次領取都有新的 `lease_token`） |
-| SIGTERM／Ctrl+C | 立即把提交放回佇列，不計次數 |
-| worker 內部 task 崩潰 | 整個 process 以錯誤結束，由 Docker 重啟 |
-
-SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生只會看到通用訊息。
-
-學生提交的輸出不會寫回資料庫；`submission_results` 只存每筆的結果、時間、記憶體（驗證例外，見下）。
-
-## 題型
-
-| 題型 | 提交的內容 | 編譯 |
-|---|---|---|
-| `program` | 完整程式 | `main.cpp` |
-| `function` | 只有函式（`solution.cpp`） | 題目的評測 main（`main.cpp`，以 `#include "solution.cpp"` 引入），兩邊都自動引入 bits/stdc++.h 與 `namespace std` |
-
-評測 main **不會以檔案出現在編譯學生程式的沙箱裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `g++ -x c++ -`（go-judge 的 `pipeMapping`），
-所以學生程式在編譯時能讓編譯器讀的東西（`#include`、`__has_include`、`asm(".incbin")`、`/dev/stdin`）都找不到它。
-這次編譯不加 `-pipe`，讓持有評測 main 的 cc1plus 在組譯器開始前就結束。編譯成功後，評測 main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
-
-函式題編譯失敗時，g++ 的訊息會引用評測 main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
-
-- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有評測 main）。
-- 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式簽名、不要自己寫 main。
-- 單獨成功、題目還沒驗證過：SE（可能是評測 main 的錯），不扣分。
-
-> 題目頁的「測試」不經過 worker（`web/src/lib/sample-test.ts`，只比對範例、不看時間），但編譯參數與輸出比對要和這裡一致：
-> 改 `src/judge.rs` 的這兩部分時請一起改，`e2e/test-run.test.mjs` 會比對兩邊。
-
-## 參考解驗證
-
-題目工作台的「執行驗證」就是一筆 `submissions`（`check_revision` 不是 NULL），和學生走同一個佇列、編譯方式與限制：
-
-- 函式題會先確認「學生起始碼」能和評測 main 一起編譯。
-- 沒有答案的測資也會跑：`verdict` 為 NULL，完整輸出存在 `actual_output`，讓助教確認後填成答案
-  （每次最多共 32 MB）。評測學生時會跳過這些測資。
-- 沒過的測資會留下輸出開頭與 stderr。這些欄位只有工作台會讀。
-- `problems.judge_revision` 由 trigger 維護：題型、程式、限制、測資一改就加一，舊的驗證隨即失效。
-
-## 執行
+從 PostgreSQL 的 `submissions` 表取出提交，在 [go-judge](https://github.com/criyle/go-judge) 沙箱裡編譯、執行、比對輸出，再把結果寫回。
 
 ```bash
-# repo 根目錄：PostgreSQL、Mailpit、go-judge、worker（皆會自動重啟）
-docker compose up -d --build
+docker compose up -d --build worker   # repo 根目錄
 docker compose logs -f worker
+
+# 直接用 cargo 開發（先停掉容器裡的 worker）
+docker compose stop worker
+cp .env.example .env && cargo run
+cargo test && cargo clippy --all-targets
 ```
 
-開發 worker 時改用 cargo（需要 macOS 或 Linux）：
-
-```bash
-docker compose stop worker   # 否則容器裡的 worker 也會搶著評測
-cd worker
-cp .env.example .env
-cargo run
-```
-
-| 環境變數 | 預設 | 說明 |
-|---|---|---|
-| `DATABASE_URL` | （必填） | 與網站同一個資料庫；compose 中可用 `WORKER_DATABASE_URL` 覆蓋 |
-| `GO_JUDGE_URL` | `http://localhost:5050`（compose：`http://go-judge:5050`） | 後台「系統設定」的 go-judge 網址會覆蓋它 |
-| `WORKER_CONCURRENCY` | `2` | 同時評測幾份提交；所有 worker 合計不要超過 go-judge 主機的 CPU 數 |
-| `RUST_LOG` | `info` | 日誌等級 |
-
-> 用 compose 跑 worker 時，後台的 go-judge 網址請留空或填 `http://go-judge:5050`。
-> 容器裡的 `localhost` 是 worker 自己，填了會讓所有提交停在等待評測。
-
-## 維護
-
-資料表結構由網站（`web/`，Drizzle migration）管理；worker 只讀寫 `submissions`、`submission_results`，
-並讀取 `problems`、`testcases`、`system_settings`。**SQL 在執行時才檢查**，所以改 schema、
-升級 go-judge／g++／套件之後都要跑：
-
-```bash
-cd worker && cargo test && cargo clippy --all-targets
-cd ../web && npm run test:e2e   # 約 8 分鐘；需要 Docker、運作中的 go-judge、npm install、cargo
-```
-
-端到端測試（`../e2e/`）使用拋棄式的 PostgreSQL 和暫存目錄，不會碰開發資料庫，也不影響執行中的 `next dev`。
-`E2E_GO_JUDGE_URL` 可指定要測的 go-judge。
-
-升級時先 `npm run db:migrate`，再重建 worker。重新評測只要把 `verdict` 設回 `PENDING`。
+語言與編譯指令、判定規則、容錯、函式題、環境變數：見 [`docs/dev/worker.md`](../docs/dev/worker.md)。

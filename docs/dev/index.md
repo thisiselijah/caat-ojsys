@@ -1,0 +1,44 @@
+# 開發環境
+
+## 網站
+
+```bash
+npm install
+# 先建立 .env.local，內容見下方「環境變數」
+npm run dev                  # 開發模式 http://localhost:3000
+npm run lint                 # ESLint
+npm run build                # 正式建置
+npm run start                # 執行正式建置結果
+```
+
+技術棧：Next.js 16（App Router + Turbopack）、React 19、TypeScript、Tailwind CSS v4、PostgreSQL + Drizzle ORM。
+
+## 環境變數
+
+**環境變數**：放在 `web/.env.local`（已被 git 忽略）。
+
+```bash
+DATABASE_URL=postgres://oj:oj@localhost:5432/oj
+GO_JUDGE_URL=http://localhost:5050
+SESSION_SECRET=...              # 登入 cookie 的簽章金鑰，用 `openssl rand -base64 32` 產生
+APP_URL=http://localhost:3000   # 信件中連結的網址前綴（正式環境填對外網址）
+SMTP_URL=smtp://localhost:1025  # 寄信伺服器；開發時指向 Mailpit
+MAIL_FROM="CAAT OJ <no-reply@caat-oj.local>"
+STUDENT_EMAIL_DOMAIN=...        # 學校信箱網域，驗證信寄往 <學號>@<網域>
+NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到瀏覽器
+```
+
+> `DATABASE_URL`、`SESSION_SECRET` 絕對不要加 `NEXT_PUBLIC_` 前綴。
+
+**系統設定頁**（`/dashboard/settings`，僅教師）可以覆寫下列環境變數，存在 `system_settings` 表；欄位留空即改回使用環境變數：
+
+| 設定 | 對應環境變數 |
+| --- | --- |
+| 網站網址 | `APP_URL` |
+| 學校信箱網域 | `STUDENT_EMAIL_DOMAIN` |
+| SMTP 主機／連接埠／TLS／帳號／密碼 | `SMTP_URL`（拆成各欄位） |
+| 寄件者 | `MAIL_FROM` |
+| go-judge 網址 | `GO_JUDGE_URL` |
+
+程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。它每次都查 DB、刻意不快取（見 [Next.js 快速複習的「快取」](./nextjs#cache)）。
+`DATABASE_URL`、`SESSION_SECRET` 刻意不開放在網頁修改：前者是讀設定本身的前提，後者外流就能偽造任何人的登入。

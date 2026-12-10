@@ -5,7 +5,6 @@ import { getCurrentUser, isStaff } from "@/lib/auth";
 import { getVisibleProblem } from "@/lib/problems";
 import { getSubmitTargets } from "@/lib/submissions";
 import { ProblemStatement } from "@/components/problem-statement";
-import { studentTemplate } from "@/lib/problem-templates";
 import { UsageList } from "../usage-list";
 import { Split } from "@/components/split";
 import { CodeEditor } from "./code-editor";
@@ -105,8 +104,9 @@ async function Problem({
               owner={user.account}
               problemId={problem.id}
               mode={problem.mode}
+              problemLanguages={problem.languages}
               sampleCount={problem.samples.length}
-              template={studentTemplate(problem.mode, problem.starterCode)}
+              starters={Object.fromEntries(problem.starters.map((s) => [s.language, s.code]))}
               targets={targets}
               practice={practice}
               defaultAssignmentId={Number.isInteger(a) ? a : null}

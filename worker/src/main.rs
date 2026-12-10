@@ -294,7 +294,7 @@ async fn handle(worker: &Worker, job: &db::Job, stop: &mut watch::Receiver<bool>
 async fn process(worker: &Worker, job: &db::Job) -> Ended {
     let mut base = String::new(); // stays empty if the database failed first
     let result: Result<Option<db::Outcome>> = async {
-        let Some(problem) = db::problem(&worker.pool, job.problem_id).await? else {
+        let Some(problem) = db::problem(&worker.pool, job.problem_id, &job.language).await? else {
             return Ok(None);
         };
         let cases = db::testcases(&worker.pool, job.problem_id, job.is_check).await?;

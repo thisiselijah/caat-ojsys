@@ -1,6 +1,6 @@
 # 系統概覽
 
-CAAT OJ 是 CAAT Lab 的線上評測系統，支援 C11、C++17 與 Python 3.12（函式題只支援 C++）。
+CAAT OJ 是 CAAT Lab 的線上評測系統，支援 C11、C++17 與 Python 3.12（函式題可以只開放其中幾種）。
 
 ## 組成
 

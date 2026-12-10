@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import type { ProblemMode } from "@/db/schema";
 import { Markdown } from "@/components/markdown";
+import { getLanguage, type LanguageId } from "@/lib/languages";
+import { functionLanguages } from "@/lib/problem-templates";
 
 /**
  * The left pane of a problem as students get it. Used by the problem page and
@@ -17,7 +19,8 @@ export function ProblemStatement({
     timeLimitMs: number | string;
     memoryLimitMb: number | string;
     mode: ProblemMode;
-    starterCode: string | null;
+    /** Function problems: what students start from, per language. */
+    starters: { language: LanguageId; code: string }[];
     samples: { id: number; input: string; output: string }[];
   };
   meta?: ReactNode;
@@ -46,15 +49,26 @@ export function ProblemStatement({
         <p className="text-zinc-500">（此題尚未填寫敘述）</p>
       )}
 
-      {problem.mode === "function" && problem.starterCode && (
+      {problem.mode === "function" && problem.starters.length > 0 && (
         <section className="flex flex-col gap-2">
           <h2 className="font-medium">函式簽名</h2>
           <p className="text-xs text-zinc-500">
-            這是函式題：只要完成下面的函式，不要寫 main()、不用讀取輸入或印出答案，也不要改函式簽名。已引入 bits/stdc++.h 與 namespace std。
+            這是函式題：只要完成下面的函式，不要寫 main()、不用讀取輸入或印出答案，也不要改函式簽名。
           </p>
-          <pre className="overflow-x-auto rounded-md bg-zinc-100 p-3 font-mono text-xs whitespace-pre dark:bg-zinc-900">
-            {problem.starterCode}
-          </pre>
+          {problem.starters.map((s) => (
+            <div key={s.language} className="flex flex-col gap-1">
+              {/* Only Python's note is about files: the C ones say what is already included. */}
+              <p className="text-xs">
+                <span className="font-medium">{getLanguage(s.language).label}</span>
+                {s.language !== "python" && (
+                  <span className="text-zinc-500">　{functionLanguages[s.language].prelude}</span>
+                )}
+              </p>
+              <pre className="overflow-x-auto rounded-md bg-zinc-100 p-3 font-mono text-xs whitespace-pre dark:bg-zinc-900">
+                {s.code}
+              </pre>
+            </div>
+          ))}
         </section>
       )}
 

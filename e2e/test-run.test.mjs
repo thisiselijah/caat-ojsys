@@ -13,6 +13,12 @@ const ADD = main("std::cout<<a+b<<'\\n';");
 const DRIVER = '#include "solution.cpp"\n// DRIVER_SECRET\nint main(){int a,b;cin>>a>>b;cout<<Solution().add(a,b);}\n';
 const solution = (body, top = "") => `${top}class Solution{public:int add(int a,int b){${body}}};\n`;
 const SOLUTION = solution("return a+b;");
+// The same function problem in C and in Python: a driver of their own each.
+const C_DRIVER = '#include "solution.c"\n// DRIVER_SECRET\nint main(void){int a,b;scanf("%d %d",&a,&b);printf("%d",add(a,b));return 0;}\n';
+const C_SOLUTION = "int add(int a,int b){return a+b;}\n";
+const PY_DRIVER = "from solution import *\n# DRIVER_SECRET\na, b = map(int, input().split())\nprint(add(a, b))\n";
+const PY_SOLUTION = "def add(a, b):\n    return a + b\n";
+const DRIVERS = { cpp: [DRIVER, solution("return 0;")], c: [C_DRIVER, "int add(int a,int b){return 0;}\n"], python: [PY_DRIVER, "def add(a, b):\n    return 0\n"] };
 const SAMPLES = [["1 2\n", "3\n"], ["40 2\n", "42\n"]];
 const AS_SUBMITTED = { AC: "pass", WA: "wrong", RE: "error", MLE: "memory", OLE: "output" };
 
@@ -47,19 +53,23 @@ async function user(identity = "student") {
 }
 
 /** A problem in an assignment. `hidden` cases are in it, and never in a test. */
-async function problem({ mode = "program", samples = SAMPLES, hidden = [], verified = false, from = "-1 hour", to = "1 day" } = {}) {
+async function problem({ mode = "program", samples = SAMPLES, hidden = [], verified = false, from = "-1 hour", to = "1 day", languages = ["cpp", "c", "python"] } = {}) {
   const fn = mode === "function";
-  const p = await id(
-    "insert into problems (title, mode, driver_code, starter_code, time_limit_ms, memory_limit_kb) values ('p', $1, $2, $3, 1000, 65536)",
-    [mode, fn ? DRIVER : null, fn ? solution("return 0;") : null],
-  );
+  const p = await id("insert into problems (title, mode, time_limit_ms, memory_limit_kb) values ('p', $1, 1000, 65536)", [mode]);
+  for (const language of fn ? languages : []) {
+    const [driver, starter] = DRIVERS[language];
+    await db.rows("insert into problem_languages (problem_id, language, starter_code, driver_code) values ($1, $2, $3, $4)", [p, language, starter, driver]);
+  }
   for (const [i, [input, output, sample]] of [...samples.map((c) => [...c, true]), ...hidden.map((c) => [...c, false])].entries()) {
     await db.rows("insert into testcases (problem_id, position, input, output, is_sample) values ($1, $2, $3, $4, $5)", [p, i + 1, input, output, sample]);
   }
   if (verified) {
     const author = await user("teacher");
     const { r } = await db.one("select judge_revision r from problems where id = $1", [p]);
-    await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, score, judged_at) values ($1, $2, 'cpp', 'x', $3, 'AC', 100, now())", [author.id, p, r]);
+    // Each language's reference passed.
+    for (const language of fn ? languages : ["cpp"]) {
+      await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, score, judged_at) values ($1, $2, $4, 'x', $3, 'AC', 100, now())", [author.id, p, r, language]);
+    }
   }
   const course = await id("insert into courses (name_zh, name_en, year, semester) values ('c', 'C', 115, 1)");
   const assignment = await id("insert into assignments (course_id, title, starts_at, ends_at) values ($1, 'hw', now() + $2::interval, now() + $3::interval)", [course, from, to]);
@@ -115,6 +125,15 @@ describe("the same answer as submitting", () => {
     "function: doesn't compile alone": [solution("return nope;"), "function"],
     "function: another signature, verified problem": ["class Solution{public:int sum(int a,int b){return a+b;}};\n", "function", true],
     "function: its own main, verified problem": [`${SOLUTION}int main(){}\n`, "function", true],
+    "C function: right": [C_SOLUTION, "function", false, "c"],
+    "C function: wrong": ["int add(int a,int b){return a*b;}\n", "function", false, "c"],
+    "C function: doesn't compile alone": ["int add(int a,int b){return nope;}\n", "function", false, "c"],
+    "C function: another signature, verified problem": ["int sum(int a,int b){return a+b;}\n", "function", true, "c"],
+    "C function: C, not C++": ["int add(int a,int b){std::cout<<a;return a+b;}\n", "function", false, "c"],
+    "Python function: right": [PY_SOLUTION, "function", false, "python"],
+    "Python function: wrong": ["def add(a, b):\n    return a * b\n", "function", false, "python"],
+    "Python function: a syntax error is a compile error": ["def add(a, b):\n    return a +\n", "function", false, "python"],
+    "Python function: another name is a runtime error": ["def total(a, b):\n    return a + b\n", "function", true, "python"],
     "C: right": ["#include <stdio.h>\nint main(void){long long a,b;scanf(\"%lld %lld\",&a,&b);printf(\"%lld\\n\",a+b);return 0;}\n", "program", false, "c"],
     "C: the math library is linked": ["#include <math.h>\n#include <stdio.h>\nint main(void){double a,b;scanf(\"%lf %lf\",&a,&b);printf(\"%.0f\\n\",sqrt((a+b)*(a+b)));return 0;}\n", "program", false, "c"],
     "C: C11, not C++": ["#include <stdio.h>\nint main(void){int a,b;std::cin>>a>>b;}\n", "program", false, "c"],
@@ -128,6 +147,15 @@ describe("the same answer as submitting", () => {
 
   // Beyond agreeing: what each language's cases must come out as when submitted.
   const EXPECTED = {
+    "C function: right": "AC",
+    "C function: wrong": "WA",
+    "C function: doesn't compile alone": "CE",
+    "C function: another signature, verified problem": "CE",
+    "C function: C, not C++": "CE",
+    "Python function: right": "AC",
+    "Python function: wrong": "WA",
+    "Python function: a syntax error is a compile error": "CE",
+    "Python function: another name is a runtime error": "RE",
     "C++17": "AC",
     "C++20 is not C++17": "CE",
     "C: right": "AC",
@@ -148,17 +176,36 @@ describe("the same answer as submitting", () => {
       assert.equal(status, 200, JSON.stringify(json));
       const real = await submitted(p, code, language);
       if (EXPECTED[name]) assert.equal(real.verdict, EXPECTED[name], real.message ?? "");
+      // No message, from either, quotes the hidden driver.
+      assert.doesNotMatch(JSON.stringify(json) + (real.message ?? ""), /DRIVER_SECRET/);
       if (real.verdict === "CE") assert.deepEqual(json, { status: "compile_error", message: real.message });
       else assert.deepEqual(json, { status: "done", samples: real.samples });
     });
   }
 
-  test("function problems take C++ only", async () => {
-    const p = await problem({ mode: "function", verified: true });
+  test("function problems take the languages they have a driver in", async () => {
+    const p = await problem({ mode: "function", verified: true, languages: ["cpp"] });
     for (const language of ["c", "python"]) {
       const { status, json } = await run(p, "print(1)\n", p.student, language);
-      assert.deepEqual([status, json], [400, { error: "函式題只能用 C++" }], language);
+      assert.deepEqual([status, json], [400, { error: "這題只能用 C++17" }], language);
     }
+    // A language taken out after the code was sent: nobody's fault.
+    const s = await id("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'python', 'x')", [p.student.id, p.id, p.assignment]);
+    const judged = await until("submission", async () => {
+      const r = await db.one("select verdict, message from submissions where id = $1", [s]);
+      return !["PENDING", "JUDGING"].includes(r.verdict) && r;
+    }, 60_000);
+    assert.deepEqual([judged.verdict, judged.message], ["SE", "此題不支援 Python 3.12"]);
+  });
+
+  test("function: one language verified says nothing of another", async () => {
+    const p = await problem({ mode: "function", languages: ["cpp", "c"] });
+    const { r } = await db.one("select judge_revision r from problems where id = $1", [p.id]);
+    await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, score, judged_at) values ($1, $2, 'cpp', 'x', $3, 'AC', 100, now())", [p.student.id, p.id, r]);
+    const code = "int sum(int a,int b){return a+b;}\n";
+    const { json } = await run(p, code, p.student, "c");
+    const real = await submitted(p, code, "c");
+    assert.deepEqual([json.status, real.verdict], ["unavailable", "SE"]);
   });
 
   test("function: not verified yet is nobody's fault", async () => {

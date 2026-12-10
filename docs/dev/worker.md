@@ -21,7 +21,8 @@
   | C++17 | `g++ -std=gnu++17 -O2 -pipe -DONLINE_JUDGE -o main main.cpp`（GCC 14） | `main` |
   | Python 3.12 | `python3.12 -m py_compile main.py`（語法錯誤判 CE） | `python3.12 -B main.py` |
 
-  函式題只支援 C++（評測 main 是 C++）；網站送出前就會擋下其他語言。時間與記憶體限制三種語言相同。
+  函式題只能用該題有 Judge main 的語言（`problem_languages`）；網站送出前就會擋下其他語言，
+  語言在送出後才被移除時判 SE「此題不支援…」。時間與記憶體限制三種語言相同。
   網站的「測試」（`web/src/lib/sample-test.ts`）用同一套指令，改這裡要一起改。
 - **判定**：每筆測資都會執行（才算得出部分分數）；總結果為「全部 AC 則 AC，否則第一個失敗的結果」，
   分數 = 通過筆數 ÷ 總筆數 × 100。輸出比對忽略每行行尾空白與檔尾空行。
@@ -58,14 +59,21 @@ SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生�
 
 | 題型 | 提交的內容 | 編譯 |
 |---|---|---|
-| `program` | 完整程式 | `main.cpp` |
-| `function` | 只有函式（`solution.cpp`） | 題目的評測 main（`main.cpp`，以 `#include "solution.cpp"` 引入），兩邊都自動引入 bits/stdc++.h 與 `namespace std` |
+| `program` | 完整程式 | `main.c`／`main.cpp`／`main.py` |
+| `function`（C++） | 只有函式（`solution.cpp`） | 該語言的 Judge main（`main.cpp`，以 `#include "solution.cpp"` 引入），兩邊都自動引入 bits/stdc++.h 與 `namespace std` |
+| `function`（C） | 只有函式（`solution.c`） | `main.c`，以 `#include "solution.c"` 引入，自動引入 stdio.h、stdlib.h、string.h、math.h、stdbool.h、stdint.h、limits.h、ctype.h；連結 `-lm` |
+| `function`（Python） | 只有函式（`solution.py`） | 只對 `solution.py` 做語法檢查；執行 `python3.12 -B main.py`，Judge main 以 `from solution import *` 引入 |
 
-評測 main **不會以檔案出現在編譯學生程式的沙箱裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `g++ -x c++ -`（go-judge 的 `pipeMapping`），
+每種語言的 Judge main 存在 `problem_languages`，worker 取提交語言的那一列；該語言的參考解在目前版本通過驗證，才算「已驗證」。
+
+C／C++ 的 Judge main **不會以檔案出現在編譯學生程式的沙箱裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `gcc -x c -`／`g++ -x c++ -`（go-judge 的 `pipeMapping`），
 所以學生程式在編譯時能讓編譯器讀的東西（`#include`、`__has_include`、`asm(".incbin")`、`/dev/stdin`）都找不到它。
-這次編譯不加 `-pipe`，讓持有評測 main 的 cc1plus 在組譯器開始前就結束。編譯成功後，評測 main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
+這次編譯不加 `-pipe`，讓持有Judge main 的 cc1／cc1plus 在組譯器開始前就結束。編譯成功後，Judge main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
 
-函式題編譯失敗時，g++ 的訊息會引用評測 main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
+Python 沒有編譯期可以擋：Judge main（main.py）執行時必須和 solution.py 在同一個資料夾，學生程式讀得到它（和 C／C++ 的常數一樣，所以 Judge main 不要放答案）。
+語法檢查只看 solution.py，訊息不會引用 Judge main；函式名稱或簽名不對會在執行時出錯，判 RE。
+
+C／C++ 函式題編譯失敗時，編譯器的訊息會引用Judge main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
 
 - 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有Judge main）。
 - 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式簽名、不要自己寫 main。
@@ -78,11 +86,11 @@ SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生�
 
 題目工作台的「執行驗證」就是一筆 `submissions`（`check_revision` 不是 NULL），和學生走同一個佇列、編譯方式與限制：
 
-- 函式題會先確認「學生起始碼」能和評測 main 一起編譯。
+- 函式題每種語言各一筆驗證（`submissions.language`），各自先確認該語言的「學生起始碼」能和Judge main 一起編譯（Python：兩個檔案都做語法檢查）。
 - 沒有答案的測資也會跑：`verdict` 為 NULL，完整輸出存在 `actual_output`，讓助教確認後填成答案
   （每次最多共 32 MB）。評測學生時會跳過這些測資。
 - 沒過的測資會留下輸出開頭與 stderr。這些欄位只有工作台會讀。
-- `problems.judge_revision` 由 trigger 維護：題型、程式、限制、測資一改就加一，舊的驗證隨即失效。
+- `problems.judge_revision` 由 trigger 維護：題型、程式、限制、測資、函式題的語言（新增、移除或改程式）一改就加一，舊的驗證隨即失效。
 
 ## 執行
 

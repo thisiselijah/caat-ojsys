@@ -4,7 +4,6 @@
 // The toolchains live in the sandbox image (worker/go-judge.Dockerfile); how each
 // is compiled and run is in worker/src/judge.rs and, for 測試, src/lib/sample-test.ts.
 // The DB enum also has `java`, not offered.
-import type { ProblemMode } from "@/db/schema";
 
 export const languages = [
   {
@@ -56,16 +55,6 @@ export const DEFAULT_LANGUAGE: LanguageId = "cpp";
 
 export function isLanguageId(value: unknown): value is LanguageId {
   return languages.some((l) => l.id === value);
-}
-
-/** Function problems link the solution into a C++ driver: C++ only. */
-export function languagesFor(mode: ProblemMode) {
-  return mode === "function" ? languages.filter((l) => l.id === "cpp") : languages;
-}
-
-/** Why `lang` can't be used for a problem of this kind, or null. */
-export function languageRefusal(mode: ProblemMode, lang: LanguageId): string | null {
-  return languagesFor(mode).some((l) => l.id === lang) ? null : "函式題只能用 C++";
 }
 
 /** Display name for any stored language value (the DB enum is wider than what we accept). */

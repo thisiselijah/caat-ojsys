@@ -176,6 +176,13 @@
       "when": 1796926349726,
       "tag": "0024_assignment_languages",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796927063835,
+      "tag": "0025_function_languages",
+      "breakpoints": true
     }
   ]
 }

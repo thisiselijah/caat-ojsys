@@ -408,6 +408,51 @@ describe("the languages of an assignment", () => {
     await assert.rejects(db.rows("update assignments set languages = '{}' where id = $1", [f.assignment]), /assignments_languages_check/);
     await assert.rejects(db.rows("update assignments set languages = '{java}' where id = $1", [f.assignment]), /assignments_languages_check/);
   });
+
+  test("a function problem keeps C++ in its assignment, both ways round", async () => {
+    const f = await fixture();
+    const fn = await id("insert into problems (title, mode) values ('函式', 'function')");
+    await db.rows("insert into problem_languages (problem_id, language, starter_code, driver_code) values ($1, 'cpp', 'int f();', 'int main(){}')", [fn]);
+    const url = `${f.url}/${f.assignment}`;
+    const edit = async (languages) => {
+      const a = await db.one("select * from assignments where id = $1", [f.assignment]);
+      const fields = { kind: a.kind, title: a.title, description: a.description, startsAt: "2026-01-01T09:00", endsAt: "2036-01-01T09:00", version: a.updated_at.toISOString() };
+      return (await act(teacher.cookie, url, "updateAssignment", [f.course, f.assignment, undefined, withLanguages(fields, languages)])).value;
+    };
+    // Whole programs only: any one language will do.
+    assert.equal((await edit(["c"])).status, "success");
+    assert.equal((await db.one("select languages from assignments where id = $1", [f.assignment])).languages, "{c}");
+
+    const add = await act(teacher.cookie, url, "addAssignmentProblem", [f.assignment, undefined, form({ problemId: String(fn), score: "10" })]);
+    assert.equal(add.value.status, "error");
+    assert.match(add.value.message, /這題只能用 C\+\+17，這份作業開放的是 C11/);
+    assert.match(await page(teacher.cookie, url), /只能用 C\+\+17，本作業沒開放/, "said in the picker");
+
+    assert.equal((await edit(["c", "cpp"])).status, "success");
+    assert.equal((await act(teacher.cookie, url, "addAssignmentProblem", [f.assignment, undefined, form({ problemId: String(fn), score: "10" })])).value.status, "success");
+    const refused = await edit(["c"]);
+    assert.equal(refused.field, "languages");
+    assert.match(refused.message, /#\d+「函式」只能用 C\+\+17/);
+    assert.equal((await db.one("select languages from assignments where id = $1", [f.assignment])).languages, "{cpp,c}", "unchanged");
+
+    // A form without the field leaves the languages as they are.
+    const a = await db.one("select * from assignments where id = $1", [f.assignment]);
+    assert.equal((await act(teacher.cookie, url, "updateAssignment", [f.course, f.assignment, undefined, form({ kind: a.kind, title: "renamed", description: "", startsAt: "2026-01-01T09:00", endsAt: "2036-01-01T09:00", version: a.updated_at.toISOString() })])).value.status, "success");
+    assert.equal((await db.one("select languages from assignments where id = $1", [f.assignment])).languages, "{cpp,c}");
+
+    // Students see them, and which problem takes fewer.
+    const student = await page(f.student.cookie, `/courses/${f.course}/assignments/${f.assignment}`);
+    assert.match(student, /語言：<span[^>]*>C\+\+17、C11<\/span>/);
+    assert.match(student, /函式<\/a><span[^>]*>只能用 C\+\+17<\/span>/);
+  });
+
+  test("a problem made a function problem after being added is flagged", async () => {
+    const f = await fixture();
+    await db.rows("update assignments set languages = '{python}' where id = $1", [f.assignment]);
+    await db.rows("update problems set mode = 'function' where id = $1", [f.problem]);
+    await db.rows("insert into problem_languages (problem_id, language, starter_code, driver_code) values ($1, 'cpp', 'x', 'y')", [f.problem]);
+    assert.match(await page(teacher.cookie, `${f.url}/${f.assignment}`), /只能用 C\+\+17，不在本作業的可用語言中：學生無法提交/);
+  });
 });
 
 describe("accounts and passwords", () => {

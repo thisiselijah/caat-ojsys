@@ -23,7 +23,21 @@ const toolchains: Record<LanguageId, { source: string; program: string; build: s
 };
 const SEC = 1e9;
 const MB = 1 << 20;
-const PRELUDE = "#include <bits/stdc++.h>\nusing namespace std;\n";
+/** Function problems: force-included, so that neither side needs headers. */
+const PRELUDES = {
+  cpp: "#include <bits/stdc++.h>\nusing namespace std;\n",
+  c: ["stdio", "stdlib", "string", "math", "stdbool", "stdint", "limits", "ctype"].map((h) => `#include <${h}.h>\n`).join(""),
+};
+
+/**
+ * Function problems, per language: the student's file, the driver's file and how to
+ * build them together. C and C++ get the driver through stdin (`feeder`); Python can't
+ * compile ahead, so its driver is main.py next to solution.py when it runs.
+ */
+const linked = {
+  c: { solution: "solution.c", driver: "main.c", cc: ["/usr/bin/gcc", "-std=gnu11"], x: "c", libs: ["-lm"] },
+  cpp: { solution: "solution.cpp", driver: "main.cpp", cc: ["/usr/bin/g++", "-std=gnu++17"], x: "c++", libs: [] },
+} as const;
 const MESSAGE_MAX_CHARS = 8000;
 // Not the problem's time limit: only what ends a program that never would. As long as
 // the longest time limit a problem can have (dashboard/problems/constants.ts).
@@ -44,22 +58,27 @@ export type TestProblem = {
   samples: { input: string; output: string }[];
 };
 
-/** `language`: C++ for function problems (the route refuses anything else). */
+/** `language`: for a function problem, one it has a driver in (the route checks). */
 export async function testOnSamples(base: string, language: LanguageId, code: string, problem: TestProblem): Promise<TestResult> {
   const { driver } = problem;
-  const tool = toolchains[driver === null ? language : "cpp"];
   const compiled =
     driver === null
       ? await runCommand(base, program(language, code))
-      : await runPiped(base, feeder(driver), compiler(code, { withDriver: true, output: true }));
-  const exe = compiled.fileIds?.[tool.program];
+      : language === "python"
+        ? await runCommand(base, pythonWithDriver(code, driver))
+        : await runPiped(base, feeder(language, driver), compiler(language, code, { withDriver: true, output: true }));
+  // What the build leaves for running, by name: all of it, or nothing.
+  const run = driver !== null && language === "python" ? ["main.py", "solution.py"] : [toolchains[language].program];
+  const ids = run.map((name) => compiled.fileIds?.[name]);
+  const exe = ids.every((id) => id !== undefined) ? Object.fromEntries(run.map((name, i) => [name, ids[i]!])) : null;
   try {
     if (!exe || !exitedOk(compiled)) {
       if (!isProgramFailure(compiled)) throw new Error(`compiling a test: ${compiled.status} ${compiled.error ?? ""}`);
-      if (driver === null) return { status: "compile_error", message: compilerMessage(compiled) };
+      // Python's check never sees the driver: its message is the student's own.
+      if (driver === null || language === "python") return { status: "compile_error", message: compilerMessage(compiled) };
 
       // That output quotes the driver: show what the student's code gives on its own.
-      const alone = await runCommand(base, compiler(code, { withDriver: false, output: false }));
+      const alone = await runCommand(base, compiler(language, code, { withDriver: false, output: false }));
       if (!exitedOk(alone)) {
         if (!isProgramFailure(alone)) throw new Error(`compiling a test alone: ${alone.status} ${alone.error ?? ""}`);
         return { status: "compile_error", message: compilerMessage(alone) };
@@ -68,9 +87,9 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
         ? { status: "compile_error", message: MISMATCH }
         : { status: "unavailable", message: UNVERIFIED };
     }
-    return { status: "done", samples: await runSamples(base, tool, exe, problem) };
+    return { status: "done", samples: await runSamples(base, toolchains[language].run, exe, problem) };
   } finally {
-    if (exe) await deleteCachedFile(base, exe);
+    for (const id of ids) if (id) await deleteCachedFile(base, id);
   }
 }
 
@@ -97,23 +116,38 @@ const buildLimits = {
 } satisfies Partial<Cmd>;
 
 /**
- * Function problems: C++ with the prelude. `withDriver`: the driver comes from
- * `feeder` through stdin and includes solution.cpp; without -pipe, so cc1plus
+ * Function problems in C or C++, with the prelude. `withDriver`: the driver comes from
+ * `feeder` through stdin and includes the solution; without -pipe, so cc1/cc1plus
  * (holding the driver) is gone before the assembler runs the solution's `.incbin`s.
  */
-function compiler(solution: string, { withDriver, output }: { withDriver: boolean; output: boolean }): Cmd {
-  const args = ["/usr/bin/g++", "-std=gnu++17", ...(withDriver ? DRIVER_GCC_FLAGS : GCC_FLAGS), "-include", "prelude.h"];
+function compiler(language: "c" | "cpp", solution: string, { withDriver, output }: { withDriver: boolean; output: boolean }): Cmd {
+  const l = linked[language];
+  const args: string[] = [...l.cc, ...(withDriver ? DRIVER_GCC_FLAGS : GCC_FLAGS), "-include", "prelude.h"];
   if (output) args.push("-o", "main");
   else args.push("-fsyntax-only");
-  args.push(...(withDriver ? ["-x", "c++", "-"] : ["solution.cpp"]));
+  args.push(...(withDriver ? ["-x", l.x, "-"] : [l.solution]));
+  if (output) args.push(...l.libs);
 
   const [, stdout, stderr] = buildLimits.files;
   return {
     ...buildLimits,
     files: [withDriver ? null : { content: "" }, stdout, stderr],
     args,
-    copyIn: { "solution.cpp": { content: solution }, "prelude.h": { content: PRELUDE } },
+    copyIn: { [l.solution]: { content: solution }, "prelude.h": { content: PRELUDES[language] } },
     copyOutCached: output ? ["main"] : [],
+  };
+}
+
+/**
+ * Python function problems: the syntax check sees only the student's file, so its
+ * message never quotes the driver; the driver is only kept, to run next to it.
+ */
+function pythonWithDriver(solution: string, driver: string): Cmd {
+  return {
+    ...buildLimits,
+    args: [PYTHON, "-m", "py_compile", "solution.py"],
+    copyIn: { "solution.py": { content: solution }, "main.py": { content: driver } },
+    copyOutCached: ["main.py", "solution.py"],
   };
 }
 
@@ -121,9 +155,10 @@ function compiler(solution: string, { withDriver, output }: { withDriver: boolea
  * The driver, piped into the compiler by `cat` in a sandbox of its own: the solution
  * compiles where there is no driver file to #include or .incbin (feeder in the worker).
  */
-function feeder(driver: string): Cmd {
+function feeder(language: "c" | "cpp", driver: string): Cmd {
+  const file = linked[language].driver;
   return {
-    args: ["/bin/cat", "main.cpp"],
+    args: ["/bin/cat", file],
     env: [ENV],
     files: [{ content: "" }, null, { name: "stderr", max: 4096, pipe: true }],
     cpuLimit: 5 * SEC,
@@ -131,7 +166,7 @@ function feeder(driver: string): Cmd {
     memoryLimit: 64 * MB,
     stackLimit: 8 * MB,
     procLimit: 1,
-    copyIn: { "main.cpp": { content: `#line 1 "main.cpp"\n${driver}` } },
+    copyIn: { [file]: { content: `#line 1 "${file}"\n${driver}` } },
     copyOut: [],
     copyOutCached: [],
   };
@@ -145,12 +180,8 @@ function compilerMessage(r: RunResult): string {
   return out.length > MESSAGE_MAX_CHARS ? `${out.slice(0, MESSAGE_MAX_CHARS)}\n…（已截斷）` : out;
 }
 
-async function runSamples(
-  base: string,
-  tool: (typeof toolchains)[LanguageId],
-  exe: string,
-  problem: TestProblem,
-): Promise<SampleVerdict[]> {
+/** `files`: what the build left, by name (go-judge file ids). */
+async function runSamples(base: string, args: string[], files: Record<string, string>, problem: TestProblem): Promise<SampleVerdict[]> {
   const memory = problem.memoryLimitKb * 1024;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   const verdicts: SampleVerdict[] = [];
@@ -162,7 +193,7 @@ async function runSamples(
       continue;
     }
     const r = await runCommand(base, {
-      args: tool.run,
+      args,
       env: [ENV],
       files: [
         { content: sample.input },
@@ -174,7 +205,7 @@ async function runSamples(
       memoryLimit: memory,
       stackLimit: memory,
       procLimit: 1,
-      copyIn: { [tool.program]: { fileId: exe } },
+      copyIn: Object.fromEntries(Object.entries(files).map(([name, fileId]) => [name, { fileId }])),
       copyOut: ["stdout"],
       copyOutCached: [],
     });

@@ -163,7 +163,7 @@ export const languageEnum = pgEnum("language", ["c", "cpp", "python", "java"]);
  * problem changes it everywhere it is used.
  */
 // program: students submit a whole program. function: they submit only the
-// function(s); the hidden driver (a main that includes solution.cpp) calls them.
+// function(s); a hidden driver (problem_languages) calls them.
 export const problemModeEnum = pgEnum("problem_mode", ["program", "function"]);
 
 export const problems = pgTable(
@@ -176,13 +176,11 @@ export const problems = pgTable(
     timeLimitMs: integer("time_limit_ms").notNull().default(1000),
     memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
     mode: problemModeEnum("mode").notNull().default("program"),
-    // Function problems: what students start from, and the staff-only main that calls it.
-    starterCode: text("starter_code"),
-    driverCode: text("driver_code"),
     // Bumped by triggers (migration 0016) whenever something that affects judging
     // changes, test cases included. A check is valid only for the revision it ran on.
     judgeRevision: integer("judge_revision").notNull().default(1),
-    // Staff-only reference answer (never sent to students). Both NULL = none yet.
+    // Whole programs: the staff-only reference answer (never sent to students). Both
+    // NULL = none yet. Function problems keep theirs per language in problem_languages.
     referenceLanguage: languageEnum("reference_language"),
     referenceCode: text("reference_code"),
     // Author; kept as NULL if the account is deleted so the problem survives.
@@ -198,6 +196,32 @@ export const problems = pgTable(
     check("problems_memory_limit_check", sql`${t.memoryLimitKb} > 0`),
   ],
 );
+
+/**
+ * The languages a function problem can be solved in, each with its own code:
+ * what students start from, the hidden driver (a main that includes the solution:
+ * solution.c, solution.cpp, or `from solution import` in Python) and the staff's
+ * reference. Every language must pass a check of its own (migration 0025).
+ */
+export const problemLanguages = pgTable(
+  "problem_languages",
+  {
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "cascade" }),
+    language: languageEnum("language").notNull(),
+    starterCode: text("starter_code").notNull(),
+    driverCode: text("driver_code").notNull(),
+    // NULL = none yet.
+    referenceCode: text("reference_code"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.problemId, t.language] }),
+    check("problem_languages_language_check", sql`${t.language} IN ('c', 'cpp', 'python')`),
+  ],
+);
+
+export type ProblemLanguage = typeof problemLanguages.$inferSelect;
 
 /**
  * Test data of a problem, judged in `position` order. Sample cases are also

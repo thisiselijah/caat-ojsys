@@ -3,11 +3,11 @@ import Form from "next/form";
 import { Suspense } from "react";
 import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, assignments, courses, problems, testcases, users, type Verdict } from "@/db/schema";
+import { assignmentProblems, assignments, courses, problemLanguages, problems, testcases, users, type Verdict } from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
 import { assignmentStatusSql } from "@/lib/assignment-status";
 import { kindLabels, statusLabels } from "@/lib/assignments";
-import { languageLabel } from "@/lib/languages";
+import { languageLabel, languageNames, sortLanguages } from "@/lib/languages";
 import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { HoverHint, WarningIcon } from "@/components/hover-hint";
 import { Select } from "@/components/select";
@@ -81,6 +81,16 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
   // A whole program: its latest check, whatever the language.
   const latestCheck = (id: number) =>
     checksOf.get(id)?.reduce((a, b) => (a.id > b.id ? a : b));
+  const languageRows = Map.groupBy(
+    await db
+      .select({
+        problemId: problemLanguages.problemId,
+        language: problemLanguages.language,
+        hasReference: sql<boolean>`${problemLanguages.referenceCode} IS NOT NULL`,
+      })
+      .from(problemLanguages),
+    (r) => r.problemId,
+  );
 
   const usageRows = await db
     .select({
@@ -100,9 +110,21 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
 
   const all = rows.map((p) => ({
     ...p,
+    // Function problems: the languages they have, in the listed order.
+    languages: sortLanguages((languageRows.get(p.id) ?? []).map((r) => r.language)),
     issues: problemIssues({
       ...p,
-      references: [{ language: null, hasReference: p.hasReference, check: latestCheck(p.id) ? checkState(latestCheck(p.id)!) : null }],
+      references:
+        p.mode === "function"
+          ? sortLanguages((languageRows.get(p.id) ?? []).map((r) => r.language)).map((language) => {
+              const check = checksOf.get(p.id)?.find((c) => c.language === language);
+              return {
+                language,
+                hasReference: languageRows.get(p.id)!.find((r) => r.language === language)!.hasReference,
+                check: check ? checkState(check) : null,
+              };
+            })
+          : [{ language: null, hasReference: p.hasReference, check: latestCheck(p.id) ? checkState(latestCheck(p.id)!) : null }],
     }),
     usages: usages.get(p.id) ?? [],
   }));
@@ -211,7 +233,16 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {p.referenceLanguage ? (
+                      {p.mode === "function" ? (
+                        p.languages.length > 0 ? (
+                          <>
+                            {languageNames(p.languages)}
+                            <span className="ml-1 text-xs text-zinc-500">函式題</span>
+                          </>
+                        ) : (
+                          <span className="text-zinc-400">—</span>
+                        )
+                      ) : p.referenceLanguage ? (
                         languageLabel(p.referenceLanguage)
                       ) : (
                         <span className="text-zinc-400">—</span>

@@ -19,7 +19,6 @@ import {
   MAX_SOURCE_BYTES,
   getLanguage,
   languageNames,
-  languagesFor,
   type LanguageId,
 } from "@/lib/languages";
 
@@ -119,7 +118,8 @@ export function EditorPanel({
   owner,
   problemId,
   mode,
-  template,
+  problemLanguages,
+  starters,
   sampleCount,
   targets,
   practice,
@@ -129,14 +129,15 @@ export function EditorPanel({
   owner: string;
   problemId: number;
   mode: ProblemMode;
-  template: string;
+  /** What the problem can be solved in (a function problem: those with a driver). */
+  problemLanguages: LanguageId[];
+  /** Function problems: what each language starts from. */
+  starters: Partial<Record<LanguageId, string>>;
   sampleCount: number;
   targets: Target[];
   practice: boolean;
   defaultAssignmentId: number | null;
 }) {
-  // What the problem can be solved in: function problems are C++ only.
-  const problemLanguages = languagesFor(mode).map((l) => l.id);
   // Submit target: the assignment from the URL if it's open, else the first open one they
   // take as a student, else practice (a TA's submission to their own course is on purpose).
   const openTargets = targets.filter((t) => t.status === "open");
@@ -162,7 +163,7 @@ export function EditorPanel({
   };
   const [lang, setLang] = useState<LanguageId>(() => pick(offered));
   // A function problem starts from its signature; a whole program from the language's template.
-  const templateFor = (l: LanguageId) => (mode === "function" ? template : getLanguage(l).template);
+  const templateFor = (l: LanguageId) => (mode === "function" ? (starters[l] ?? "") : getLanguage(l).template);
   const keyOf = (l: LanguageId) => draftKey(owner, problemId, l, mode === "function");
   const [code, setCode] = useState(() => {
     removeLegacyDrafts();

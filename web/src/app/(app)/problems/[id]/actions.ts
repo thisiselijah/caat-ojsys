@@ -5,7 +5,8 @@ import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { problems, submissions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { isLanguageId, languageNames, languageRefusal, MAX_SOURCE_BYTES } from "@/lib/languages";
+import { isLanguageId, languageNames, MAX_SOURCE_BYTES } from "@/lib/languages";
+import { problemLanguageListSql } from "@/lib/problem-languages";
 import { getSubmitTargets } from "@/lib/submissions";
 import { MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
 import { allowedHere, examLock } from "@/lib/exam";
@@ -37,10 +38,14 @@ export async function submitSolution(input: {
     return { ok: false, error: `程式碼超過 ${MAX_SOURCE_BYTES / 1024} KB` };
   }
 
-  // Function problems are C++ only: their driver is C++.
-  const [problem] = await db.select({ mode: problems.mode }).from(problems).where(eq(problems.id, problemId as number));
-  const refusal = problem && languageRefusal(problem.mode, language);
-  if (refusal) return { ok: false, error: refusal };
+  // A function problem only in the languages it has a driver for.
+  const [problem] = await db
+    .select({ languages: problemLanguageListSql })
+    .from(problems)
+    .where(eq(problems.id, problemId as number));
+  if (problem && !problem.languages.includes(language)) {
+    return { ok: false, error: `這題只能用 ${languageNames(problem.languages)}` };
+  }
 
   // Where may this user submit this problem?
   const { targets, practice } = await getSubmitTargets(user, problemId as number);

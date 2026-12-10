@@ -280,6 +280,8 @@ if (process.env.NODE_ENV !== "production") globalForDb.pool = pool;
 export const db = drizzle({ client: pool });
 ```
 
+實際的 `src/db/index.ts` 還設了逾時、錯誤監聽和連線名稱，見[開發環境](./index.md)的「資料庫連線」。
+
 ## Migration 流程
 
 ```bash

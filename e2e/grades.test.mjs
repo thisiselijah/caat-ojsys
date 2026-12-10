@@ -43,7 +43,8 @@ const get = (who, path) =>
 before(async () => {
   db = await startDatabase();
   tmp = tempDir();
-  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: "http://127.0.0.1:9" });
+  // A short statement timeout, to see it work without waiting 30 seconds ("the database connection" below).
+  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: "http://127.0.0.1:9", DATABASE_STATEMENT_TIMEOUT_MS: "4000" });
 
   const course = await id("insert into courses (name_zh, name_en, year, semester) values ('演算法','Algo',115,1)");
   const other = await id("insert into courses (name_zh, name_en, year, semester) values ('別課','Other',115,1)");
@@ -226,6 +227,37 @@ test("the student sees the same score as the grades table", async () => {
   const s1 = await (await get(w.s1, `/courses/${w.course}/assignments/${w.assignment}`)).text();
   assert.match(s1, /我的得分\D*60(?!\.)/, "the best submissions, not the worse later ones");
   assert.ok(s1.includes("每題取得分最高的那次提交"));
+});
+
+describe("the database connection", () => {
+  const poll = (who) => get(who, `/api/submissions?problemId=${w.p1.id}`);
+
+  test("the site outlives PostgreSQL dropping its connections", async () => {
+    assert.equal((await poll(w.s1)).status, 200);
+    // What a restart of PostgreSQL does to idle connections: the site must reconnect.
+    const { n } = await db.one("select count(pg_terminate_backend(pid))::int as n from pg_stat_activity where application_name = 'caat-oj-web'");
+    assert.ok(n >= 1, "the site's connections are named");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal((await poll(w.s1)).status, 200, "still up, on new connections");
+  });
+
+  test("a query stuck behind a lock gives up instead of hanging the request", async () => {
+    const { Client } = webRequire("pg");
+    const locker = new Client({ connectionString: db.url });
+    await locker.connect();
+    try {
+      await locker.query("begin; lock table users in access exclusive mode");
+      const started = Date.now();
+      const res = await poll(w.s1);
+      const took = Date.now() - started;
+      assert.equal(res.status, 500);
+      assert.ok(took >= 3500 && took < 15_000, `gave up after the statement timeout (${took} ms)`);
+    } finally {
+      await locker.query("rollback").catch(() => {});
+      await locker.end();
+    }
+    assert.equal((await poll(w.s1)).status, 200, "fine again once the lock is gone");
+  });
 });
 
 test("migration 0019 gives existing submissions distinct refs, and new ones get theirs from the database", async () => {

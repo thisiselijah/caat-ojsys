@@ -30,6 +30,18 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 
 > `DATABASE_URL`、`SESSION_SECRET` 絕對不要加 `NEXT_PUBLIC_` 前綴。
 
+### 資料庫連線（`src/db/index.ts`）
+
+選填，預設值通常不用改：
+
+| 環境變數 | 預設 | 說明 |
+| --- | --- | --- |
+| `DATABASE_POOL_MAX` | `10` | 網站最多同時開幾條資料庫連線。加上 worker 的（`WORKER_CONCURRENCY × 2 + 2`），合計要低於 PostgreSQL 的 `max_connections`（預設 100） |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | `30000` | 單一查詢最久跑多久，超過就取消、該請求回錯誤，而不是一直卡住 |
+
+其他固定的設定：等連線最多 10 秒；交易開著超過 60 秒沒動作會被 PostgreSQL 中止（放掉鎖）；
+連線在 `pg_stat_activity` 裡的 `application_name` 是 `caat-oj-web`。資料庫重啟或斷線時，壞掉的連線會記在 log，之後自動重連。
+
 **系統設定頁**（`/dashboard/settings`，僅教師）可以覆寫下列環境變數，存在 `system_settings` 表；欄位留空即改回使用環境變數：
 
 | 設定 | 對應環境變數 |

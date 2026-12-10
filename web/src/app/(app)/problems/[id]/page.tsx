@@ -7,6 +7,7 @@ import { getSubmitTargets } from "@/lib/submissions";
 import { ProblemStatement } from "@/components/problem-statement";
 import { studentTemplate } from "@/lib/problem-templates";
 import { UsageList } from "../usage-list";
+import { Split } from "@/components/split";
 import { CodeEditor } from "./code-editor";
 import { blockedForProblem, enforceExamLock } from "@/lib/exam";
 
@@ -56,52 +57,63 @@ async function Problem({
   const practice = lock ? false : submit.practice;
 
   return (
-    // Container query (@4xl ≈ 56rem of *content* width, not viewport): two panes
-    // side by side when there's room — sooner when the sidebar is collapsed —
-    // otherwise statement above editor. In two-pane mode each pane is one screen
-    // tall: the statement scrolls on its own and the editor fills its column.
+    // Container query (@4xl ≈ 56rem of *content* width, not viewport): when there's room
+    // (sooner with the sidebar collapsed) three panes like LeetCode's, one screen tall,
+    // resized by dragging the handles: the statement on the left, the editor above the
+    // submit panel on the right (that split is in editor-panel.tsx). Narrower, stacked.
     <div className="@container mx-auto w-full max-w-[1600px]">
-      <div className="flex flex-col gap-8 @4xl:grid @4xl:grid-cols-2 @4xl:gap-6">
-        <article className="flex min-w-0 flex-col gap-6 @4xl:h-[calc(100dvh-5rem)] @4xl:overflow-y-auto @4xl:pr-3">
-          <ProblemStatement
-            problem={{ ...problem, memoryLimitMb: problem.memoryLimitKb / 1024 }}
-            meta={
-              !lock &&
-              problem.usages.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="text-zinc-500">出現於</span>
-                  <UsageList usages={problem.usages} />
-                </div>
-              )
-            }
-          />
+      <Split
+        direction="row"
+        storageKey="oj:split:statement"
+        defaultSize={50}
+        min={25}
+        max={75}
+        label="調整題目與編輯器的寬度"
+        // The screen less the page's padding (5rem) and the footer (49px, footerHeightClass).
+        className="@4xl:h-[calc(100dvh-5rem-49px)]"
+        first={
+          <article className="flex min-w-0 flex-col gap-6 @4xl:h-full @4xl:overflow-y-auto @4xl:pr-3">
+            <ProblemStatement
+              problem={{ ...problem, memoryLimitMb: problem.memoryLimitKb / 1024 }}
+              meta={
+                !lock &&
+                problem.usages.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="text-zinc-500">出現於</span>
+                    <UsageList usages={problem.usages} />
+                  </div>
+                )
+              }
+            />
 
-          {isStaff(user) && (
-            <p className="border-t border-zinc-200 pt-4 text-xs text-zinc-500 dark:border-zinc-800">
-              題目內容可在
-              <Link href={`/dashboard/problems/${problem.id}`} className="mx-1 font-medium underline underline-offset-4">
-                題目工作台
-              </Link>
-              維護。
-            </p>
-          )}
-        </article>
-
-        <section aria-label="程式碼" className="flex min-w-0 flex-col @4xl:h-[calc(100dvh-5rem)]">
-          <CodeEditor
-            // Another kind of problem, another draft and template.
-            key={problem.mode}
-            owner={user.account}
-            problemId={problem.id}
-            mode={problem.mode}
-            sampleCount={problem.samples.length}
-            template={studentTemplate(problem.mode, problem.starterCode)}
-            targets={targets}
-            practice={practice}
-            defaultAssignmentId={Number.isInteger(a) ? a : null}
-          />
-        </section>
-      </div>
+            {isStaff(user) && (
+              <p className="border-t border-zinc-200 pt-4 text-xs text-zinc-500 dark:border-zinc-800">
+                題目內容可在
+                <Link href={`/dashboard/problems/${problem.id}`} className="mx-1 font-medium underline underline-offset-4">
+                  題目工作台
+                </Link>
+                維護。
+              </p>
+            )}
+          </article>
+        }
+        second={
+          <section aria-label="程式碼" className="flex min-w-0 flex-col @4xl:h-full @4xl:pl-3">
+            <CodeEditor
+              // Another kind of problem, another draft and template.
+              key={problem.mode}
+              owner={user.account}
+              problemId={problem.id}
+              mode={problem.mode}
+              sampleCount={problem.samples.length}
+              template={studentTemplate(problem.mode, problem.starterCode)}
+              targets={targets}
+              practice={practice}
+              defaultAssignmentId={Number.isInteger(a) ? a : null}
+            />
+          </section>
+        }
+      />
     </div>
   );
 }

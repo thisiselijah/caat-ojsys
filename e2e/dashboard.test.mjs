@@ -762,6 +762,16 @@ describe("appearance", () => {
   });
 });
 
+describe("the problem page", () => {
+  test("three panes: the statement beside the editor is resizable, from the server's first answer", async () => {
+    const f = await fixture();
+    const html = await page(f.student.cookie, `/problems/${f.problem}`);
+    assert.match(html, /role="separator"[^>]*aria-label="調整題目與編輯器的寬度"/);
+    // The default until the browser reads the saved size.
+    assert.match(html, /--split:50%/);
+  });
+});
+
 describe("the problem bank", () => {
   let teacher;
   before(async () => {

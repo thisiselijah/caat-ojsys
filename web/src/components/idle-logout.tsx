@@ -2,6 +2,7 @@
 
 import { startTransition, useEffect, useRef, useState } from "react";
 import { idleLogout } from "@/app/actions/auth";
+import { clearDrafts } from "@/lib/draft-key";
 
 /** Without activity for this long, the browser logs out (src/app/actions/auth.ts idleLogout). */
 export const IDLE_LIMIT_MS = 10 * 60 * 1000;
@@ -54,6 +55,7 @@ export function IdleLogout() {
       const idle = Date.now() - lastActivity();
       if (idle >= IDLE_LIMIT_MS) {
         done = true;
+        clearDrafts(); // the login screen does too, but the redirect may never arrive
         startTransition(() => idleLogout());
         return;
       }

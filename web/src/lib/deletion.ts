@@ -1,5 +1,5 @@
 import "server-only";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import { submissions } from "@/db/schema";
@@ -11,11 +11,20 @@ export const HAS_SUBMISSIONS = "已有提交，不能刪除";
  * Submissions that must survive: all but practice runs and checks of the reference,
  * which go with what they belong to. (Who made them doesn't say it: TAs change.)
  */
-const isKept = sql`(submissions.check_revision IS NULL AND NOT submissions.practice)`;
+// Also the predicate of submissions_kept_idx (src/db/schema.ts), which the counts below rely on.
+export const isKept = sql`(submissions.check_revision IS NULL AND NOT submissions.practice)`;
 
-/** Number of submissions to keep, per value of `column`. Absent = none. */
-export async function keptSubmissionCounts(column: PgColumn) {
-  const rows = await db.select({ id: column, n: count() }).from(submissions).where(isKept).groupBy(column);
+/**
+ * Number of submissions to keep, per value of `column` (optionally only some
+ * values: `among`). Absent = none.
+ */
+export async function keptSubmissionCounts(column: PgColumn, among?: number[]) {
+  if (among?.length === 0) return new Map<number, number>();
+  const rows = await db
+    .select({ id: column, n: count() })
+    .from(submissions)
+    .where(and(isKept, among ? inArray(column, among) : undefined))
+    .groupBy(column);
   return new Map(rows.map((r) => [r.id as number, r.n]));
 }
 

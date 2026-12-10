@@ -162,6 +162,13 @@
       "when": 1796916867524,
       "tag": "0022_revoked_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796919481901,
+      "tag": "0023_history_indexes",
+      "breakpoints": true
     }
   ]
 }

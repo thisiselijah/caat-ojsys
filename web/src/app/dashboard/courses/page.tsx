@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { asc, count, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { assignments, courseMembers, courses, submissions } from "@/db/schema";
 import { isTeacher, requireStaff } from "@/lib/auth";
+import { isKept } from "@/lib/deletion";
 import { DeleteButton } from "@/components/delete-button";
 import { deleteCourse } from "./actions";
 import { semesterLabels } from "./constants";
@@ -75,7 +76,7 @@ async function Courses() {
         .select({ courseId: assignments.courseId, n: count() })
         .from(submissions)
         .innerJoin(assignments, eq(assignments.id, submissions.assignmentId))
-        .where(isNull(submissions.checkRevision))
+        .where(isKept)
         .groupBy(assignments.courseId)
     ).map((r) => [r.courseId, r.n]),
   );

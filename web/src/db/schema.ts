@@ -368,6 +368,12 @@ export const submissions = pgTable(
     index("submissions_judged_at_idx").on(t.judgedAt),
     index("submissions_judging_idx").on(t.id).where(sql`${t.verdict} = 'JUDGING'`),
     index("submissions_check_idx").on(t.problemId, t.id).where(sql`${t.checkRevision} IS NOT NULL`),
+    // The submissions that must be kept (src/lib/deletion.ts), for the counts on the
+    // account, course and assignment lists. Without it those read the whole table,
+    // code included, which only grows: nothing old is ever deleted.
+    index("submissions_kept_idx")
+      .on(t.assignmentId, t.userId)
+      .where(sql`${t.checkRevision} IS NULL AND NOT ${t.practice}`),
     check("submissions_practice_check", sql`NOT ${t.practice} OR ${t.assignmentId} IS NULL`),
     check("submissions_score_check", sql`${t.score} BETWEEN 0 AND 100`),
   ],
@@ -391,7 +397,12 @@ export const submissionResults = pgTable(
     actualOutput: text("actual_output"),
     stderr: text("stderr"),
   },
-  (t) => [primaryKey({ columns: [t.submissionId, t.position] })],
+  (t) => [
+    primaryKey({ columns: [t.submissionId, t.position] }),
+    // Deleting or replacing a test case sets testcase_id to NULL here: without the
+    // index, each case deleted reads the whole table (every case of every submission).
+    index("submission_results_testcase_idx").on(t.testcaseId),
+  ],
 );
 
 export type User = typeof users.$inferSelect;

@@ -71,7 +71,7 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
     .groupBy(assignments.id)
     .orderBy(asc(assignments.startsAt), asc(assignments.id));
 
-  const kept = await keptSubmissionCounts(submissions.assignmentId);
+  const kept = await keptSubmissionCounts(submissions.assignmentId, list.map((a) => a.id));
   const defaults = defaultSchedule();
 
   return (

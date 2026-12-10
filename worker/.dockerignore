@@ -1,0 +1,6 @@
+# Build context of Dockerfile and go-judge.Dockerfile: keep secrets and artifacts out.
+*
+!Cargo.toml
+!Cargo.lock
+!src
+!src/**

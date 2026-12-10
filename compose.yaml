@@ -1,0 +1,67 @@
+# Local development services for CAAT OJ.
+#   docker compose up -d --build  # start PostgreSQL + Mailpit + go-judge + worker
+#   docker compose down         # stop (data is kept in the volume)
+#   docker compose down -v      # stop and DELETE all data
+name: caat-ojsys
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oj}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj}
+      POSTGRES_DB: ${POSTGRES_DB:-oj}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Catches all outgoing mail in development (nothing is really delivered).
+  # Web UI: http://localhost:8025   SMTP: localhost:1025
+  mail:
+    image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+
+  # Sandbox that compiles and runs submissions (C++), used by the judge worker in worker/.
+  # REST API: http://localhost:5050  (privileged: it creates namespaces and cgroups)
+  go-judge:
+    build:
+      context: worker
+      dockerfile: go-judge.Dockerfile
+    restart: unless-stopped
+    privileged: true
+    shm_size: 512m
+    ports:
+      - "127.0.0.1:${GO_JUDGE_PORT:-5050}:5050"
+
+  # Judge worker: submissions (PostgreSQL) -> go-judge -> verdicts. See worker/README.md.
+  # The password goes into a URL: percent-encode special characters, or set WORKER_DATABASE_URL.
+  worker:
+    build:
+      context: worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # On SIGTERM the worker hands unfinished submissions back to the queue.
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+      go-judge:
+        condition: service_started
+    environment:
+      DATABASE_URL: ${WORKER_DATABASE_URL:-postgres://${POSTGRES_USER:-oj}:${POSTGRES_PASSWORD:-oj}@db:5432/${POSTGRES_DB:-oj}}
+      GO_JUDGE_URL: http://go-judge:5050
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      RUST_LOG: ${RUST_LOG:-info}
+
+volumes:
+  pgdata:

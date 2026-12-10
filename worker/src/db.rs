@@ -1,0 +1,284 @@
+//! Database access. The web app (web/, Drizzle migrations) owns the schema;
+//! this module only reads problems / test cases and writes judge results.
+
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use sqlx::PgPool;
+
+/// No query may hang a judge slot (a half-dead connection would, otherwise).
+const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Test data of one problem can be a few hundred MB.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// A check can store tens of MB of output. Must stay below the lease.
+const CHECK_SAVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(sqlx::FromRow, Debug)]
+pub struct Job {
+    pub id: i32,
+    pub problem_id: i32,
+    pub language: String,
+    pub code: String,
+    /// A run of the reference answer from the problem workbench (staff only).
+    pub is_check: bool,
+    /// Including this one.
+    pub attempts: i16,
+    /// Identifies this claim: every write about the job must present it.
+    pub lease_token: String,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Problem {
+    pub time_limit_ms: i32,
+    pub memory_limit_kb: i32,
+    /// "program" | "function"
+    pub mode: String,
+    pub starter_code: Option<String>,
+    pub driver_code: Option<String>,
+    /// The reference passed every case at the current revision.
+    pub verified: bool,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Testcase {
+    pub id: i32,
+    pub input: String,
+    /// None (only loaded for checks): no answer yet.
+    pub output: Option<String>,
+}
+
+/// Outcome of one test case.
+pub struct CaseResult {
+    pub testcase_id: i32,
+    /// None: ran fine, but there was no answer to compare with.
+    pub verdict: Option<&'static str>,
+    pub time_ms: i32,
+    pub memory_kb: i32,
+    /// Checks only.
+    pub actual_output: Option<String>,
+    pub stderr: Option<String>,
+}
+
+/// Final outcome of a submission.
+pub struct Outcome {
+    pub verdict: &'static str,
+    pub score: Option<i16>,
+    pub time_ms: Option<i32>,
+    pub memory_kb: Option<i32>,
+    pub message: Option<String>,
+    pub cases: Vec<CaseResult>,
+}
+
+async fn bounded<T>(
+    limit: Duration,
+    what: &'static str,
+    query: impl Future<Output = sqlx::Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(limit, query)
+        .await
+        .with_context(|| format!("{what}: timed out"))?
+        .context(what)
+}
+
+/// Is there anything to claim? Asked before the sandbox health check, so an
+/// idle worker doesn't run one every poll.
+pub async fn has_ready(pool: &PgPool) -> Result<bool> {
+    let query = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+           SELECT 1 FROM submissions
+           WHERE verdict = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+         )",
+    )
+    .fetch_one(pool);
+    bounded(QUERY_TIMEOUT, "looking at the queue", query).await
+}
+
+/// Takes the oldest submission that is due, with a lease on it. SKIP LOCKED
+/// lets several workers poll the same table without handing one out twice.
+/// The attempt is counted here, so that a job which kills the worker counts too.
+pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
+    let query = sqlx::query_as::<_, Job>(
+        "UPDATE submissions
+         SET verdict = 'JUDGING', judge_started_at = now(), attempts = attempts + 1,
+             next_attempt_at = NULL, lease_token = gen_random_uuid(),
+             lease_expires_at = now() + make_interval(secs => $1)
+         WHERE id = (
+           SELECT id FROM submissions
+           WHERE verdict = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+           ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+         )
+         RETURNING id, problem_id, language::text AS language, code, attempts,
+                   check_revision IS NOT NULL AS is_check,
+                   lease_token::text AS lease_token",
+    )
+    .bind(lease.as_secs_f64())
+    .fetch_optional(pool);
+    bounded(QUERY_TIMEOUT, "claiming a submission", query).await
+}
+
+/// Extends the lease. False = it is no longer ours (expired and taken over,
+/// re-queued by someone, or the submission was deleted).
+pub async fn renew(pool: &PgPool, job: &Job, lease: Duration) -> Result<bool> {
+    let query = sqlx::query(
+        "UPDATE submissions SET lease_expires_at = now() + make_interval(secs => $3)
+         WHERE id = $1 AND lease_token = $2::uuid AND verdict = 'JUDGING'",
+    )
+    .bind(job.id)
+    .bind(&job.lease_token)
+    .bind(lease.as_secs_f64())
+    .execute(pool);
+    let done = bounded(QUERY_TIMEOUT, "renewing the lease", query).await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn problem(pool: &PgPool, problem_id: i32) -> Result<Option<Problem>> {
+    let query = sqlx::query_as::<_, Problem>(
+        "SELECT time_limit_ms, memory_limit_kb, mode::text AS mode, starter_code, driver_code,
+                EXISTS (
+                  SELECT 1 FROM submissions s
+                  WHERE s.problem_id = p.id AND s.check_revision = p.judge_revision
+                    AND s.verdict = 'AC' AND s.score = 100
+                ) AS verified
+         FROM problems p WHERE p.id = $1",
+    )
+    .bind(problem_id)
+    .fetch_optional(pool);
+    bounded(QUERY_TIMEOUT, "loading the problem", query).await
+}
+
+/// Cases without an answer are only for checks; students are never judged on them.
+pub async fn testcases(pool: &PgPool, problem_id: i32, is_check: bool) -> Result<Vec<Testcase>> {
+    let query = sqlx::query_as::<_, Testcase>(
+        "SELECT id, input, output FROM testcases
+         WHERE problem_id = $1 AND ($2 OR output IS NOT NULL)
+         ORDER BY position, id",
+    )
+    .bind(problem_id)
+    .bind(is_check)
+    .fetch_all(pool);
+    bounded(LOAD_TIMEOUT, "loading the test cases", query).await
+}
+
+/// go-judge base URL: the 系統設定 override if present, else the environment default.
+pub async fn go_judge_url(pool: &PgPool, fallback: &str) -> Result<String> {
+    let query = sqlx::query_scalar::<_, String>(
+        "SELECT value FROM system_settings WHERE key = 'go_judge_url'",
+    )
+    .fetch_optional(pool);
+    Ok(bounded(QUERY_TIMEOUT, "reading the go-judge URL", query)
+        .await?
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string()))
+}
+
+/// Stores the final outcome. False = the lease is no longer ours and nothing
+/// was written: whoever holds the submission now will report on it.
+pub async fn finish(pool: &PgPool, job: &Job, outcome: &Outcome) -> Result<bool> {
+    let query = async {
+        let mut tx = pool.begin().await?;
+        let updated = sqlx::query(
+            "UPDATE submissions
+             SET verdict = $3::verdict, score = $4, time_ms = $5, memory_kb = $6, message = $7,
+                 judged_at = now(), attempts = 0, next_attempt_at = NULL,
+                 lease_token = NULL, lease_expires_at = NULL
+             WHERE id = $1 AND lease_token = $2::uuid AND verdict = 'JUDGING'",
+        )
+        .bind(job.id)
+        .bind(&job.lease_token)
+        .bind(outcome.verdict)
+        .bind(outcome.score)
+        .bind(outcome.time_ms)
+        .bind(outcome.memory_kb)
+        .bind(&outcome.message)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM submission_results WHERE submission_id = $1")
+            .bind(job.id)
+            .execute(&mut *tx)
+            .await?;
+        for (i, c) in outcome.cases.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO submission_results
+                   (submission_id, position, testcase_id, verdict, time_ms, memory_kb, actual_output, stderr)
+                 VALUES ($1, $2, $3, $4::verdict, $5, $6, $7, $8)",
+            )
+            .bind(job.id)
+            .bind(i as i32 + 1)
+            .bind(c.testcase_id)
+            .bind(c.verdict)
+            .bind(c.time_ms)
+            .bind(c.memory_kb)
+            .bind(&c.actual_output)
+            .bind(&c.stderr)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    };
+    let limit = if job.is_check {
+        CHECK_SAVE_TIMEOUT
+    } else {
+        QUERY_TIMEOUT
+    };
+    bounded(limit, "saving the result", query).await
+}
+
+/// Gives the submission back to the queue after `delay`. `refund`: the attempt
+/// doesn't count (shutdown, sandbox outage).
+pub async fn requeue(pool: &PgPool, job: &Job, delay: Duration, refund: bool) -> Result<bool> {
+    let query = sqlx::query(
+        "UPDATE submissions
+         SET verdict = 'PENDING', judge_started_at = NULL,
+             attempts = GREATEST(attempts - CASE WHEN $4 THEN 1 ELSE 0 END, 0),
+             next_attempt_at = now() + make_interval(secs => $3),
+             lease_token = NULL, lease_expires_at = NULL
+         WHERE id = $1 AND lease_token = $2::uuid AND verdict = 'JUDGING'",
+    )
+    .bind(job.id)
+    .bind(&job.lease_token)
+    .bind(delay.as_secs_f64())
+    .bind(refund)
+    .execute(pool);
+    let done = bounded(QUERY_TIMEOUT, "re-queueing", query).await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Deals with expired leases (the worker died or lost the database): back to
+/// the queue, or SE when that was the last attempt. Returns (re-queued, given up).
+pub async fn reap_expired(pool: &PgPool, max_attempts: i16, message: &str) -> Result<(u64, u64)> {
+    let give_up = sqlx::query_scalar::<_, i64>(
+        "WITH dead AS (
+           UPDATE submissions
+           SET verdict = 'SE', score = NULL, time_ms = NULL, memory_kb = NULL, message = $2,
+               judged_at = now(), attempts = 0, next_attempt_at = NULL,
+               lease_token = NULL, lease_expires_at = NULL
+           WHERE verdict = 'JUDGING' AND attempts >= $1
+             AND (lease_expires_at IS NULL OR lease_expires_at < now())
+           RETURNING id
+         ), cleared AS (
+           DELETE FROM submission_results WHERE submission_id IN (SELECT id FROM dead)
+         )
+         SELECT count(*) FROM dead",
+    )
+    .bind(max_attempts)
+    .bind(message)
+    .fetch_one(pool);
+    let given_up = bounded(QUERY_TIMEOUT, "giving up on expired leases", give_up).await?;
+
+    let retry = sqlx::query(
+        "UPDATE submissions
+         SET verdict = 'PENDING', judge_started_at = NULL, next_attempt_at = NULL,
+             lease_token = NULL, lease_expires_at = NULL
+         WHERE verdict = 'JUDGING' AND attempts < $1
+           AND (lease_expires_at IS NULL OR lease_expires_at < now())",
+    )
+    .bind(max_attempts)
+    .execute(pool);
+    let retried = bounded(QUERY_TIMEOUT, "re-queueing expired leases", retry).await?;
+    Ok((retried.rows_affected(), given_up as u64))
+}

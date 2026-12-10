@@ -18,6 +18,7 @@ import {
   DEFAULT_LANGUAGE,
   MAX_SOURCE_BYTES,
   getLanguage,
+  languageNames,
   languagesFor,
   type LanguageId,
 } from "@/lib/languages";
@@ -63,7 +64,7 @@ function removeLegacyDrafts() {
 
 const utf8 = new TextEncoder();
 
-type Target = { assignmentId: number; label: string; status: AssignmentStatus; asStudent: boolean };
+type Target = { assignmentId: number; label: string; status: AssignmentStatus; asStudent: boolean; languages: LanguageId[] };
 type RecentSubmission = {
   ref: string;
   verdict: ShownVerdict;
@@ -134,12 +135,32 @@ export function EditorPanel({
   practice: boolean;
   defaultAssignmentId: number | null;
 }) {
-  // Function problems are C++ only; otherwise the language last used, if offered.
-  const available = languagesFor(mode);
-  const [lang, setLang] = useState<LanguageId>(() => {
-    const saved = load(LANG_KEY);
-    return available.find((l) => l.id === saved)?.id ?? (available.some((l) => l.id === DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : available[0].id);
+  // What the problem can be solved in: function problems are C++ only.
+  const problemLanguages = languagesFor(mode).map((l) => l.id);
+  // Submit target: the assignment from the URL if it's open, else the first open one they
+  // take as a student, else practice (a TA's submission to their own course is on purpose).
+  const openTargets = targets.filter((t) => t.status === "open");
+  const [target, setTarget] = useState<string>(() => {
+    const preferred =
+      openTargets.find((t) => t.assignmentId === defaultAssignmentId) ??
+      openTargets.find((t) => t.asStudent || !practice);
+    return preferred ? String(preferred.assignmentId) : practice ? PRACTICE : "";
   });
+  // The languages on offer: the problem's, within what the chosen assignment accepts.
+  const languagesAt = (t: string) => {
+    const accepted = targets.find((x) => String(x.assignmentId) === t)?.languages;
+    return problemLanguages.filter((l) => !accepted || accepted.includes(l));
+  };
+  const offered = languagesAt(target);
+  // The language last used if offered here, else C++ if it is, else the first.
+  const pick = (choices: LanguageId[], current?: LanguageId): LanguageId => {
+    const saved = current ?? load(LANG_KEY);
+    return (
+      choices.find((l) => l === saved) ??
+      (choices.includes(DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : (choices[0] ?? problemLanguages[0] ?? DEFAULT_LANGUAGE))
+    );
+  };
+  const [lang, setLang] = useState<LanguageId>(() => pick(offered));
   // A function problem starts from its signature; a whole program from the language's template.
   const templateFor = (l: LanguageId) => (mode === "function" ? template : getLanguage(l).template);
   const keyOf = (l: LanguageId) => draftKey(owner, problemId, l, mode === "function");
@@ -151,16 +172,8 @@ export function EditorPanel({
   const bytes = utf8.encode(code).length;
   const lines = code.split("\n").length;
   const tooLarge = bytes > MAX_SOURCE_BYTES;
-
-  // Submit target: the assignment from the URL if it's open, else the first open one they
-  // take as a student, else practice (a TA's submission to their own course is on purpose).
-  const openTargets = targets.filter((t) => t.status === "open");
-  const [target, setTarget] = useState<string>(() => {
-    const preferred =
-      openTargets.find((t) => t.assignmentId === defaultAssignmentId) ??
-      openTargets.find((t) => t.asStudent || !practice);
-    return preferred ? String(preferred.assignmentId) : practice ? PRACTICE : "";
-  });
+  // The assignment's languages and the problem's have nothing in common (a setup mistake).
+  const noLanguage = offered.length === 0;
   const [submitting, startSubmit] = useTransition();
   // The outcome of the last submit, until the code or the target changes.
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
@@ -206,12 +219,13 @@ export function EditorPanel({
     setTest(await runTest({ problemId, language: lang, code }));
   };
 
-  const switchLanguage = (next: LanguageId) => {
+  /** `remember`: the student chose it (not a switch forced by another assignment). */
+  const switchLanguage = (next: LanguageId, remember = true) => {
     setOutcome(null);
     setLang(next);
     setCode(load(keyOf(next)) ?? templateFor(next));
     setConfirmReset(false);
-    save(LANG_KEY, next);
+    if (remember) save(LANG_KEY, next);
   };
 
   const resetToTemplate = () => {
@@ -257,7 +271,10 @@ export function EditorPanel({
     })),
     ...(practice ? [{ value: PRACTICE, label: "練習（不計分）" }] : []),
   ];
-  const disabledReason = tooLarge
+  const accepted = targets.find((t) => String(t.assignmentId) === target)?.languages ?? [];
+  const disabledReason = noLanguage
+    ? `這份作業開放 ${languageNames(accepted)}，這題只能用 ${languageNames(problemLanguages)}，請告知助教`
+    : tooLarge
     ? `超過 ${MAX_SOURCE_BYTES / 1024} KB 上限`
     : noTarget
       ? targets.length === 0
@@ -286,10 +303,10 @@ export function EditorPanel({
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <label className="flex items-center gap-2">
               <span className="text-zinc-500">語言</span>
-              {available.length > 1 ? (
+              {offered.length > 1 ? (
                 <Select
                   size="sm"
-                  options={available.map((l) => ({ value: l.id, label: l.label }))}
+                  options={offered.map((l) => ({ value: l, label: getLanguage(l).label }))}
                   value={lang}
                   onValueChange={(next) => switchLanguage(next)}
                 />
@@ -352,6 +369,9 @@ export function EditorPanel({
                     onValueChange={(next) => {
                       setTarget(next);
                       setOutcome(null);
+                      // Not accepted there: the nearest that is, with its draft or template.
+                      const choices = languagesAt(next);
+                      if (choices.length > 0 && !choices.includes(lang)) switchLanguage(pick(choices), false);
                     }}
                   />
                 </label>

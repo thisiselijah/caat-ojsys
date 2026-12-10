@@ -242,6 +242,8 @@ export const assignments = pgTable(
     resultsReleasedAt: timestamp("results_released_at", { withTimezone: true }),
     // Exams: IPs / CIDR ranges students may take it from, one per line; "" = anywhere.
     allowedIps: text("allowed_ips").notNull().default(""),
+    // What students may submit in (src/lib/languages.ts), on top of what each problem allows.
+    languages: languageEnum("languages").array().notNull().default(sql`'{c,cpp,python}'::language[]`),
     title: text("title").notNull(),
     description: text("description").notNull().default(""), // Markdown
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -255,6 +257,11 @@ export const assignments = pgTable(
   },
   (t) => [
     check("assignments_time_range_check", sql`${t.endsAt} > ${t.startsAt}`),
+    // At least one, and only languages that are offered (the enum also has java).
+    check(
+      "assignments_languages_check",
+      sql`cardinality(${t.languages}) > 0 AND ${t.languages} <@ '{c,cpp,python}'::language[]`,
+    ),
     index("assignments_course_idx").on(t.courseId),
   ],
 );

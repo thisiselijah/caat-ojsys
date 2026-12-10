@@ -69,6 +69,7 @@ export function CreateAssignmentForm({
               state ? { ...state, scoring: state.scoring || "proportional" } : {
                 kind: "homework",
                 scoring: "proportional",
+                languages: null,
                 allowedIps: "",
                 title: "",
                 description: "",

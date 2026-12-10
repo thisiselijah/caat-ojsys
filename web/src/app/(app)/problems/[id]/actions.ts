@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { problems, submissions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { isLanguageId, languageRefusal, MAX_SOURCE_BYTES } from "@/lib/languages";
+import { isLanguageId, languageNames, languageRefusal, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { getSubmitTargets } from "@/lib/submissions";
 import { MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
 import { allowedHere, examLock } from "@/lib/exam";
@@ -51,6 +51,9 @@ export async function submitSolution(input: {
     if (!target) return { ok: false, error: "你不能提交到這份作業" };
     if (target.status === "upcoming") return { ok: false, error: "作業尚未開始" };
     if (target.status === "ended") return { ok: false, error: "作業已截止" };
+    if (!target.languages.includes(language)) {
+      return { ok: false, error: `這份作業只接受 ${languageNames(target.languages)}` };
+    }
   }
 
   // During an exam: only to the exam, and only from where it may be taken (src/lib/exam.ts).

@@ -2,13 +2,14 @@
 
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, count, eq, isNotNull, sql } from "drizzle-orm";
+import { and, count, eq, isNotNull, not, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation, isUniqueViolation } from "@/db/errors";
 import {
   assignmentKindEnum,
   assignmentProblems,
   assignments,
+  problems,
   scoringModeEnum,
   submissions,
   testcases,
@@ -18,6 +19,8 @@ import {
 import { requireAssignmentManager, requireCourseManager } from "@/lib/auth";
 import { HAS_SUBMISSIONS } from "@/lib/deletion";
 import { parseIpRules } from "@/lib/exam";
+import { ALL_LANGUAGES, languageNames, sortLanguages, type LanguageId } from "@/lib/languages";
+import { problemLanguageListSql, problemLanguagesSql } from "@/lib/problem-languages";
 import type { DeleteResult } from "@/components/delete-button";
 import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, parseTaipeiInput, toTaipeiInput } from "@/lib/assignments";
 
@@ -25,9 +28,11 @@ import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, parseTaipeiInput, toTaipeiInput 
 
 // scoring "" (not sent): proportional when creating, unchanged when editing.
 // allowedIps null (not sent): none when creating, unchanged when editing.
+// languages null (not sent): all when creating, unchanged when editing.
 type AssignmentInput = {
   kind: string;
   scoring: string;
+  languages: string[] | null;
   title: string;
   description: string;
   startsAt: string;
@@ -51,6 +56,8 @@ function readAssignment(formData: FormData): AssignmentInput {
   return {
     kind: String(formData.get("kind") ?? ""),
     scoring: String(formData.get("scoring") ?? ""),
+    // Unticked boxes send nothing: `languagesShown` tells "none ticked" from "not in the form".
+    languages: formData.has("languagesShown") ? formData.getAll("languages").map(String) : null,
     title: String(formData.get("title") ?? "").trim(),
     description: String(formData.get("description") ?? "").replace(/\r\n/g, "\n").trimEnd(),
     startsAt: String(formData.get("startsAt") ?? ""),
@@ -67,7 +74,7 @@ function readAssignment(formData: FormData): AssignmentInput {
 }
 
 /** What create and edit both check: returns the dates, or why not. In the order of the form. */
-function checkAssignment({ kind, scoring, title, description, startsAt, endsAt, allowedIps }: AssignmentInput):
+function checkAssignment({ kind, scoring, languages, title, description, startsAt, endsAt, allowedIps }: AssignmentInput):
   | { start: Date; end: Date }
   | Required<FieldError> {
   const no = (field: AssignmentField, message: string) => ({ field, message });
@@ -75,6 +82,10 @@ function checkAssignment({ kind, scoring, title, description, startsAt, endsAt, 
   if (title.length < 1 || title.length > TITLE_MAX) return no("title", `名稱長度需為 1–${TITLE_MAX} 字`);
   if (title.includes("\0")) return no("title", "名稱不能包含 NUL 字元");
   if (scoring !== "" && !(scoringModeEnum.enumValues as readonly string[]).includes(scoring)) return no("scoring", "計分方式不正確");
+  if (languages !== null) {
+    if (languages.length === 0) return no("languages", "至少要開放一種語言");
+    if (sortLanguages(languages).length !== new Set(languages).size) return no("languages", "語言不正確");
+  }
   const start = parseTaipeiInput(startsAt);
   if (!start) return no("startsAt", "開始時間格式不正確");
   const end = parseTaipeiInput(endsAt);
@@ -114,6 +125,7 @@ export async function createAssignment(
       courseId,
       kind: kind as AssignmentKind,
       scoring: (input.scoring || "proportional") as ScoringMode,
+      languages: input.languages ? sortLanguages(input.languages) : ALL_LANGUAGES,
       allowedIps: input.allowedIps ?? "",
       title,
       description,
@@ -161,6 +173,12 @@ export async function updateAssignment(
       return "這份作業已被其他人修改，沒有儲存。請先複製你的內容再重新整理";
     }
 
+    // Every problem must stay submittable in some language. Under the lock above, which
+    // addAssignmentProblem takes too: a problem added meanwhile is seen.
+    const languages = sortLanguages(input.languages ?? current.languages);
+    const stranded = await unusableProblems(tx, assignmentId, languages);
+    if (stranded) return { field: "languages", message: stranded };
+
     // The inputs stop at minutes: a time nobody changed keeps its seconds.
     const start = input.startsAt === toTaipeiInput(current.startsAt) ? current.startsAt : checked.start;
     const end = input.endsAt === toTaipeiInput(current.endsAt) ? current.endsAt : checked.end;
@@ -179,6 +197,7 @@ export async function updateAssignment(
       .set({
         kind: input.kind as AssignmentKind,
         scoring: (input.scoring || current.scoring) as ScoringMode,
+        languages,
         allowedIps: input.allowedIps ?? current.allowedIps,
         title: input.title,
         description: input.description,
@@ -193,6 +212,21 @@ export async function updateAssignment(
 
   refresh();
   return { status: "success", message: "已儲存" };
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Why some problem of the assignment couldn't be submitted in any of `languages`, or null. */
+async function unusableProblems(tx: Tx, assignmentId: number, languages: LanguageId[]): Promise<string | null> {
+  const list = sql`ARRAY[${sql.join(languages.map((l) => sql`${l}`), sql`, `)}]::language[]`;
+  const rows = await tx
+    .select({ id: problems.id, title: problems.title, can: problemLanguageListSql })
+    .from(assignmentProblems)
+    .innerJoin(problems, eq(problems.id, assignmentProblems.problemId))
+    .where(and(eq(assignmentProblems.assignmentId, assignmentId), not(sql`${problemLanguagesSql} && ${list}`)));
+  if (rows.length === 0) return null;
+  const which = rows.map((r) => `#${r.id}「${r.title}」只能用 ${languageNames(r.can)}`).join("；");
+  return `${which}：可用語言至少要包含其中一種，否則學生無法提交`;
 }
 
 /** Bound: `deleteAssignment.bind(null, courseId, assignmentId)`. */
@@ -243,13 +277,30 @@ export async function addAssignmentProblem(
   }
 
   try {
-    await db.insert(assignmentProblems).values({
-      assignmentId,
-      problemId,
-      // Append after the current last problem.
-      position: sql`(SELECT coalesce(max(${assignmentProblems.position}), 0) + 1 FROM ${assignmentProblems} WHERE ${assignmentProblems.assignmentId} = ${assignmentId})`,
-      score,
+    const refused = await db.transaction(async (tx) => {
+      // FOR SHARE: waits for an edit of the assignment's languages (FOR UPDATE) to finish.
+      const [assignment] = await tx
+        .select({ languages: assignments.languages })
+        .from(assignments)
+        .where(eq(assignments.id, assignmentId))
+        .for("share");
+      const [problem] = await tx
+        .select({ can: problemLanguageListSql })
+        .from(problems)
+        .where(eq(problems.id, problemId));
+      if (assignment && problem && !problem.can.some((l) => (assignment.languages as string[]).includes(l))) {
+        return `這題只能用 ${languageNames(problem.can)}，這份作業開放的是 ${languageNames(assignment.languages)}：請先在作業設定加上可用語言`;
+      }
+      await tx.insert(assignmentProblems).values({
+        assignmentId,
+        problemId,
+        // Append after the current last problem.
+        position: sql`(SELECT coalesce(max(${assignmentProblems.position}), 0) + 1 FROM ${assignmentProblems} WHERE ${assignmentProblems.assignmentId} = ${assignmentId})`,
+        score,
+      });
+      return null;
     });
+    if (refused) return fail(refused);
   } catch (err) {
     if (isUniqueViolation(err)) return fail("這題已經在此作業中");
     if (isForeignKeyViolation(err)) return fail("題目或作業不存在，可能已被刪除");

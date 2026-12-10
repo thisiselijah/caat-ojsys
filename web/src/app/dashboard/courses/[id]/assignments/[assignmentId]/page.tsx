@@ -12,6 +12,8 @@ import { AddProblemForm } from "./add-problem-form";
 import { EditAssignmentForm } from "./edit-assignment-form";
 import { ScoreInput } from "./score-input";
 import { currentNetwork } from "@/lib/exam";
+import { languageNames } from "@/lib/languages";
+import { problemLanguageListSql } from "@/lib/problem-languages";
 
 // Cases with an answer: the only ones students are judged on. With none, every
 // submission ends up with 0 points.
@@ -48,6 +50,7 @@ async function Assignment({
       memoryLimitKb: problems.memoryLimitKb,
       score: assignmentProblems.score,
       judgeable: judgeableCases,
+      can: problemLanguageListSql,
     })
     .from(assignmentProblems)
     .innerJoin(problems, eq(assignmentProblems.problemId, problems.id))
@@ -65,12 +68,14 @@ async function Assignment({
   );
 
   const options = await db
-    .select({ id: problems.id, title: problems.title, judgeable: judgeableCases })
+    .select({ id: problems.id, title: problems.title, judgeable: judgeableCases, can: problemLanguageListSql })
     .from(problems)
     .where(items.length ? notInArray(problems.id, items.map((i) => i.problemId)) : undefined)
     .orderBy(asc(problems.id));
 
   const totalScore = items.reduce((sum, i) => sum + i.score, 0);
+  // Some language both the problem and the assignment allow.
+  const usable = (can: string[]) => can.some((l) => (a.languages as string[]).includes(l));
 
   return (
     <div className="flex flex-col gap-6">
@@ -101,6 +106,7 @@ async function Assignment({
         values={{
           kind: a.kind,
           scoring: a.scoring,
+          languages: a.languages,
           allowedIps: a.allowedIps,
           title: a.title,
           description: a.description,
@@ -150,6 +156,11 @@ async function Assignment({
                           沒有可 Judge 的測資，提交都會是 0 分
                         </Link>
                       )}
+                      {!usable(p.can) && (
+                        <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-800 dark:bg-red-950 dark:text-red-300">
+                          只能用 {languageNames(p.can)}，不在本作業的可用語言中：學生無法提交
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 pr-4 tabular-nums text-zinc-500">
                       {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
@@ -179,7 +190,10 @@ async function Assignment({
 
         <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
           {options.length > 0 ? (
-            <AddProblemForm action={addAssignmentProblem.bind(null, a.id)} options={options} />
+            <AddProblemForm
+              action={addAssignmentProblem.bind(null, a.id)}
+              options={options.map((o) => ({ ...o, only: usable(o.can) ? null : languageNames(o.can) }))}
+            />
           ) : (
             <p className="text-sm text-zinc-500 dark:text-zinc-400">
               題庫中沒有其他可加入的題目，請先到

@@ -13,8 +13,8 @@ export function AddProblemForm({
 }: {
   action: (prev: AddProblemState, formData: FormData) => Promise<AddProblemState>;
   /** Problems from the bank that aren't in this assignment yet. */
-  /** `judgeable`: cases with an answer. */
-  options: { id: number; title: string; judgeable: number }[];
+  /** `judgeable`: cases with an answer. `only`: its languages, when none is open in this assignment. */
+  options: { id: number; title: string; judgeable: number; only: string | null }[];
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
   const prev = state?.status === "error" ? state : undefined;
@@ -53,7 +53,10 @@ export function AddProblemForm({
             onValueChange={setChosen}
             options={shown.map((p) => ({
               value: String(p.id),
-              label: `#${p.id} ${p.title}${p.judgeable === 0 ? "（沒有可 Judge 的測資）" : ""}`,
+              label:
+                `#${p.id} ${p.title}` +
+                (p.only ? `（只能用 ${p.only}，本作業沒開放）` : "") +
+                (p.judgeable === 0 ? "（沒有可 Judge 的測資）" : ""),
             }))}
           />
         </label>

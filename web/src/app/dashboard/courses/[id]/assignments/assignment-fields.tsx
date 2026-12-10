@@ -14,6 +14,7 @@ import {
   scoringLabels,
 } from "@/lib/assignments";
 import type { AssignmentKind } from "@/db/schema";
+import { ALL_LANGUAGES, languages as languageList } from "@/lib/languages";
 import type { AssignmentField } from "./actions";
 import { UseNetworkButton } from "./use-network-button";
 
@@ -22,6 +23,8 @@ export type Schedule = { startsAt: string; endsAt: string };
 export type AssignmentValues = {
   kind: string;
   scoring: string;
+  /** null: not sent back (an old form): all, as the server does. */
+  languages: string[] | null;
   title: string;
   description: string;
   startsAt: string;
@@ -180,6 +183,31 @@ export function AssignmentFields({
         </span>
         {errorText("scoring")}
       </label>
+
+      <fieldset className="flex flex-col gap-1.5 text-sm" {...fieldProps("languages")}>
+        <legend className="mb-1.5">可用語言</legend>
+        {/* Unticked boxes send nothing: this tells the server the field was in the form. */}
+        <input type="hidden" name="languagesShown" value="1" />
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          {languageList.map((l) => (
+            <label key={l.id} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                name="languages"
+                value={l.id}
+                defaultChecked={(values.languages ?? ALL_LANGUAGES).includes(l.id)}
+                className="size-4 accent-zinc-900 dark:accent-zinc-100"
+              />
+              {l.label}
+              <span className="text-xs text-zinc-500">{l.toolchain}</span>
+            </label>
+          ))}
+        </div>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          學生只能用勾選的語言提交。函式題另外只能用出題者寫了 Judge main 的語言。
+        </span>
+        {errorText("languages")}
+      </fieldset>
 
       <fieldset className="flex flex-col gap-1.5 text-sm">
         <legend className="mb-1.5">

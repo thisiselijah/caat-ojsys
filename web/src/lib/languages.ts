@@ -79,3 +79,16 @@ export function getLanguage(id: LanguageId) {
 
 /** Max source size accepted for a submission (bytes, UTF-8). */
 export const MAX_SOURCE_BYTES = 64 * 1024;
+
+/** Every language offered, in the order they are listed. */
+export const ALL_LANGUAGES: LanguageId[] = languages.map((l) => l.id);
+
+/** Known ids only, once each, in the order of `languages`: for anything read from a form or the DB. */
+export function sortLanguages(ids: readonly unknown[]): LanguageId[] {
+  return ALL_LANGUAGES.filter((id) => ids.includes(id));
+}
+
+/** 「C11、C++17」 */
+export function languageNames(ids: readonly string[]): string {
+  return sortLanguages(ids).map((id) => getLanguage(id).label).join("、");
+}

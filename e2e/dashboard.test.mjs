@@ -376,6 +376,40 @@ describe("editing an assignment", () => {
   });
 });
 
+describe("the languages of an assignment", () => {
+  // Ticked boxes: one `languages` value each, and the marker that the field was in the form.
+  const withLanguages = (fields, languages) => {
+    const data = form(fields);
+    if (languages) {
+      data.set("languagesShown", "1");
+      for (const l of languages) data.append("languages", l);
+    }
+    return data;
+  };
+  const create = (f, languages, title = `lang${serial++}`) =>
+    act(teacher.cookie, f.url, "createAssignment", [
+      f.course,
+      undefined,
+      withLanguages({ kind: "homework", title, description: "", startsAt: "2030-01-01T09:00", endsAt: "2030-01-02T09:00" }, languages),
+    ]);
+  const stored = async (title) => (await db.one("select languages from assignments where title = $1", [title])).languages;
+
+  test("chosen when creating, all when the form has no such field, and some are required", async () => {
+    const f = await fixture();
+    assert.ok((await create(f, ["python", "c"], "c-and-python")).location);
+    assert.equal(await stored("c-and-python"), "{c,python}", "kept in the listed order");
+    assert.ok((await create(f, null, "old-form")).location);
+    assert.equal(await stored("old-form"), "{cpp,c,python}");
+    for (const bad of [[], ["java"], ["cpp", "cpp", "ruby"]]) {
+      const res = await create(f, bad);
+      assert.equal(res.value.field, "languages", JSON.stringify(bad));
+    }
+    // The database says so too.
+    await assert.rejects(db.rows("update assignments set languages = '{}' where id = $1", [f.assignment]), /assignments_languages_check/);
+    await assert.rejects(db.rows("update assignments set languages = '{java}' where id = $1", [f.assignment]), /assignments_languages_check/);
+  });
+});
+
 describe("accounts and passwords", () => {
   const PASSWORD = "correct horse 1";
   const login = async (account, password, cookie) => act(cookie, "/", "login", [undefined, form({ account, password })]);

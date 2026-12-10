@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { canManageCourse, getCurrentUser } from "@/lib/auth";
 import { allowedHere, enforceExamLock } from "@/lib/exam";
 import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
+import { languageNames, sortLanguages } from "@/lib/languages";
 import { getAssignmentForViewer } from "@/lib/student";
 import { countedRule, formatPoints, myGrades } from "@/lib/grades";
 import { Markdown } from "@/components/markdown";
@@ -68,6 +69,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
           計分：<span className="font-medium">{scoringLabels[assignment.scoring].label}</span>
           <span className="text-zinc-500">（{scoringLabels[assignment.scoring].detail}）</span>
         </p>
+        <p className="text-sm text-zinc-600 dark:text-zinc-300">
+          語言：<span className="font-medium">{languageNames(assignment.languages)}</span>
+        </p>
       </header>
 
       {assignment.description && <Markdown>{assignment.description}</Markdown>}
@@ -122,6 +126,10 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                           <Link href={`/problems/${p.problemId}?a=${assignment.id}`} className="font-medium underline-offset-4 hover:underline">
                             {p.title}
                           </Link>
+                          {/* A problem that takes fewer languages than the assignment (a function problem). */}
+                          {sortLanguages(assignment.languages).some((l) => !p.languages.includes(l)) && (
+                            <span className="ml-2 text-xs text-zinc-500">只能用 {languageNames(p.languages.filter((l) => (assignment.languages as string[]).includes(l)))}</span>
+                          )}
                         </td>
                         <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
                           {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB

@@ -11,7 +11,15 @@
   - 伺服器拒絕時，錯誤顯示在出錯的欄位下方，並把游標移過去；已填的內容都會保留。
 - **計分方式**（`assignments.scoring`，migration 0020）：「按測資比例」（預設）或「全對才給分」。
   可隨時修改，既有提交會依新方式重算（和改配分一樣）。學生的作業頁會顯示這份作業用哪一種。時間一律以**台灣時間**輸入與顯示，DB 存 UTC
-  （轉換在 `assignments/constants.ts` 的 `toTaipeiInput` / `parseTaipeiInput`）。
+  （轉換在 `src/lib/assignments.ts` 的 `toTaipeiInput` / `parseTaipeiInput`）。
+- **可用語言**（`assignments.languages`，migration 0024）：勾選 C++17、C11、Python 3.12 中的一種或多種（預設全部）。
+  學生只能用勾選的語言提交到這份作業（`submitSolution` 也會擋）；作業頁顯示「語言：…」，題目頁的語言選單只列出可用的，
+  切換「提交到」的作業時若目前語言不被接受，會自動換成可用的語言並載入該語言的草稿或範本。
+  題目本身也限制語言（函式題只有出題者寫了 Judge main 的語言，見 `src/lib/problem-languages.ts`）：
+  - 作業裡有某題和可用語言沒有交集時，儲存設定會被拒絕，並列出是哪一題；
+  - 加入題目時同樣會檢查，選單上會標出「本作業沒開放」的題目；
+  - 若題目在加入之後才改成函式題，作業頁會以紅色標記「學生無法提交」。
+  檢查都在作業列的鎖之下（編輯取 `FOR UPDATE`、加題取 `FOR SHARE`），同時修改不會漏掉。DB 另有 check：至少一種、只能是已知語言。
 - 列表依開始時間排序，顯示狀態（未開始／進行中／已結束，由 DB 的 `now()` 判斷）、題數與總分。
 - 點進作業（`/dashboard/courses/<id>/assignments/<assignmentId>`）可從題庫加入題目並設定配分，
   題號依加入順序顯示為 A、B、C…；移除只會解除關聯，題目仍留在題庫。

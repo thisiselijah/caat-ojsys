@@ -10,7 +10,9 @@ import { isFinal } from "@/lib/verdicts";
 // - proportional, as in the course's offline grader (grade.py + points.txt): the
 //   points are split evenly among the test cases, so a submission earns score × passed / total;
 // - all_or_nothing: the whole score if every case passed, else 0.
-// Per problem the best finished submission counts (the first one that reached it).
+// Per problem the student's last submission counts, whatever its result: the
+// latest judged one. Skipped: system errors (SE, never the student's fault: the one
+// before counts) and submissions still being judged (the row says 評測中).
 // Computed from the per-case results, not from submissions.score, which is a
 // rounded-down percentage.
 
@@ -23,7 +25,7 @@ export type GradeProblem = {
   cases: number;
 };
 
-export type BestResult = { submissionId: number; ref: string; passed: number; total: number; points: number };
+export type CountedResult = { submissionId: number; ref: string; passed: number; total: number; points: number };
 
 /** One finished-or-not submission, with its case counts. */
 type SubmissionTally = {
@@ -86,23 +88,21 @@ async function tallies(assignmentId: number, userId?: number): Promise<Submissio
   }));
 }
 
-const share = (t: { passed: number; total: number }) => (t.total > 0 ? t.passed / t.total : 0);
+/** Whether a submission is the one to count when it is the latest: judged, and not by a failing system. */
+export const countsForGrade = (verdict: Verdict) => isFinal(verdict) && verdict !== "SE";
 
-/** Best finished result per problem, from tallies in id order. CE / SE count as 0. */
-function bestByProblem(list: SubmissionTally[], scoreOf: Map<number, number>, mode: ScoringMode) {
-  const best = new Map<number, BestResult>();
+/** The counted (last judged, not SE) result per problem, from tallies in id order. CE counts as 0. */
+function lastByProblem(list: SubmissionTally[], scoreOf: Map<number, number>, mode: ScoringMode) {
+  const counted = new Map<number, CountedResult>();
   for (const t of list) {
-    if (!isFinal(t.verdict)) continue;
+    if (!countsForGrade(t.verdict)) continue;
     const points = pointsFor(scoreOf.get(t.problemId) ?? 0, t.passed, t.total, mode);
-    const prev = best.get(t.problemId);
-    // Strictly better only (more points, or as many with more cases passed): ties keep the earlier one.
-    if (prev && (points < prev.points || (points === prev.points && share(t) <= share(prev)))) continue;
-    best.set(t.problemId, { submissionId: t.id, ref: t.ref, passed: t.passed, total: t.total, points });
+    counted.set(t.problemId, { submissionId: t.id, ref: t.ref, passed: t.passed, total: t.total, points });
   }
-  return best;
+  return counted;
 }
 
-/** The student-facing view: one user's best result per problem, and which problems they tried. */
+/** The student-facing view: one user's counted result per problem, and which problems they tried. */
 export async function myGrades(
   userId: number,
   assignment: { id: number; scoring: ScoringMode },
@@ -110,7 +110,7 @@ export async function myGrades(
 ) {
   const scoreOf = new Map(list.map((p) => [p.problemId, p.score]));
   const mine = await tallies(assignment.id, userId);
-  return { best: bestByProblem(mine, scoreOf, assignment.scoring), tried: new Set(mine.map((t) => t.problemId)) };
+  return { counted: lastByProblem(mine, scoreOf, assignment.scoring), tried: new Set(mine.map((t) => t.problemId)) };
 }
 
 export type GradeStatus = "ok" | "no_submission" | "judging" | "left_course";
@@ -126,7 +126,7 @@ export type GradeRow = {
   userId: number;
   account: string;
   status: GradeStatus;
-  best: Map<number, BestResult>;
+  counted: Map<number, CountedResult>;
   points: number;
   passed: number;
   total: number;
@@ -164,13 +164,13 @@ export async function assignmentGrades(courseId: number, assignment: { id: numbe
 
   const rows: GradeRow[] = people.map((p) => {
     const mine = byUser.get(p.id) ?? [];
-    const best = bestByProblem(mine, scoreOf, assignment.scoring);
+    const counted = lastByProblem(mine, scoreOf, assignment.scoring);
     const pending = mine.filter((t) => !isFinal(t.verdict)).length;
     let points = 0;
     let passed = 0;
     let total = 0;
     for (const prob of list) {
-      const b = best.get(prob.problemId);
+      const b = counted.get(prob.problemId);
       points += b?.points ?? 0;
       passed += b?.passed ?? 0;
       // A compile error has no case results: count the problem's cases then.
@@ -182,7 +182,7 @@ export async function assignmentGrades(courseId: number, assignment: { id: numbe
       userId: p.id,
       account: p.account,
       status,
-      best,
+      counted,
       points,
       passed,
       total,
@@ -228,7 +228,7 @@ export function gradeStatistics({ problems: list, rows, maxScore }: Grades) {
     full: scores.filter((s) => Math.abs(s - maxScore) < 1e-6).length,
     buckets,
     perProblem: list.map((p) => {
-      const pts = submitted.map((r) => r.best.get(p.problemId)?.points ?? 0);
+      const pts = submitted.map((r) => r.counted.get(p.problemId)?.points ?? 0);
       const average = mean(pts);
       return {
         ...p,
@@ -241,12 +241,12 @@ export function gradeStatistics({ problems: list, rows, maxScore }: Grades) {
 }
 
 /**
- * Pass rate of each current test case over the best submissions that ran (not
- * CE / SE), lowest first, with the most common failing verdict. A low rate
+ * Pass rate of each current test case over the counted submissions that ran (not
+ * CE), lowest first, with the most common failing verdict. A low rate
  * often means a wrong expected output, not a hard case.
  */
 export async function testcasePassRates({ problems: list, rows }: Grades) {
-  const ran = rows.flatMap((r) => [...r.best.values()].filter((b) => b.total > 0).map((b) => b.submissionId));
+  const ran = rows.flatMap((r) => [...r.counted.values()].filter((b) => b.total > 0).map((b) => b.submissionId));
   if (ran.length === 0) return [];
 
   const { rows: results } = await db.execute<{
@@ -330,7 +330,7 @@ export function gradesCsv({ problems: list, rows, maxScore }: Grades): string {
         r.passed,
         r.total,
         r.status,
-        ...list.map((p) => (r.best.get(p.problemId)?.points ?? 0).toFixed(2)),
+        ...list.map((p) => (r.counted.get(p.problemId)?.points ?? 0).toFixed(2)),
         r.submissions,
       ].join(","),
     );

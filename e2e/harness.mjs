@@ -116,9 +116,10 @@ export async function startProxy() {
       for await (const chunk of req) chunks.push(chunk);
       const raw = Buffer.concat(chunks).toString();
       const body = raw ? JSON.parse(raw) : null;
-      const cmd = body?.cmd?.[0];
+      // A function problem's build is two commands: `cat` piping the driver into g++.
+      const cmd = body?.cmd?.at(-1);
       const kind = !cmd ? "delete" : cmd.args[0] === "main" ? "case" : cmd.args.includes("--version") ? "health" : "compile";
-      const request = { kind, code: cmd?.copyIn?.["main.cpp"]?.content ?? "", body };
+      const request = { kind, code: cmd?.copyIn?.["main.cpp"]?.content ?? cmd?.copyIn?.["solution.cpp"]?.content ?? "", body };
       proxy.seen.push(request);
 
       const fault = proxy.fault(request);
@@ -139,7 +140,7 @@ export async function startProxy() {
       });
       const text = await upstream.text();
       if (kind === "compile" && upstream.ok) {
-        for (const id of Object.values(JSON.parse(text)[0].fileIds ?? {})) proxy.cached.add(id);
+        for (const r of JSON.parse(text)) for (const id of Object.values(r.fileIds ?? {})) proxy.cached.add(id);
       }
       if (kind === "delete" && upstream.ok) proxy.cached.delete(req.url.split("/").pop());
       res.writeHead(upstream.status, { "content-type": "application/json" });

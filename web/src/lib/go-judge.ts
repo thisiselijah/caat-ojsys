@@ -6,7 +6,8 @@ import "server-only";
 const RESPONSE_MARGIN_MS = 10_000;
 const DELETE_TIMEOUT_MS = 5000;
 
-type StdFile = { content: string } | { name: string; max: number; pipe: true };
+/** null: the end of the pipe to the other command of runPiped. */
+type StdFile = { content: string } | { name: string; max: number; pipe: true } | null;
 
 export type Cmd = {
   args: string[];
@@ -45,6 +46,30 @@ export async function runCommand(base: string, cmd: Cmd): Promise<RunResult> {
   if (!res.ok) throw new Error(`go-judge /run: HTTP ${res.status}`);
   const [result] = (await res.json()) as RunResult[];
   if (!result) throw new Error("go-judge returned no result");
+  return result;
+}
+
+/**
+ * `feeder` and `cmd` together, each in a sandbox of its own, `feeder`'s stdout piped
+ * into `cmd`'s stdin (both null). As run_piped in worker/src/gojudge.rs: a feeder that
+ * didn't finish cleanly may have given `cmd` half its input, so that throws.
+ */
+export async function runPiped(base: string, feeder: Cmd, cmd: Cmd): Promise<RunResult> {
+  const res = await fetch(`${base.replace(/\/+$/, "")}/run`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cmd: [feeder, cmd], pipeMapping: [{ in: { index: 0, fd: 1 }, out: { index: 1, fd: 0 } }] }),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(Math.max(feeder.clockLimit, cmd.clockLimit) / 1e6 + RESPONSE_MARGIN_MS),
+  });
+  if (!res.ok) throw new Error(`go-judge /run: HTTP ${res.status}`);
+  const [fed, result] = (await res.json()) as RunResult[];
+  if (!fed || !result) throw new Error("go-judge returned too few results");
+  if (fed.status !== "Accepted") {
+    for (const id of Object.values(result.fileIds ?? {})) await deleteCachedFile(base, id);
+    throw new Error(`feeding the compiler: ${fed.status} ${fed.error ?? ""}`);
+  }
   return result;
 }
 

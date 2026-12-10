@@ -1,5 +1,6 @@
 //! Minimal client for the go-judge REST API (https://github.com/criyle/go-judge).
-//! Only the parts the worker needs: POST /run with one command, DELETE /file/:id.
+//! Only the parts the worker needs: POST /run with one command or two piped
+//! together, DELETE /file/:id.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -34,6 +35,8 @@ pub enum StdFile {
         max: u64,
         pipe: bool,
     },
+    /// The end of a pipe to the other command of `run_piped` (null in the request).
+    Piped,
 }
 
 /// A file copied into the sandbox before the command runs.
@@ -152,6 +155,33 @@ impl GoJudge {
         self.post_run(base_url, cmd, timeout).await
     }
 
+    /// Runs `feeder` and `cmd` together, each in a sandbox of its own, with
+    /// `feeder`'s stdout piped into `cmd`'s stdin (both `StdFile::Piped`).
+    /// Returns `cmd`'s result. A feeder that didn't finish cleanly may have
+    /// given `cmd` half its input, so that is an error, like a sandbox failure.
+    pub async fn run_piped(&self, base_url: &str, feeder: Cmd, cmd: Cmd) -> Result<RunResult> {
+        let timeout = Duration::from_nanos(feeder.clock_limit.max(cmd.clock_limit)) + RUN_OVERHEAD;
+        let body = json!({
+            "cmd": [feeder, cmd],
+            "pipeMapping": [{ "in": { "index": 0, "fd": 1 }, "out": { "index": 1, "fd": 0 } }],
+        });
+        let mut results = self.post(base_url, &body, timeout).await?;
+        if results.len() != 2 {
+            bail!("go-judge returned {} results for 2 commands", results.len());
+        }
+        let result = results.pop().context("no result")?;
+        let fed = results.pop().context("no result")?;
+        if fed.status != "Accepted" {
+            for id in result.file_ids.values() {
+                if let Err(e) = self.delete_file(base_url, id).await {
+                    tracing::warn!("could not delete cached file {id}: {e:#}");
+                }
+            }
+            bail!("feeding the compiler: {} {}", fed.status, fed.error);
+        }
+        Ok(result)
+    }
+
     /// Can the sandbox start the compiler right now? This covers go-judge being
     /// down or hung, broken cgroups / containers, and a missing g++.
     pub async fn check_health(&self, base_url: &str) -> Result<()> {
@@ -190,12 +220,24 @@ impl GoJudge {
     }
 
     async fn post_run(&self, base_url: &str, cmd: Cmd, timeout: Duration) -> Result<RunResult> {
+        let mut results = self
+            .post(base_url, &json!({ "cmd": [cmd] }), timeout)
+            .await?;
+        results.pop().context("go-judge returned no result")
+    }
+
+    async fn post(
+        &self,
+        base_url: &str,
+        body: &serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<RunResult>> {
         let url = format!("{}/run", base_url.trim_end_matches('/'));
         let res = self
             .http
             .post(&url)
             .timeout(timeout)
-            .json(&json!({ "cmd": [cmd] }))
+            .json(body)
             .send()
             .await
             .with_context(|| format!("POST {url}"))?;
@@ -206,11 +248,7 @@ impl GoJudge {
                 res.text().await.unwrap_or_default()
             );
         }
-        let mut results: Vec<RunResult> = res
-            .json()
-            .await
-            .context("decoding go-judge /run response")?;
-        results.pop().context("go-judge returned no result")
+        res.json().await.context("decoding go-judge /run response")
     }
 
     /// Frees a cached file (compiled program). Failures are only logged by the caller.

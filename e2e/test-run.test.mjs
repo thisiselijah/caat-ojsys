@@ -211,8 +211,16 @@ describe("what it gives away", () => {
       'extern "C" const char d0[], d1[];\nasm(".pushsection .rodata\\n.global d0\\nd0: .incbin \\"main.cpp\\"\\n.global d1\\nd1:\\n.popsection");\nstruct P{P(){cout.write(d0,d1-d0);cerr.write(d0,d1-d0);}}printer;\n',
     );
     const res = await run(p, grab);
-    assert.deepEqual(res.json, { status: "done", samples: ["wrong", "wrong"] });
+    // There is no main.cpp where the solution compiles, so the build fails; alone (syntax
+    // only, no assembler) it is fine, and the problem isn't verified: nobody's fault.
+    assert.equal(res.json.status, "unavailable");
     assert.doesNotMatch(res.text, /DRIVER_SECRET|int main/);
+  });
+
+  test("the solution can't find the driver while it compiles", async () => {
+    const p = await problem({ mode: "function" });
+    const probe = solution("return a+b;", '#if __has_include("main.cpp")\n#error found\n#endif\n');
+    assert.deepEqual((await run(p, probe)).json, { status: "done", samples: ["pass", "pass"] });
   });
 
   test("nor does compiler output", async () => {

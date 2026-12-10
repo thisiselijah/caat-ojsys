@@ -404,6 +404,19 @@ describe("function problems and checks", () => {
     }
   });
 
+  test("the solution can't read the driver while it compiles", async () => {
+    await worker();
+    const p = await fnProblem();
+    await judged(await check(p));
+    // Found, it would be a compile error; not found, the solution is right.
+    const probe = `#if __has_include("main.cpp")\n#error found\n#endif\n${SOLUTION}`;
+    assert.equal((await judged(await submit(probe, p))).verdict, "AC");
+    const grab = `asm(".pushsection .rodata\\n.incbin \\"main.cpp\\"\\n.popsection");\n${SOLUTION}`;
+    const s = await judged(await submit(grab, p));
+    assert.equal(s.verdict, "CE");
+    assert.doesNotMatch(s.message ?? "", /DRIVER_SECRET|cout/);
+  });
+
   test("a check catches a starter that doesn't fit the driver", async () => {
     await worker();
     const s = await judged(await check(await fnProblem(undefined, { starter: STARTER.replace("int add", "int plus_") })));

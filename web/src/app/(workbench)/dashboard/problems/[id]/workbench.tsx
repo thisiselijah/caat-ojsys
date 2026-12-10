@@ -39,7 +39,7 @@ const MODE_OPTIONS = [
 
 const codeHints: Record<CodeTab, string> = {
   starterCode: "學生編輯器一開始的內容，也會以「函式簽名」顯示在題目頁。已經有草稿的學生要按「還原範本」才會換成新版。",
-  driverCode: "學生看不到。讀入測資、呼叫學生的函式、印出答案。",
+  driverCode: "學生看不到原始碼。讀入測資、呼叫學生的函式、印出答案。但它和學生程式編譯成同一個程式，裡面的常數（字串、數字）學生仍有辦法取得，所以不要放答案。",
   referenceCode: "學生看不到。按「儲存並驗證」就會用它跑所有測資。",
 };
 

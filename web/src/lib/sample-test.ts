@@ -1,5 +1,5 @@
 import "server-only";
-import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, type Cmd, type RunResult } from "@/lib/go-judge";
+import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, runPiped, type Cmd, type RunResult } from "@/lib/go-judge";
 import type { LanguageId } from "@/lib/languages";
 import type { SampleVerdict, TestResult } from "@/lib/test-run";
 
@@ -12,6 +12,7 @@ import type { SampleVerdict, TestResult } from "@/lib/test-run";
 const ENV = "PATH=/usr/local/bin:/usr/bin:/bin";
 const PYTHON = "/usr/local/bin/python3.12";
 const GCC_FLAGS = ["-O2", "-pipe", "-DONLINE_JUDGE"];
+const DRIVER_GCC_FLAGS = ["-O2", "-DONLINE_JUDGE"];
 
 /** Per language, as Lang in the worker: the source file, what the build leaves, and how to run it. */
 const toolchains: Record<LanguageId, { source: string; program: string; build: string[]; run: string[] }> = {
@@ -47,12 +48,10 @@ export type TestProblem = {
 export async function testOnSamples(base: string, language: LanguageId, code: string, problem: TestProblem): Promise<TestResult> {
   const { driver } = problem;
   const tool = toolchains[driver === null ? language : "cpp"];
-  const compiled = await runCommand(
-    base,
+  const compiled =
     driver === null
-      ? program(language, code)
-      : compiler({ "main.cpp": driver, "solution.cpp": code }, { prelude: true, output: true }),
-  );
+      ? await runCommand(base, program(language, code))
+      : await runPiped(base, feeder(driver), compiler(code, { withDriver: true, output: true }));
   const exe = compiled.fileIds?.[tool.program];
   try {
     if (!exe || !exitedOk(compiled)) {
@@ -60,7 +59,7 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
       if (driver === null) return { status: "compile_error", message: compilerMessage(compiled) };
 
       // That output quotes the driver: show what the student's code gives on its own.
-      const alone = await runCommand(base, compiler({ "solution.cpp": code }, { prelude: true, output: false }));
+      const alone = await runCommand(base, compiler(code, { withDriver: false, output: false }));
       if (!exitedOk(alone)) {
         if (!isProgramFailure(alone)) throw new Error(`compiling a test alone: ${alone.status} ${alone.error ?? ""}`);
         return { status: "compile_error", message: compilerMessage(alone) };
@@ -97,18 +96,45 @@ const buildLimits = {
   copyOut: ["stdout", "stderr"],
 } satisfies Partial<Cmd>;
 
-/** Function problems: C++ with the driver and the prelude. */
-function compiler(sources: Record<string, string>, { prelude, output }: { prelude: boolean; output: boolean }): Cmd {
-  const args = ["/usr/bin/g++", "-std=gnu++17", ...GCC_FLAGS];
-  if (prelude) args.push("-include", "prelude.h");
+/**
+ * Function problems: C++ with the prelude. `withDriver`: the driver comes from
+ * `feeder` through stdin and includes solution.cpp; without -pipe, so cc1plus
+ * (holding the driver) is gone before the assembler runs the solution's `.incbin`s.
+ */
+function compiler(solution: string, { withDriver, output }: { withDriver: boolean; output: boolean }): Cmd {
+  const args = ["/usr/bin/g++", "-std=gnu++17", ...(withDriver ? DRIVER_GCC_FLAGS : GCC_FLAGS), "-include", "prelude.h"];
   if (output) args.push("-o", "main");
   else args.push("-fsyntax-only");
-  args.push(Object.keys(sources)[0]);
+  args.push(...(withDriver ? ["-x", "c++", "-"] : ["solution.cpp"]));
 
-  const copyIn = Object.fromEntries(Object.entries(sources).map(([name, content]) => [name, { content }]));
-  if (prelude) copyIn["prelude.h"] = { content: PRELUDE };
+  const [, stdout, stderr] = buildLimits.files;
+  return {
+    ...buildLimits,
+    files: [withDriver ? null : { content: "" }, stdout, stderr],
+    args,
+    copyIn: { "solution.cpp": { content: solution }, "prelude.h": { content: PRELUDE } },
+    copyOutCached: output ? ["main"] : [],
+  };
+}
 
-  return { ...buildLimits, args, copyIn, copyOutCached: output ? ["main"] : [] };
+/**
+ * The driver, piped into the compiler by `cat` in a sandbox of its own: the solution
+ * compiles where there is no driver file to #include or .incbin (feeder in the worker).
+ */
+function feeder(driver: string): Cmd {
+  return {
+    args: ["/bin/cat", "main.cpp"],
+    env: [ENV],
+    files: [{ content: "" }, null, { name: "stderr", max: 4096, pipe: true }],
+    cpuLimit: 5 * SEC,
+    clockLimit: 30 * SEC,
+    memoryLimit: 64 * MB,
+    stackLimit: 8 * MB,
+    procLimit: 1,
+    copyIn: { "main.cpp": { content: `#line 1 "main.cpp"\n${driver}` } },
+    copyOut: [],
+    copyOutCached: [],
+  };
 }
 
 function compilerMessage(r: RunResult): string {

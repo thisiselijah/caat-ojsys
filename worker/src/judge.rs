@@ -5,7 +5,9 @@
 //!
 //! Function problems are C++ only: what is submitted is solution.cpp, linked
 //! into the problem's hidden driver (main.cpp) by an #include. Students never get
-//! compiler output that could show the driver.
+//! compiler output that could show the driver, and their code can't read it while
+//! it compiles: see `feeder`. (Once compiled, the driver's constants are in the
+//! same program as the solution, and so within its reach.)
 //!
 //! A check is the same thing for the reference answer, so it proves exactly
 //! what students will get; it also keeps outputs for the staff to look at.
@@ -72,15 +74,15 @@ pub async fn judge(
     // What students start from must fit the driver, not just the reference.
     if let (true, Some(driver)) = (job.is_check, driver) {
         let starter = problem.starter_code.as_deref().unwrap_or_default();
-        let r = gj
-            .run(
-                base,
-                compiler(Build::SyntaxWithDriver {
-                    solution: starter,
-                    driver,
-                }),
-            )
-            .await?;
+        let r = compile(
+            gj,
+            base,
+            Build::SyntaxWithDriver {
+                solution: starter,
+                driver,
+            },
+        )
+        .await?;
         if !r.exited_ok() {
             if !r.is_program_failure() {
                 bail!("checking the starter: {} {}", r.status, r.error);
@@ -103,7 +105,7 @@ pub async fn judge(
             code: &job.code,
         },
     };
-    let compiled = gj.run(base, compiler(build)).await?;
+    let compiled = compile(gj, base, build).await?;
 
     let exe = compiled.file_ids.get(lang.program()).map(|id| CachedExe {
         gj: gj.clone(),
@@ -196,7 +198,63 @@ enum Build<'a> {
     SyntaxAlone(&'a str),
 }
 
+impl<'a> Build<'a> {
+    fn driver(self) -> Option<&'a str> {
+        match self {
+            Self::WithDriver { driver, .. } | Self::SyntaxWithDriver { driver, .. } => Some(driver),
+            Self::Program { .. } | Self::SyntaxAlone(_) => None,
+        }
+    }
+}
+
 const GCC_FLAGS: [&str; 3] = ["-O2", "-pipe", "-DONLINE_JUDGE"];
+/// Without -pipe: cc1plus, which holds the driver, has exited before the
+/// assembler (which runs the solution's `.incbin`s) starts.
+const DRIVER_GCC_FLAGS: [&str; 2] = ["-O2", "-DONLINE_JUDGE"];
+
+async fn compile(gj: &GoJudge, base: &str, build: Build<'_>) -> Result<RunResult> {
+    let cmd = compiler(build);
+    match build.driver() {
+        Some(driver) => gj.run_piped(base, feeder(driver), cmd).await,
+        None => gj.run(base, cmd).await,
+    }
+}
+
+/// How the driver reaches g++: through a pipe, from `cat` in a sandbox of its
+/// own. The compiling sandbox has no driver file, so what the solution can make
+/// the compiler read (`#include`, `__has_include`, `asm(".incbin")`, /dev/stdin)
+/// finds nothing: cc1plus reads the pipe to its end before looking at the solution.
+fn feeder(driver: &str) -> Cmd {
+    Cmd {
+        args: vec!["/bin/cat".into(), "main.cpp".into()],
+        env: vec![ENV.into()],
+        files: [
+            StdFile::Content {
+                content: String::new(),
+            },
+            StdFile::Piped,
+            StdFile::Collector {
+                name: "stderr",
+                max: 4096,
+                pipe: true,
+            },
+        ],
+        cpu_limit: 5 * SEC,
+        clock_limit: 30 * SEC,
+        memory_limit: 64 * MB,
+        stack_limit: 8 * MB,
+        proc_limit: 1,
+        // So that compiler messages (for the staff) say main.cpp, not <stdin>.
+        copy_in: HashMap::from([(
+            "main.cpp".into(),
+            CopyIn::Content {
+                content: format!("#line 1 \"main.cpp\"\n{driver}"),
+            },
+        )]),
+        copy_out: vec![],
+        copy_out_cached: vec![],
+    }
+}
 
 fn compiler(build: Build) -> Cmd {
     let (args, sources, cached): (Vec<&str>, Vec<(&str, &str)>, Vec<&str>) = match build {
@@ -239,8 +297,12 @@ fn compiler(build: Build) -> Cmd {
         args: args.into_iter().map(String::from).collect(),
         env: vec![ENV.into()],
         files: [
-            StdFile::Content {
-                content: String::new(),
+            if build.driver().is_some() {
+                StdFile::Piped
+            } else {
+                StdFile::Content {
+                    content: String::new(),
+                }
             },
             StdFile::Collector {
                 name: "stdout",
@@ -272,30 +334,37 @@ fn cpp_with_driver<'a>(
     Vec<(&'static str, &'a str)>,
     Vec<&'static str>,
 ) {
-    let mut args = [
-        &["/usr/bin/g++", "-std=gnu++17"][..],
-        &GCC_FLAGS,
-        &["-include", "prelude.h"],
-    ]
-    .concat();
-    let (sources, output): (Vec<(&str, &str)>, bool) = match build {
+    let (solution, output) = match build {
         Build::Program { .. } => unreachable!("whole programs are built by compiler()"),
-        Build::WithDriver { solution, driver } => {
-            (vec![("main.cpp", driver), ("solution.cpp", solution)], true)
+        Build::WithDriver { solution, .. } => (solution, true),
+        Build::SyntaxWithDriver { solution, .. } | Build::SyntaxAlone(solution) => {
+            (solution, false)
         }
-        Build::SyntaxWithDriver { solution, driver } => (
-            vec![("main.cpp", driver), ("solution.cpp", solution)],
-            false,
-        ),
-        Build::SyntaxAlone(code) => (vec![("solution.cpp", code)], false),
     };
+    let piped = build.driver().is_some();
+    let mut args = vec!["/usr/bin/g++", "-std=gnu++17"];
+    args.extend_from_slice(if piped {
+        &DRIVER_GCC_FLAGS[..]
+    } else {
+        &GCC_FLAGS[..]
+    });
+    args.extend(["-include", "prelude.h"]);
     if output {
         args.extend(["-o", "main"]);
     } else {
         args.push("-fsyntax-only");
     }
-    args.push(sources[0].0);
-    (args, sources, if output { vec!["main"] } else { vec![] })
+    // The driver, from `feeder`, includes solution.cpp.
+    args.extend(if piped {
+        &["-x", "c++", "-"][..]
+    } else {
+        &["solution.cpp"][..]
+    });
+    (
+        args,
+        vec![("solution.cpp", solution)],
+        if output { vec!["main"] } else { vec![] },
+    )
 }
 
 /// A function solution didn't build with the driver. The compiler's output
@@ -306,7 +375,7 @@ async fn explain_to_student(
     code: &str,
     verified: bool,
 ) -> Result<Outcome> {
-    let alone = gj.run(base, compiler(Build::SyntaxAlone(code))).await?;
+    let alone = compile(gj, base, Build::SyntaxAlone(code)).await?;
     if !alone.exited_ok() {
         if !alone.is_program_failure() {
             bail!(
@@ -669,6 +738,38 @@ mod tests {
         let mut files: Vec<_> = cmd.copy_in.keys().cloned().collect();
         files.sort();
         assert_eq!(files, ["prelude.h", "solution.cpp"]);
+    }
+
+    #[test]
+    fn the_driver_is_never_a_file_where_the_solution_compiles() {
+        for build in [
+            Build::WithDriver {
+                solution: "s",
+                driver: "DRIVER",
+            },
+            Build::SyntaxWithDriver {
+                solution: "s",
+                driver: "DRIVER",
+            },
+        ] {
+            let cmd = compiler(build);
+            let mut files: Vec<_> = cmd.copy_in.keys().cloned().collect();
+            files.sort();
+            assert_eq!(files, ["prelude.h", "solution.cpp"]);
+            assert!(cmd.args.ends_with(&["-x".into(), "c++".into(), "-".into()]));
+            assert!(matches!(cmd.files[0], StdFile::Piped));
+            assert!(
+                !cmd.args.contains(&"-pipe".into()),
+                "cc1plus must be gone before `as` runs"
+            );
+            let json = serde_json::to_string(&cmd).unwrap();
+            assert!(!json.contains("DRIVER"));
+            assert!(json.starts_with(r#"{"args""#) && json.contains(r#""files":[null,"#));
+
+            let feed = feeder("DRIVER");
+            assert!(matches!(feed.files[1], StdFile::Piped));
+            assert!(serde_json::to_string(&feed).unwrap().contains("DRIVER"));
+        }
     }
 
     #[test]

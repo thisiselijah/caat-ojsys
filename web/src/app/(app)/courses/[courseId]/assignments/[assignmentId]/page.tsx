@@ -42,10 +42,10 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
   const totalScore = problems?.reduce((sum, p) => sum + p.score, 0) ?? 0;
   // An exam's scores wait for the staff to release them.
   const scoresHidden = assignment.resultsHidden && !canManageCourse(user, course.id);
-  // The viewer's best result per problem, scored as on the staff's grades page (src/lib/grades.ts).
+  // The viewer's last judged result per problem, scored as on the staff's grades page (src/lib/grades.ts).
   const graded = problems && !scoresHidden ? await myGrades(user.id, assignment, problems) : null;
   const tried = graded?.tried ?? new Set<number>();
-  const earned = (p: { problemId: number }) => graded?.best.get(p.problemId)?.points ?? 0;
+  const earned = (p: { problemId: number }) => graded?.counted.get(p.problemId)?.points ?? 0;
   const myTotal = problems?.reduce((sum, p) => sum + earned(p), 0) ?? 0;
   const attempted = tried.size > 0;
 
@@ -94,6 +94,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                 </span>
               )}
             </h2>
+            {problems.length > 0 && (
+              <p className="-mt-2 text-sm text-zinc-500 dark:text-zinc-400">每題以最後一次提交計分，之後再交會取代先前的分數。</p>
+            )}
             {problems.length === 0 ? (
               <p className="text-sm text-zinc-500">這份{assignment.kind === "exam" ? "考試" : "作業"}還沒有題目。</p>
             ) : (

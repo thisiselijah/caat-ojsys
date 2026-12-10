@@ -61,6 +61,10 @@ SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生�
 | `program` | 完整程式 | `main.cpp` |
 | `function` | 只有函式（`solution.cpp`） | 題目的評測 main（`main.cpp`，以 `#include "solution.cpp"` 引入），兩邊都自動引入 bits/stdc++.h 與 `namespace std` |
 
+評測 main **不會以檔案出現在編譯學生程式的沙箱裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `g++ -x c++ -`（go-judge 的 `pipeMapping`），
+所以學生程式在編譯時能讓編譯器讀的東西（`#include`、`__has_include`、`asm(".incbin")`、`/dev/stdin`）都找不到它。
+這次編譯不加 `-pipe`，讓持有評測 main 的 cc1plus 在組譯器開始前就結束。編譯成功後，評測 main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
+
 函式題編譯失敗時，g++ 的訊息會引用評測 main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
 
 - 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有評測 main）。

@@ -16,8 +16,8 @@ import {
   type AssignmentKind,
   type ScoringMode,
 } from "@/db/schema";
-import { requireAssignmentManager, requireCourseManager } from "@/lib/auth";
-import { HAS_SUBMISSIONS } from "@/lib/deletion";
+import { isTeacher, requireAssignmentManager, requireCourseManager } from "@/lib/auth";
+import { deleteAllSubmissions, HAS_SUBMISSIONS, hasKeptSubmissions, isKept, TEACHER_ONLY } from "@/lib/deletion";
 import { parseIpRules } from "@/lib/exam";
 import { ALL_LANGUAGES, languageNames, sortLanguages, type LanguageId } from "@/lib/languages";
 import { problemLanguageListSql, problemLanguagesSql } from "@/lib/problem-languages";
@@ -229,22 +229,49 @@ async function unusableProblems(tx: Tx, assignmentId: number, languages: Languag
   return `${which}：可用語言至少要包含其中一種，否則學生無法提交`;
 }
 
-/** Bound: `deleteAssignment.bind(null, courseId, assignmentId)`. */
+/**
+ * Bound: `deleteAssignment.bind(null, courseId, assignmentId)`; exams too. A teacher's
+ * takes every submission with it; a TA's only deletes one nobody has submitted to.
+ */
 export async function deleteAssignment(courseId: number, assignmentId: number): Promise<DeleteResult> {
-  await requireCourseManager(courseId);
+  const result = await removeAssignment(courseId, assignmentId);
+  if (!result) refresh();
+  return result;
+}
+
+/** The same, from the assignment's own page: back to the course's list after. */
+export async function deleteAssignmentAndLeave(courseId: number, assignmentId: number): Promise<DeleteResult> {
+  const result = await removeAssignment(courseId, assignmentId);
+  if (result) return result;
+  redirect(`/dashboard/courses/${courseId}/assignments`);
+}
+
+async function removeAssignment(courseId: number, assignmentId: number): Promise<DeleteResult> {
+  const user = await requireCourseManager(courseId);
   if (!Number.isInteger(courseId) || !Number.isInteger(assignmentId)) return { error: "參數錯誤" };
+  const teacher = isTeacher(user);
 
   try {
-    // assignment_problems rows are removed by ON DELETE CASCADE; problems stay in the bank.
-    await db
-      .delete(assignments)
-      .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)));
+    const refused = await db.transaction(async (tx): Promise<string | null> => {
+      // FOR UPDATE: a submission sent meanwhile waits, then fails its foreign key.
+      const [found] = await tx
+        .select({ id: assignments.id })
+        .from(assignments)
+        .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)))
+        .for("update");
+      if (!found) return null;
+      if (teacher) await deleteAllSubmissions(tx, submissions.assignmentId, assignmentId);
+      else if (await hasKeptSubmissions(tx, submissions.assignmentId, assignmentId)) return TEACHER_ONLY;
+      // assignment_problems rows are removed by ON DELETE CASCADE; problems stay in the bank.
+      await tx.delete(assignments).where(eq(assignments.id, assignmentId));
+      return null;
+    });
+    if (refused) return { error: refused };
   } catch (err) {
     if (isForeignKeyViolation(err)) return { error: `這份作業${HAS_SUBMISSIONS}` };
     throw err;
   }
 
-  refresh();
   return undefined;
 }
 
@@ -322,21 +349,37 @@ export async function addAssignmentProblem(
   };
 }
 
-/** Bound: `removeAssignmentProblem.bind(null, assignmentId, problemId)`. */
+/**
+ * Bound: `removeAssignmentProblem.bind(null, assignmentId, problemId)`. Only the link
+ * goes; the problem stays in the bank. A teacher's takes the problem's submissions in
+ * this assignment with it; a TA's only removes one nobody has submitted to.
+ */
 export async function removeAssignmentProblem(
   assignmentId: number,
   problemId: number,
 ): Promise<DeleteResult> {
-  await requireAssignmentManager(assignmentId);
+  const user = await requireAssignmentManager(assignmentId);
   if (!Number.isInteger(assignmentId) || !Number.isInteger(problemId)) return { error: "參數錯誤" };
+  const teacher = isTeacher(user);
 
   try {
-    // Only the link is removed; the problem stays in the bank.
-    await db
-      .delete(assignmentProblems)
-      .where(
-        and(eq(assignmentProblems.assignmentId, assignmentId), eq(assignmentProblems.problemId, problemId)),
-      );
+    const refused = await db.transaction(async (tx): Promise<string | null> => {
+      const here = and(eq(assignmentProblems.assignmentId, assignmentId), eq(assignmentProblems.problemId, problemId));
+      // FOR UPDATE: a submission sent meanwhile (its foreign key is this row) waits, then fails.
+      const [found] = await tx.select({ id: assignmentProblems.problemId }).from(assignmentProblems).where(here).for("update");
+      if (!found) return null;
+      const its = and(eq(submissions.assignmentId, assignmentId), eq(submissions.problemId, problemId));
+      if (teacher) {
+        // submission_results go with them (ON DELETE CASCADE).
+        await tx.delete(submissions).where(its);
+      } else {
+        const [kept] = await tx.select({ id: submissions.id }).from(submissions).where(and(its, isKept)).limit(1);
+        if (kept) return "這題在此作業已有學生提交，只有老師可以移除";
+      }
+      await tx.delete(assignmentProblems).where(here);
+      return null;
+    });
+    if (refused) return { error: refused };
   } catch (err) {
     if (isForeignKeyViolation(err)) return { error: "這題在此作業已有提交，不能移除" };
     throw err;

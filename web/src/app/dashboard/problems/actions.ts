@@ -5,8 +5,14 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { assignmentProblems, problems, submissions } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
-import { deleteDisposableSubmissions, HAS_SUBMISSIONS } from "@/lib/deletion";
+import { isTeacher, requireStaff } from "@/lib/auth";
+import {
+  deleteAllSubmissions,
+  deleteDisposableSubmissions,
+  HAS_SUBMISSIONS,
+  hasKeptSubmissions,
+  TEACHER_ONLY,
+} from "@/lib/deletion";
 import type { DeleteResult } from "@/components/delete-button";
 import { DESCRIPTION_MAX, MEMORY_LIMIT_MB, TIME_LIMIT_MS, TITLE_MAX } from "./constants";
 const isId = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0;
@@ -73,27 +79,40 @@ export async function createProblem(_prev: ProblemFormState, formData: FormData)
   redirect(`/dashboard/problems/${created.id}`);
 }
 
-/** Bound: `deleteProblem.bind(null, problemId)`. Goes back to the bank on success. */
+/**
+ * Bound: `deleteProblem.bind(null, problemId)`. Goes back to the bank on success.
+ * A teacher's delete takes everything with it: the problem leaves every assignment,
+ * and every submission to it goes. A TA's only deletes what nobody has used: not in
+ * an assignment, no student's submission.
+ */
 export async function deleteProblem(problemId: number): Promise<DeleteResult> {
-  await requireStaff();
+  const user = await requireStaff();
   // Bound arguments come back from the client, so don't trust their type.
   if (!isId(problemId)) return { error: "參數錯誤" };
+  const teacher = isTeacher(user);
 
   try {
-    const inUse = await db.transaction(async (tx) => {
+    const refused = await db.transaction(async (tx): Promise<string | null> => {
+      // FOR UPDATE: a submission or an assignment taking it up meanwhile waits, then finds it gone.
       await tx.select({ id: problems.id }).from(problems).where(eq(problems.id, problemId)).for("update");
-      const [usage] = await tx
-        .select({ id: assignmentProblems.assignmentId })
-        .from(assignmentProblems)
-        .where(eq(assignmentProblems.problemId, problemId))
-        .limit(1);
-      if (usage) return true;
-      await deleteDisposableSubmissions(tx, submissions.problemId, problemId);
-      // Test cases go with it (ON DELETE CASCADE).
+      if (teacher) {
+        await deleteAllSubmissions(tx, submissions.problemId, problemId);
+        await tx.delete(assignmentProblems).where(eq(assignmentProblems.problemId, problemId));
+      } else {
+        if (await hasKeptSubmissions(tx, submissions.problemId, problemId)) return TEACHER_ONLY;
+        const [usage] = await tx
+          .select({ id: assignmentProblems.assignmentId })
+          .from(assignmentProblems)
+          .where(eq(assignmentProblems.problemId, problemId))
+          .limit(1);
+        if (usage) return "此題目仍被作業使用，請先從作業中移除後再刪除";
+        await deleteDisposableSubmissions(tx, submissions.problemId, problemId);
+      }
+      // Test cases and languages go with it (ON DELETE CASCADE).
       await tx.delete(problems).where(eq(problems.id, problemId));
-      return false;
+      return null;
     });
-    if (inUse) return { error: "此題目仍被作業使用，請先從作業中移除後再刪除" };
+    if (refused) return { error: refused };
   } catch (err) {
     if (isForeignKeyViolation(err)) return { error: `此題目${HAS_SUBMISSIONS}` };
     throw err;

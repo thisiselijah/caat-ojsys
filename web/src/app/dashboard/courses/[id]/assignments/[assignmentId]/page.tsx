@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { and, asc, count, eq, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, countDistinct, eq, isNull, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, problems, submissions, testcases } from "@/db/schema";
-import { DeleteButton } from "@/components/delete-button";
+import { PurgeButton } from "@/components/purge-button";
+import { isTeacher } from "@/lib/auth";
+import { keptSubmitterCounts } from "@/lib/deletion";
+import { AssignmentDelete } from "../assignment-delete";
 import { addAssignmentProblem, removeAssignmentProblem, updateAssignment, updateProblemScore } from "../actions";
 import { kindLabels, problemLabel, toTaipeiInput } from "@/lib/assignments";
 import { AssignmentHeader } from "./assignment-header";
@@ -57,15 +60,15 @@ async function Assignment({
     .where(eq(assignmentProblems.assignmentId, a.id))
     .orderBy(asc(assignmentProblems.position), asc(assignmentProblems.problemId));
 
-  const submitted = new Map(
-    (
-      await db
-        .select({ problemId: submissions.problemId, n: count() })
-        .from(submissions)
-        .where(and(eq(submissions.assignmentId, a.id), isNull(submissions.checkRevision)))
-        .groupBy(submissions.problemId)
-    ).map((r) => [r.problemId, r.n]),
-  );
+  // Per problem: submissions (practice and checks have no assignment) and who sent them.
+  const perProblem = await db
+    .select({ problemId: submissions.problemId, n: count(), students: countDistinct(submissions.userId) })
+    .from(submissions)
+    .where(and(eq(submissions.assignmentId, a.id), isNull(submissions.checkRevision)))
+    .groupBy(submissions.problemId);
+  const submitted = new Map(perProblem.map((r) => [r.problemId, r.n]));
+  const submitters = new Map(perProblem.map((r) => [r.problemId, r.students]));
+  const teacher = isTeacher(data.user);
 
   const options = await db
     .select({ id: problems.id, title: problems.title, judgeable: judgeableCases, can: problemLanguageListSql })
@@ -174,11 +177,18 @@ async function Assignment({
                       />
                     </td>
                     <td className="py-2 text-right">
-                      <DeleteButton
+                      <PurgeButton
                         action={removeAssignmentProblem.bind(null, a.id, p.problemId)}
                         label="移除"
-                        blocked={submitted.has(p.problemId) && `${submitted.get(p.problemId)} 筆提交，不能移除`}
-                        confirmText="從此作業移除？（題庫中的題目不受影響）"
+                        title={`從${kindLabels[a.kind]}移除 ${problemLabel(i)} 題「${p.title}」？（題目留在題庫）`}
+                        blocked={!teacher && submitted.has(p.problemId) && `${submitted.get(p.problemId)} 筆提交，只有老師可以移除`}
+                        consequences={[
+                          ...(submitted.has(p.problemId)
+                            ? [`${submitters.get(p.problemId)} 位學生在這題的 ${submitted.get(p.problemId)} 筆提交紀錄與成績`]
+                            : []),
+                          `這題的配分 ${p.score} 分：總分從 ${totalScore} 變成 ${totalScore - p.score} 分${items.length > i + 1 ? "，後面的題號往前移" : ""}`,
+                        ]}
+                        confirmName={submitted.has(p.problemId) ? `#${p.problemId}` : undefined}
                       />
                     </td>
                   </tr>
@@ -203,6 +213,25 @@ async function Assignment({
               新增。
             </p>
           )}
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-2 rounded-xl border border-red-200 p-5 dark:border-red-900/60">
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          {teacher
+            ? `刪除這份${kindLabels[a.kind]}會連同所有提交紀錄與成績一併刪除，無法復原。`
+            : `還沒有人提交時才能刪除這份${kindLabels[a.kind]}；有提交之後只有老師可以刪除。`}
+        </p>
+        <div>
+          <AssignmentDelete
+            courseId={course.id}
+            assignment={{ id: a.id, title: a.title, kind: a.kind, status: data.status }}
+            submissions={[...submitted.values()].reduce((sum, n) => sum + n, 0)}
+            students={(await keptSubmitterCounts(submissions.assignmentId, [a.id])).get(a.id) ?? 0}
+            problems={items.length}
+            teacher={teacher}
+            leave
+          />
         </div>
       </section>
     </div>

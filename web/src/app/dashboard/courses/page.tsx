@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { assignments, courseMembers, courses, submissions } from "@/db/schema";
 import { isTeacher, requireStaff } from "@/lib/auth";
 import { isKept } from "@/lib/deletion";
-import { DeleteButton } from "@/components/delete-button";
+import { PurgeButton } from "@/components/purge-button";
 import { deleteCourse } from "./actions";
 import { semesterLabels } from "./constants";
 import { CreateCourseForm } from "./create-course-form";
@@ -188,11 +188,16 @@ function CourseItem({
 
         {canDelete && (
           <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
-            <DeleteButton
+            <PurgeButton
               action={deleteCourse.bind(null, course.id)}
               label="刪除課程"
-              blocked={submissionCount > 0 && `已有 ${submissionCount} 筆提交，不能刪除這門課`}
-              confirmText={`刪除「${course.nameZh}」及其修課名單、作業與考試？`}
+              title={`刪除課程「${course.nameZh}」？`}
+              consequences={[
+                ...(submissionCount > 0 ? [`${submissionCount} 筆提交紀錄與它們的成績`] : []),
+                `${assignmentCount} 份作業與考試（題目留在題庫）`,
+                `修課名單（${memberCount} 人）與邀請；學生帳號保留`,
+              ]}
+              confirmName={submissionCount > 0 ? course.nameZh : undefined}
             />
           </div>
         )}

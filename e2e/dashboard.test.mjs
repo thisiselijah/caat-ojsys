@@ -185,35 +185,108 @@ const submission = async ({ assignment, problem, student }) => {
   return sub;
 };
 
-describe("what has submissions can't be deleted", () => {
-  test("assignment, its problem, course, account and problem are refused, and say so on the page", async () => {
-    const f = await fixture();
-    await submission(f);
-    const refused = async (url, name, args) => assert.match((await act(teacher.cookie, url, name, args)).value.error, /提交|仍被作業使用/, name);
-    await refused(f.url, "deleteAssignment", [f.course, f.assignment]);
-    await refused(`${f.url}/${f.assignment}`, "removeAssignmentProblem", [f.assignment, f.problem]);
-    await refused("/dashboard/courses", "deleteCourse", [f.course]);
-    await refused("/dashboard/accounts", "deleteAccount", [f.student.id]);
-    await refused(`/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem]);
-    assert.equal(await n("submissions where assignment_id = $1 and problem_id = $2 and user_id = $3", [f.assignment, f.problem, f.student.id]), 1);
+describe("deleting: teachers take everything, TAs only what nobody submitted to", () => {
+  const purged = async (f) => {
+    for (const [table, where, value] of [
+      ["submissions", "user_id", f.student.id],
+      ["submission_results", "submission_id", f.sub],
+    ]) {
+      assert.equal(await n(`${table} where ${where} = $1`, [value]), 0, table);
+    }
+  };
 
-    assert.match(await page(teacher.cookie, "/dashboard/courses"), /已有 1 筆提交，不能刪除這門課/);
-    assert.match(await page(teacher.cookie, f.url), /有 1 筆提交，不能刪除/);
-    assert.match(await page(teacher.cookie, `${f.url}/${f.assignment}`), /1 筆提交，不能移除/);
-    assert.match(await page(teacher.cookie, "/dashboard/accounts"), /有 1 筆提交，不能刪除/);
-    assert.match(await page(teacher.cookie, `/dashboard/problems/${f.problem}`), /已有 1 筆提交，不能刪除/);
+  test("a TA can't delete what students submitted to, and the pages say who can", async () => {
+    const f = await fixture();
+    f.sub = await submission(f);
+    const ta = await taUser(f.course);
+    const onlyTeachers = async (url, name, args) =>
+      assert.match((await act(ta.cookie, url, name, args)).value.error, /只有老師/, name);
+    await onlyTeachers(f.url, "deleteAssignment", [f.course, f.assignment]);
+    await onlyTeachers(`${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", [f.course, f.assignment]);
+    await onlyTeachers(`/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem]);
+    await onlyTeachers(`/dashboard/courses/${f.course}/members`, "deleteStudent", [f.course, f.student.id]);
+    // Courses and the account list are teachers' alone.
+    assert.equal((await act(ta.cookie, "/dashboard/courses", "deleteCourse", [f.course])).location, "/");
+    assert.equal((await act(ta.cookie, "/dashboard/accounts", "deleteAccount", [f.student.id])).location, "/");
+    await onlyTeachers(`${f.url}/${f.assignment}`, "removeAssignmentProblem", [f.assignment, f.problem]);
+    assert.equal(await n("submissions where id = $1", [f.sub]), 1);
+    for (const [table, value] of [["assignments", f.assignment], ["courses", f.course], ["users", f.student.id], ["problems", f.problem]]) {
+      assert.equal(await n(`${table} where id = $1`, [value]), 1, table);
+    }
+
+    assert.match(await page(ta.cookie, f.url), /有 1 筆提交，只有老師可以刪除/);
+    assert.match(await page(ta.cookie, `/dashboard/problems/${f.problem}`), /已有 1 筆學生提交，只有老師可以刪除/);
+    assert.match(await page(ta.cookie, `/dashboard/courses/${f.course}/members`), /有提交，只有老師能刪帳號/);
+    assert.match(await page(ta.cookie, `${f.url}/${f.assignment}`), /1 筆提交，只有老師可以移除/);
+    // A teacher gets the button, and a warning that says what goes.
+    const list = await page(teacher.cookie, f.url);
+    assert.doesNotMatch(list, /只有老師/);
+    assert.match(list, /1 位學生的 1 筆提交紀錄與成績/);
+    assert.match(await page(teacher.cookie, "/dashboard/courses"), /1 筆提交紀錄與它們的成績/);
   });
 
-  test("without submissions everything can still be deleted", async () => {
+  test("without submissions a TA can delete the assignment, the problem and the student", async () => {
     const f = await fixture();
-    assert.equal((await act(teacher.cookie, `${f.url}/${f.assignment}`, "removeAssignmentProblem", [f.assignment, f.problem])).value, undefined);
-    assert.equal((await act(teacher.cookie, f.url, "deleteAssignment", [f.course, f.assignment])).value, undefined);
-    assert.equal((await act(teacher.cookie, "/dashboard/courses", "deleteCourse", [f.course])).value, undefined);
-    assert.equal((await act(teacher.cookie, "/dashboard/accounts", "deleteAccount", [f.student.id])).value, undefined);
-    assert.equal((await act(teacher.cookie, `/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem])).location, "/dashboard/problems");
-    for (const [table, value] of [["assignments", f.assignment], ["courses", f.course], ["users", f.student.id], ["problems", f.problem]]) {
+    const ta = await taUser(f.course);
+    // Still in an assignment: take it out first.
+    assert.match((await act(ta.cookie, `/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem])).value.error, /仍被作業使用/);
+    assert.equal((await act(ta.cookie, `${f.url}/${f.assignment}`, "removeAssignmentProblem", [f.assignment, f.problem])).value, undefined);
+    assert.equal((await act(ta.cookie, `/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem])).location, "/dashboard/problems");
+    assert.equal(
+      (await act(ta.cookie, `${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", [f.course, f.assignment])).location,
+      f.url,
+    );
+    // A student who also takes a course the TA doesn't assist: not theirs to delete.
+    const other = await id("insert into courses (name_zh, name_en, year, semester) values ('別的課', 'O', 115, 1)");
+    await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [other, f.student.id]);
+    const members = `/dashboard/courses/${f.course}/members`;
+    assert.match((await act(ta.cookie, members, "deleteStudent", [f.course, f.student.id])).value.error, /沒有擔任助教的課程/);
+    await db.rows("delete from course_members where course_id = $1", [other]);
+    // Nor a TA, nor someone of another course.
+    assert.match((await act(ta.cookie, members, "deleteStudent", [f.course, ta.id])).value.error, /只能在這裡刪除學生/);
+    assert.equal((await act(ta.cookie, members, "deleteStudent", [f.course, f.student.id])).value, undefined);
+    for (const [table, value] of [["assignments", f.assignment], ["users", f.student.id], ["problems", f.problem]]) {
       assert.equal(await n(`${table} where id = $1`, [value]), 0, table);
     }
+  });
+
+  for (const [what, url, name, args, gone] of [
+    ["an assignment", (f) => f.url, "deleteAssignment", (f) => [f.course, f.assignment], (f) => ["assignments", f.assignment]],
+    ["an exam, from its page", (f) => `${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", (f) => [f.course, f.assignment], (f) => ["assignments", f.assignment]],
+    ["a course", () => "/dashboard/courses", "deleteCourse", (f) => [f.course], (f) => ["courses", f.course]],
+    ["an account", () => "/dashboard/accounts", "deleteAccount", (f) => [f.student.id], (f) => ["users", f.student.id]],
+    ["a student, from the member list", (f) => `/dashboard/courses/${f.course}/members`, "deleteStudent", (f) => [f.course, f.student.id], (f) => ["users", f.student.id]],
+    ["a problem", (f) => `/dashboard/problems/${f.problem}`, "deleteProblem", (f) => [f.problem], (f) => ["problems", f.problem]],
+  ]) {
+    test(`a teacher deleting ${what} takes the submissions with it`, async () => {
+      const f = await fixture();
+      await db.rows("update assignments set kind = 'exam' where id = $1", [f.assignment]);
+      f.sub = await submission(f);
+      const res = await act(teacher.cookie, url(f), name, args(f));
+      assert.equal(res.value?.error, undefined, JSON.stringify(res.value));
+      const [table, value] = gone(f);
+      assert.equal(await n(`${table} where id = $1`, [value]), 0, table);
+      await purged(f);
+      if (name === "deleteProblem") assert.equal(await n("assignment_problems where problem_id = $1", [f.problem]), 0);
+      if (name === "deleteCourse") assert.equal(await n("assignments where id = $1", [f.assignment]), 0);
+    });
+  }
+
+  test("a teacher taking a problem out of an assignment takes its submissions there, and only those", async () => {
+    const f = await fixture();
+    f.sub = await submission(f);
+    const other = await id("insert into problems (title) values ('q')");
+    await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, 2, 50)", [f.assignment, other]);
+    const stays = await submission({ ...f, problem: other });
+    const url = `${f.url}/${f.assignment}`;
+    assert.match(await page(teacher.cookie, url), /1 位學生在這題的 1 筆提交紀錄與成績/);
+    assert.equal((await act(teacher.cookie, url, "removeAssignmentProblem", [f.assignment, f.problem])).value, undefined);
+    assert.equal(await n("assignment_problems where assignment_id = $1 and problem_id = $2", [f.assignment, f.problem]), 0);
+    assert.equal(await n("submissions where id = $1", [f.sub]), 0);
+    assert.equal(await n("submission_results where submission_id = $1", [f.sub]), 0);
+    assert.equal(await n("submissions where id = $1", [stays]), 1);
+    assert.equal(await n("problems where id = $1", [f.problem]), 1, "the problem stays in the bank");
+    await db.rows("delete from submissions where id = $1", [stays]);
   });
 
   test("practice runs and checks of staff go with the problem or the account", async () => {
@@ -224,46 +297,56 @@ describe("what has submissions can't be deleted", () => {
       return problem;
     };
     const first = await run();
-    assert.equal((await act(teacher.cookie, `/dashboard/problems/${first}`, "deleteProblem", [first])).location, "/dashboard/problems");
+    assert.equal((await act(staff.cookie, `/dashboard/problems/${first}`, "deleteProblem", [first])).location, "/dashboard/problems");
     await run();
     assert.equal((await act(teacher.cookie, "/dashboard/accounts", "deleteAccount", [staff.id])).value, undefined);
     assert.equal(await n("users where id = $1", [staff.id]), 0);
   });
 
-  test("a student's submission outside an assignment is kept too, and a refused delete removes nothing", async () => {
+  test("a student's submission outside an assignment stops a TA too, and a refused delete removes nothing", async () => {
     const problem = await id("insert into problems (title) values ('old')");
     const student = await user("student");
+    const ta = await taUser();
     const practice = await id("insert into submissions (user_id, problem_id, language, code, practice) values ($1, $2, 'cpp', 'x', true)", [teacher.id, problem]);
     await db.rows("insert into submissions (user_id, problem_id, language, code) values ($1, $2, 'cpp', 'x')", [student.id, problem]);
-    assert.match((await act(teacher.cookie, `/dashboard/problems/${problem}`, "deleteProblem", [problem])).value.error, /提交/);
+    assert.match((await act(ta.cookie, `/dashboard/problems/${problem}`, "deleteProblem", [problem])).value.error, /只有老師/);
     assert.equal(await n("submissions where id = $1", [practice]), 1);
     await db.rows("delete from submissions where problem_id = $1", [problem]);
   });
 
-  for (const [what, name, args] of [
-    ["an assignment", "deleteAssignment", (f) => [f.course, f.assignment]],
-    ["a course", "deleteCourse", (f) => [f.course]],
-    ["an account", "deleteAccount", (f) => [f.student.id]],
-    ["a problem in an assignment", "removeAssignmentProblem", (f) => [f.assignment, f.problem]],
+  // A submission sent while the delete runs: the delete waits for it (row locks), then a
+  // TA's is refused and a teacher's takes it too. Never a submission left behind half-deleted.
+  for (const [what, name, args, where] of [
+    ["an assignment", "deleteAssignment", (f) => [f.course, f.assignment], (f) => f.url],
+    ["a student", "deleteStudent", (f) => [f.course, f.student.id], (f) => `/dashboard/courses/${f.course}/members`],
+    ["a problem in an assignment", "removeAssignmentProblem", (f) => [f.assignment, f.problem], (f) => `${f.url}/${f.assignment}`],
   ]) {
-    test(`a submission arriving while ${what} is being deleted wins`, async () => {
-      const f = await fixture();
-      const client = new Client({ connectionString: db.url });
-      await client.connect();
-      try {
-        await client.query("begin");
-        await client.query("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', 'x')", [f.student.id, f.problem, f.assignment]);
-        const url = name === "deleteAccount" ? "/dashboard/accounts" : name === "deleteCourse" ? "/dashboard/courses" : `${f.url}/${f.assignment}`;
-        const deleting = act(teacher.cookie, name === "deleteAssignment" ? f.url : url, name, args(f));
-        await sleep(700);
-        await client.query("commit");
-        assert.match((await deleting).value.error, /提交/);
-        assert.equal(await n("submissions where user_id = $1", [f.student.id]), 1);
-      } finally {
-        await client.end();
-      }
-      await db.rows("delete from submissions where user_id = $1", [f.student.id]);
-    });
+    for (const who of ["ta", "teacher"]) {
+      test(`a submission arriving while a ${who} deletes ${what}`, async () => {
+        const f = await fixture();
+        const ta = await taUser(f.course);
+        const client = new Client({ connectionString: db.url });
+        await client.connect();
+        try {
+          await client.query("begin");
+          await client.query("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', 'x')", [f.student.id, f.problem, f.assignment]);
+          const deleting = act((who === "ta" ? ta : teacher).cookie, where(f), name, args(f));
+          await sleep(700);
+          await client.query("commit");
+          const res = await deleting;
+          if (who === "ta") {
+            assert.match(res.value.error, /提交|只有老師/);
+            assert.equal(await n("submissions where user_id = $1", [f.student.id]), 1);
+          } else {
+            assert.equal(res.value?.error, undefined);
+            assert.equal(await n("submissions where user_id = $1", [f.student.id]), 0);
+          }
+        } finally {
+          await client.end();
+        }
+        await db.rows("delete from submissions where user_id = $1", [f.student.id]);
+      });
+    }
   }
 });
 

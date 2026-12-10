@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/app/(app)/submissions/auto-refresh";
 import type { ProblemMode } from "@/db/schema";
-import { DeleteButton } from "@/components/delete-button";
+import { PurgeButton } from "@/components/purge-button";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
 import { Markdown } from "@/components/markdown";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -85,7 +85,8 @@ const toneClass = {
   busy: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
 };
 
-export function Workbench({ data }: { data: Data }) {
+/** `teacher`: may delete it with everything that uses it (the server checks). */
+export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
   const { edits, values, change, markSaved } = useEdits(data.fields);
   const [studentView, setStudentView] = useState(false);
   const [left, setLeft] = useState<LeftTab>("statement");
@@ -323,17 +324,32 @@ export function Workbench({ data }: { data: Data }) {
                 </Link>
               </div>
               <div className="flex flex-col gap-1 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
-                <h3 className="font-medium">刪除題目</h3>
-                {data.submissionCount > 0 ? (
-                  <p className="text-zinc-500">已有 {data.submissionCount} 筆提交，不能刪除。</p>
-                ) : data.usages.length > 0 ? (
-                  <p className="text-zinc-500">需先從上面的作業中移除才能刪除。</p>
+                {/* One line saying what deleting takes, then the button: no heading repeating it. */}
+                {!teacher && data.submissionCount > 0 ? (
+                  <p className="text-zinc-500">刪除題目：已有 {data.submissionCount} 筆學生提交，只有老師可以刪除。</p>
+                ) : !teacher && data.usages.length > 0 ? (
+                  <p className="text-zinc-500">刪除題目：需先從上面的作業中移除才能刪除。</p>
                 ) : (
-                  <DeleteButton
-                    action={deleteProblem.bind(null, data.id)}
-                    label="刪除題目"
-                    confirmText={`刪除 #${data.id}「${data.fields.title}」及其 ${data.cases.length} 筆測資？`}
-                  />
+                  <div className="flex flex-col items-start gap-1">
+                    <p className="text-zinc-500">
+                      {data.usages.length > 0 || data.submissionCount > 0
+                        ? "連同使用它的作業關聯與學生提交一併刪除，無法復原。"
+                        : "刪除後無法復原。"}
+                    </p>
+                    <PurgeButton
+                      action={deleteProblem.bind(null, data.id)}
+                      label="刪除題目"
+                      title={`刪除 #${data.id}「${data.fields.title}」？`}
+                      consequences={[
+                        ...(data.usages.length > 0
+                          ? [`從 ${data.usages.length} 份作業／考試移除：${data.usages.map((u) => `${u.course}「${u.title}」`).join("、")}（各作業總分會變）`]
+                          : []),
+                        ...(data.submissionCount > 0 ? [`${data.submissionCount} 筆學生提交紀錄與成績`] : []),
+                        `題目本身、${data.cases.length} 筆測資、程式碼與驗證紀錄`,
+                      ]}
+                      confirmName={data.submissionCount > 0 || data.usages.length > 0 ? `#${data.id}` : undefined}
+                    />
+                  </div>
                 )}
               </div>
             </div>

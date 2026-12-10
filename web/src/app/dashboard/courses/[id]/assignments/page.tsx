@@ -4,11 +4,11 @@ import { Suspense } from "react";
 import { asc, count, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courses, submissions } from "@/db/schema";
-import { requireCourseManager } from "@/lib/auth";
-import { keptSubmissionCounts } from "@/lib/deletion";
-import { DeleteButton } from "@/components/delete-button";
+import { isTeacher, requireCourseManager } from "@/lib/auth";
+import { keptSubmissionCounts, keptSubmitterCounts } from "@/lib/deletion";
+import { AssignmentDelete } from "./assignment-delete";
 import { semesterLabels } from "../../constants";
-import { createAssignment, deleteAssignment } from "./actions";
+import { createAssignment } from "./actions";
 import {
   EXAM_DEFAULT_MINUTES,
   dateTimeFormat,
@@ -58,7 +58,7 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const courseId = Number(id);
   if (!Number.isInteger(courseId) || courseId <= 0) notFound();
-  await requireCourseManager(courseId);
+  const teacher = isTeacher(await requireCourseManager(courseId));
 
   const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
   if (!course) notFound();
@@ -81,6 +81,7 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
     .orderBy(asc(assignments.startsAt), asc(assignments.id));
 
   const kept = await keptSubmissionCounts(submissions.assignmentId, list.map((a) => a.id));
+  const submitters = await keptSubmitterCounts(submissions.assignmentId, list.map((a) => a.id));
   const defaults = defaultSchedule();
 
   return (
@@ -171,10 +172,13 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
                         >
                           成績 →
                         </Link>
-                        <DeleteButton
-                          action={deleteAssignment.bind(null, course.id, a.id)}
-                          blocked={kept.has(a.id) && `有 ${kept.get(a.id)} 筆提交，不能刪除`}
-                          confirmText={`刪除「${a.title}」？`}
+                        <AssignmentDelete
+                          courseId={course.id}
+                          assignment={a}
+                          submissions={kept.get(a.id) ?? 0}
+                          students={submitters.get(a.id) ?? 0}
+                          problems={a.problemCount}
+                          teacher={teacher}
                         />
                       </div>
                     </td>

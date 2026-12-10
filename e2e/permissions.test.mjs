@@ -154,6 +154,8 @@ const ACTIONS = {
   createAssignment: { who: "course", url: (w) => `${A(w)}/assignments`, args: (w) => [w.a, undefined, form({ kind: "homework", title: "新作業", description: "", startsAt: "2030-01-01T10:00", endsAt: "2030-01-02T10:00" })] },
   updateAssignment: { who: "course", url: HW, args: async (w) => [w.a, w.hw, undefined, await assignmentForm(w)] },
   deleteAssignment: { who: "course", url: (w) => `${A(w)}/assignments`, args: (w) => [w.a, w.empty] },
+  deleteAssignmentAndLeave: { who: "course", url: (w) => `${A(w)}/assignments/${w.empty}`, args: (w) => [w.a, w.empty] },
+  deleteStudent: { who: "course", url: (w) => `${A(w)}/members`, args: (w) => [w.a, w.student.id] },
   addAssignmentProblem: { who: "course", url: HW, args: (w) => [w.hw, undefined, form({ problemId: String(w.free), score: "10" })] },
   removeAssignmentProblem: { who: "course", url: HW, args: (w) => [w.hw, w.p] },
   updateProblemScore: { who: "course", url: HW, args: (w) => [w.hw, w.p, 100, 55] },
@@ -224,6 +226,8 @@ describe("actions", () => {
     const url = `/dashboard/courses/${w.b}/assignments`;
     await act(w.taB, url, "updateAssignment", [w.b, w.hw, undefined, data]);
     await act(w.taB, url, "deleteAssignment", [w.b, w.empty]);
+    await act(w.taB, url, "deleteAssignmentAndLeave", [w.b, w.empty]);
+    await act(w.taB, url, "deleteStudent", [w.b, w.student.id]);
     await act(w.taB, url, "removeMember", [w.b, w.student.id]);
     await act(w.taB, url, "cancelInvitation", [w.b, `INV${w.n}`]);
     for (const bad of [String(w.hw), [w.hw], null, 1.5, 999999999]) {
@@ -462,13 +466,15 @@ describe("submitting", () => {
     assert.match(await html(w.both, `/courses/${w.a}/assignments/${w.hw}`), /我的得分/);
   });
 
-  test("a former TA's practice still doesn't block a delete, their submission does", async () => {
+  test("a former TA's practice doesn't stop a TA's delete; a TA's own submission is taken only by a teacher's", async () => {
     const w = await world();
     await db.rows("insert into submissions (user_id, problem_id, language, code, practice) values ($1, $2, 'cpp', 'x', true)", [w.taB.id, w.free]);
     await db.rows("delete from course_members where user_id = $1", [w.taB.id]);
-    assert.equal((await act(w.teacher, `/dashboard/problems/${w.free}`, "deleteProblem", [w.free])).location, "/dashboard/problems");
+    assert.equal((await act(w.ta, `/dashboard/problems/${w.free}`, "deleteProblem", [w.free])).location, "/dashboard/problems");
     await db.rows("insert into submissions (user_id, problem_id, assignment_id, language, code) values ($1, $2, $3, 'cpp', 'x')", [w.ta.id, w.p, w.hw]);
-    assert.match((await act(w.teacher, "/dashboard/accounts", "deleteAccount", [w.ta.id])).value.error, /提交/);
+    assert.match((await act(w.otherTa, `${A(w)}/assignments`, "deleteAssignment", [w.a, w.hw])).value.error, /只有老師/);
+    assert.equal((await act(w.teacher, "/dashboard/accounts", "deleteAccount", [w.ta.id])).value, undefined);
+    assert.equal((await db.one("select count(*)::int n from submissions where user_id = $1", [w.ta.id])).n, 0);
   });
 });
 

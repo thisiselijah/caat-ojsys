@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
+import { courseInvitations, courseMembers, courses, submissions, users } from "@/db/schema";
 import { isTeacher, requireCourseManager } from "@/lib/auth";
+import { keptSubmissionCounts } from "@/lib/deletion";
+import { PurgeButton } from "@/components/purge-button";
 import { CopyField } from "@/components/copy-field";
 import { ActionButton, DeleteButton } from "@/components/delete-button";
 import { appUrl } from "@/lib/mail";
@@ -18,6 +20,7 @@ import {
   generateJoinLink,
   importInviteCsv,
   inviteOne,
+  deleteStudent,
   removeMember,
   setMemberRole,
 } from "./actions";
@@ -50,7 +53,8 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const courseId = Number(id);
   if (!Number.isInteger(courseId) || courseId <= 0) notFound();
-  const teacher = isTeacher(await requireCourseManager(courseId));
+  const me = await requireCourseManager(courseId);
+  const teacher = isTeacher(me);
 
   const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
   if (!course) notFound();
@@ -68,6 +72,20 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
       .innerJoin(users, eq(courseMembers.userId, users.id))
       .where(eq(courseMembers.courseId, courseId))
   ).sort(compareMembers);
+
+  // For deleting a student's account: what goes with it, and whether a TA may.
+  const studentIds = members.filter((m) => m.role === "student" && m.identity === "student").map((m) => m.userId);
+  const kept = await keptSubmissionCounts(submissions.userId, studentIds);
+  const elsewhere = Map.groupBy(
+    studentIds.length === 0
+      ? []
+      : await db
+          .select({ userId: courseMembers.userId, courseId: courseMembers.courseId, course: courses.nameZh })
+          .from(courseMembers)
+          .innerJoin(courses, eq(courses.id, courseMembers.courseId))
+          .where(inArray(courseMembers.userId, studentIds)),
+    (r) => r.userId,
+  );
 
   const invitations = await db
     .select({
@@ -242,11 +260,21 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
                         {teacher || m.role === "student" ? (
                           <DeleteButton
                             action={removeMember.bind(null, course.id, m.userId)}
-                            label="移除"
-                            confirmText={`移除「${m.account}」？`}
+                            label="移出課程"
+                            confirmText={`把「${m.account}」移出本課程？（帳號與提交紀錄保留）`}
                           />
                         ) : (
                           <span className="text-zinc-400">—</span>
+                        )}
+                        {studentIds.includes(m.userId) && (
+                          <StudentDelete
+                            courseId={course.id}
+                            student={m}
+                            submissions={kept.get(m.userId) ?? 0}
+                            others={(elsewhere.get(m.userId) ?? []).filter((r) => r.courseId !== course.id)}
+                            teacher={teacher}
+                            assisting={me.taCourseIds}
+                          />
                         )}
                       </div>
                     </td>
@@ -258,5 +286,41 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
         )}
       </section>
     </>
+  );
+}
+
+function StudentDelete({
+  courseId,
+  student,
+  submissions,
+  others,
+  teacher,
+  assisting,
+}: {
+  courseId: number;
+  student: { userId: number; account: string };
+  submissions: number;
+  others: { courseId: number; course: string }[];
+  teacher: boolean;
+  assisting: number[];
+}) {
+  const blocked = teacher
+    ? false
+    : submissions > 0
+      ? "有提交，只有老師能刪帳號"
+      : others.some((o) => !assisting.includes(o.courseId)) && "也修其他課，只有老師能刪帳號";
+  return (
+    <PurgeButton
+      action={deleteStudent.bind(null, courseId, student.userId)}
+      label="刪除帳號"
+      title={`刪除學生帳號「${student.account}」？`}
+      blocked={blocked}
+      consequences={[
+        `帳號「${student.account}」：無法再登入，所有課程的修課資料一併移除`,
+        ...(submissions > 0 ? [`${submissions} 筆提交紀錄與它們的成績（所有課程）`] : []),
+        ...(others.length > 0 ? [`也會從 ${others.map((o) => `「${o.course}」`).join("")}移除`] : []),
+      ]}
+      confirmName={submissions > 0 ? student.account : undefined}
+    />
   );
 }

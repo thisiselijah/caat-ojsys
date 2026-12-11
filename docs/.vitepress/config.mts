@@ -58,6 +58,7 @@ export default defineConfig({
             { text: "開發環境", link: "/dev/" },
             { text: "評測 worker（Rust）", link: "/dev/worker" },
             { text: "測試與形式化驗證", link: "/dev/testing" },
+            { text: "在虛擬機測試部署（Multipass）", link: "/dev/vm" },
           ],
         },
         {

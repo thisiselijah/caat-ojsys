@@ -60,7 +60,7 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
           <VerdictBadge verdict={s.verdict} size="lg" />
           {pointsLabel(s) && <span className="text-2xl font-semibold tabular-nums">{pointsLabel(s)}</span>}
           {casesLabel(s) && <span className="text-sm text-zinc-500 tabular-nums">{casesLabel(s)}</span>}
-          {!done && <span className="text-sm text-sky-600 dark:text-sky-400">評測中，頁面會自動更新…</span>}
+          {!done && <span className="text-sm text-sky-600 dark:text-sky-400">Judge 中，頁面會自動更新…</span>}
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
           <dt className="text-zinc-500">題目</dt>

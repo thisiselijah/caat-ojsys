@@ -1,34 +1,23 @@
 "use client";
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { cpp } from "@codemirror/lang-cpp";
 import { indentUnit } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { getLanguage, type LanguageId } from "@/lib/languages";
+import { useIsDark } from "@/components/theme-toggle";
 
 // One entry per supported language (see src/lib/languages.ts). Python has no
 // highlighting yet: @codemirror/lang-python isn't installed, so it's plain text.
 const languageExtensions: Record<LanguageId, () => Extension> = { cpp, c: cpp, python: () => [] };
 const languageExtension = (lang: LanguageId) => languageExtensions[lang]();
 
-/** Follows the OS light/dark setting, like the rest of the site. */
-function usePrefersDark(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const mq = window.matchMedia("(prefers-color-scheme: dark)");
-      mq.addEventListener("change", onChange);
-      return () => mq.removeEventListener("change", onChange);
-    },
-    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
-    () => false,
-  );
-}
 
 /**
  * Controlled CodeMirror editor with syntax highlighting for our languages,
- * 4-space indentation and a theme that follows dark mode. Needs the DOM:
+ * 4-space indentation and a theme that follows the page (light or dark). Needs the DOM:
  * load it through next/dynamic with ssr: false.
  */
 export function SourceEditor({
@@ -46,7 +35,7 @@ export function SourceEditor({
   height?: string;
   className?: string;
 }) {
-  const dark = usePrefersDark();
+  const dark = useIsDark();
   const extensions = useMemo(() => [languageExtension(language), indentUnit.of("    ")], [language]);
 
   return (

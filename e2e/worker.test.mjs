@@ -354,7 +354,8 @@ describe("function problems and checks", () => {
 
   async function fnProblem(cases = [["1 2", "3"], ["40 2", "42"]], { driver = DRIVER, starter = STARTER } = {}) {
     const id = await problem(cases);
-    await db.rows("update problems set mode = 'function', driver_code = $2, starter_code = $3, reference_code = $4, reference_language = 'cpp' where id = $1", [id, driver, starter, SOLUTION]);
+    await db.rows("update problems set mode = 'function' where id = $1", [id]);
+    await db.rows("insert into problem_languages (problem_id, language, starter_code, driver_code, reference_code) values ($1, 'cpp', $3, $2, $4)", [id, driver, starter, SOLUTION]);
     return id;
   }
   const revision = async (id) => (await db.one("select judge_revision from problems where id = $1", [id])).judge_revision;
@@ -402,6 +403,19 @@ describe("function problems and checks", () => {
     for (const code of ['#include "main.cpp"\n', `${SOLUTION}#include "main.cpp"\n`]) {
       assert.doesNotMatch((await judged(await submit(code, p))).message ?? "", /DRIVER_SECRET|cout|Solution\(\)/);
     }
+  });
+
+  test("the solution can't read the driver while it compiles", async () => {
+    await worker();
+    const p = await fnProblem();
+    await judged(await check(p));
+    // Found, it would be a compile error; not found, the solution is right.
+    const probe = `#if __has_include("main.cpp")\n#error found\n#endif\n${SOLUTION}`;
+    assert.equal((await judged(await submit(probe, p))).verdict, "AC");
+    const grab = `asm(".pushsection .rodata\\n.incbin \\"main.cpp\\"\\n.popsection");\n${SOLUTION}`;
+    const s = await judged(await submit(grab, p));
+    assert.equal(s.verdict, "CE");
+    assert.doesNotMatch(s.message ?? "", /DRIVER_SECRET|cout/);
   });
 
   test("a check catches a starter that doesn't fit the driver", async () => {
@@ -471,9 +485,13 @@ describe("function problems and checks", () => {
     await bumps("update problems set title = 't', description = 'd' where id = $1", false);
     await bumps("update testcases set is_sample = true where problem_id = $1", false);
     await bumps("update problems set time_limit_ms = 1500 where id = $1", true);
-    await bumps("update problems set driver_code = driver_code || ' ' where id = $1", true);
-    await bumps("update problems set starter_code = starter_code || ' ' where id = $1", true);
-    await bumps("update problems set reference_code = reference_code || ' ' where id = $1", true);
+    await bumps("update problem_languages set driver_code = driver_code || ' ' where problem_id = $1", true);
+    await bumps("update problem_languages set starter_code = starter_code || ' ' where problem_id = $1", true);
+    await bumps("update problem_languages set reference_code = reference_code || ' ' where problem_id = $1", true);
+    await bumps("update problem_languages set driver_code = driver_code where problem_id = $1", false);
+    await bumps("insert into problem_languages (problem_id, language, starter_code, driver_code) values ($1, 'python', 'x', 'y')", true);
+    await bumps("delete from problem_languages where problem_id = $1 and language = 'python'", true);
+    await bumps("update problems set reference_code = 'x' where id = $1", true);
     await bumps("update problems set mode = 'program' where id = $1", true);
     await bumps("update testcases set output = '9' where problem_id = $1", true);
     await bumps("insert into testcases (problem_id, position, input, output) values ($1, 9, '', '')", true);

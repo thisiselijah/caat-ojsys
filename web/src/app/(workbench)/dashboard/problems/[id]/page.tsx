@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { requireStaff } from "@/lib/auth";
+import { isTeacher, requireStaff } from "@/lib/auth";
 import { getWorkbench } from "./data";
 import { BackToBank } from "./ui";
 import { Workbench } from "./workbench";
@@ -34,12 +34,12 @@ function Loading() {
 }
 
 async function Editor({ params }: { params: Promise<{ id: string }> }) {
-  await requireStaff();
+  const user = await requireStaff();
 
   const problemId = Number((await params).id);
   if (!Number.isInteger(problemId) || problemId <= 0) notFound();
   const data = await getWorkbench(problemId);
   if (!data) notFound();
 
-  return <Workbench key={data.id} data={data} />;
+  return <Workbench key={data.id} data={data} teacher={isTeacher(user)} />;
 }

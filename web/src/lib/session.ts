@@ -1,10 +1,10 @@
 import "server-only";
 import { createHmac, randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
-import { eq } from "drizzle-orm";
+import { eq, lt, sql } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { revokedSessions, users } from "@/db/schema";
 
 const COOKIE_NAME = "session";
 // Outlives the session and logout. It never logs anyone in: it only tells a device
@@ -93,6 +93,19 @@ export async function getSession(): Promise<SessionPayload | null> {
   }
 }
 
+/**
+ * Logs this browser out: the cookie goes, and its session is revoked on the
+ * server (revoked_sessions), so a copy of the cookie stops working too.
+ */
 export async function deleteSession(): Promise<void> {
+  const session = await getSession();
+  if (session?.sid) {
+    // Kept as long as the token could still be valid; expired ones are swept here.
+    await db
+      .insert(revokedSessions)
+      .values({ sid: session.sid, expiresAt: sql`now() + make_interval(secs => ${MAX_AGE_SECONDS})` })
+      .onConflictDoNothing();
+    await db.delete(revokedSessions).where(lt(revokedSessions.expiresAt, sql`now()`));
+  }
   (await cookies()).set(COOKIE_NAME, "", { ...COOKIE_OPTIONS, maxAge: 0 });
 }

@@ -4,8 +4,9 @@ import { Suspense } from "react";
 import { canManageCourse, getCurrentUser } from "@/lib/auth";
 import { allowedHere, enforceExamLock } from "@/lib/exam";
 import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
+import { languageNames, sortLanguages } from "@/lib/languages";
 import { getAssignmentForViewer } from "@/lib/student";
-import { formatPoints, myGrades } from "@/lib/grades";
+import { countedRule, formatPoints, myGrades } from "@/lib/grades";
 import { Markdown } from "@/components/markdown";
 import { KindBadge, StatusBadge } from "../../../../assignment-badges";
 import { Narrow } from "../../../../narrow";
@@ -42,10 +43,10 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
   const totalScore = problems?.reduce((sum, p) => sum + p.score, 0) ?? 0;
   // An exam's scores wait for the staff to release them.
   const scoresHidden = assignment.resultsHidden && !canManageCourse(user, course.id);
-  // The viewer's best result per problem, scored as on the staff's grades page (src/lib/grades.ts).
+  // The viewer's last judged result per problem, scored as on the staff's grades page (src/lib/grades.ts).
   const graded = problems && !scoresHidden ? await myGrades(user.id, assignment, problems) : null;
   const tried = graded?.tried ?? new Set<number>();
-  const earned = (p: { problemId: number }) => graded?.best.get(p.problemId)?.points ?? 0;
+  const earned = (p: { problemId: number }) => graded?.counted.get(p.problemId)?.points ?? 0;
   const myTotal = problems?.reduce((sum, p) => sum + earned(p), 0) ?? 0;
   const attempted = tried.size > 0;
 
@@ -67,6 +68,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
         <p className="text-sm text-zinc-600 dark:text-zinc-300">
           計分：<span className="font-medium">{scoringLabels[assignment.scoring].label}</span>
           <span className="text-zinc-500">（{scoringLabels[assignment.scoring].detail}）</span>
+        </p>
+        <p className="text-sm text-zinc-600 dark:text-zinc-300">
+          語言：<span className="font-medium">{languageNames(assignment.languages)}</span>
         </p>
       </header>
 
@@ -94,6 +98,13 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                 </span>
               )}
             </h2>
+            {problems.length > 0 && (
+              <p className="-mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+                {countedRule(assignment.kind) === "last"
+                  ? "每題以最後一次提交計分，之後再交會取代先前的分數，即使比較低。"
+                  : "每題取得分最高的那次提交，之後再交不會讓分數變低。"}
+              </p>
+            )}
             {problems.length === 0 ? (
               <p className="text-sm text-zinc-500">這份{assignment.kind === "exam" ? "考試" : "作業"}還沒有題目。</p>
             ) : (
@@ -115,6 +126,10 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                           <Link href={`/problems/${p.problemId}?a=${assignment.id}`} className="font-medium underline-offset-4 hover:underline">
                             {p.title}
                           </Link>
+                          {/* A problem that takes fewer languages than the assignment (a function problem). */}
+                          {sortLanguages(assignment.languages).some((l) => !p.languages.includes(l)) && (
+                            <span className="ml-2 text-xs text-zinc-500">只能用 {languageNames(p.languages.filter((l) => (assignment.languages as string[]).includes(l)))}</span>
+                          )}
                         </td>
                         <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
                           {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB

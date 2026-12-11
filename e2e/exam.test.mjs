@@ -154,8 +154,10 @@ describe("results wait for the release", () => {
     ]);
 
     const detail = (await get(w.student, `/submissions/${wa}`)).html;
-    assert.ok(detail.includes("已評測（結果於公布後顯示）"));
-    for (const leak of ["WA 答案錯誤", "測資結果", "777", "555", "通過 1"]) assert.ok(!detail.includes(leak), leak);
+    assert.ok(detail.includes("已 Judge（結果於公布後顯示）"));
+    // Time and memory as the page writes them (7 ms, 777 KB; per case 5 ms, 555 KB): bare digits
+    // turn up in the hashes of script names.
+    for (const leak of ["WA 答案錯誤", "測資結果", "7 ms", "0.8 MB", "0.5 MB", "通過 1"]) assert.ok(!detail.includes(leak), leak);
     assert.ok((await get(w.student, `/submissions/${ce}`)).html.includes("COMPILER_SAYS"));
 
     const page = (await get(w.student, w.examPage)).html;
@@ -174,10 +176,12 @@ describe("results wait for the release", () => {
     assert.ok((await get(w.teacher, grades)).html.includes("已公布成績"));
     const detail = (await get(w.student, `/submissions/${wa}`)).html;
     assert.ok(detail.includes("WA 答案錯誤") && detail.includes("50／100 分"));
+    // What the hidden page is checked for, so that check can't pass by looking for the wrong text.
+    for (const shown of ["測資結果", "7 ms", "0.8 MB", "0.5 MB"]) assert.ok(detail.includes(shown), shown);
     assert.match((await get(w.student, w.examPage)).html, /我的得分/);
 
     await act(w.teacher, grades, "setResultsReleased", [w.exam, false]);
-    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("已評測（結果於公布後顯示）"));
+    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("已 Judge（結果於公布後顯示）"));
   });
 
   test("homework is never hidden", async () => {
@@ -260,7 +264,7 @@ describe("allowed IPs", () => {
       const { html } = await get(w.teacher, settings, from(ip));
       assert.ok(html.includes(`使用我目前的網路（${network}）`), `${ip} → ${network}`);
     }
-    assert.ok((await get(w.teacher, settings)).html.includes("無法偵測目前的網路"), "no Nginx in front");
+    assert.ok((await get(w.teacher, settings)).html.includes("偵測不到你目前的 IP"), "no Nginx in front");
     assert.ok((await get(w.teacher, `/dashboard/courses/${w.course}/assignments`, from("10.9.8.7"))).html.includes("10.9.8.0/24"), "when creating, too");
   });
 

@@ -155,6 +155,34 @@
       "when": 1795712544594,
       "tag": "0021_exam_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796916867524,
+      "tag": "0022_revoked_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796919481901,
+      "tag": "0023_history_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796926349726,
+      "tag": "0024_assignment_languages",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796927063835,
+      "tag": "0025_function_languages",
+      "breakpoints": true
     }
   ]
 }

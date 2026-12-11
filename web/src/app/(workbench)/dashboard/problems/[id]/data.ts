@@ -1,7 +1,18 @@
 import "server-only";
 import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, assignments, courses, problems, submissionResults, submissions, testcases } from "@/db/schema";
+import {
+  assignmentProblems,
+  assignments,
+  courses,
+  problemLanguages,
+  problems,
+  submissionResults,
+  submissions,
+  testcases,
+} from "@/db/schema";
+import { isLanguageId, sortLanguages, type LanguageId } from "@/lib/languages";
+import type { Verdict } from "@/db/schema";
 import { keptSubmissionCount } from "@/lib/deletion";
 import { assignmentStatusSql } from "@/lib/assignment-status";
 import { toFields } from "./fields";
@@ -42,51 +53,81 @@ export async function getWorkbench(problemId: number) {
     .innerJoin(courses, eq(courses.id, assignments.courseId))
     .where(eq(assignmentProblems.problemId, problemId));
 
-  const [latest] = await db
-    .select({
-      id: submissions.id,
-      revision: submissions.checkRevision,
-      verdict: submissions.verdict,
-      score: submissions.score,
-      message: submissions.message,
-    })
-    .from(submissions)
-    .where(and(eq(submissions.problemId, problemId), isNotNull(submissions.checkRevision)))
-    .orderBy(desc(submissions.id))
-    .limit(1);
+  const rows = await db.select().from(problemLanguages).where(eq(problemLanguages.problemId, problemId));
 
-  const check = latest
-    ? {
-        id: latest.id,
-        verdict: latest.verdict,
-        score: latest.score,
-        message: latest.message,
-        stale: latest.revision !== problem.judgeRevision,
-        results: await db
-          .select({
-            position: submissionResults.position,
-            testcaseId: submissionResults.testcaseId,
-            verdict: submissionResults.verdict,
-            timeMs: submissionResults.timeMs,
-            memoryKb: submissionResults.memoryKb,
-            input: sql<string | null>`left(${testcases.input}, ${OUTPUT_PREVIEW_CHARS})`,
-            expected: sql<string | null>`left(${testcases.output}, ${OUTPUT_PREVIEW_CHARS})`,
-            actual: sql<string | null>`left(${submissionResults.actualOutput}, ${OUTPUT_PREVIEW_CHARS})`,
-            actualBytes: sql<number | null>`octet_length(${submissionResults.actualOutput})`,
-            actualCut: sql<boolean>`coalesce(char_length(${submissionResults.actualOutput}) > ${OUTPUT_PREVIEW_CHARS}, false)`,
-            stderr: submissionResults.stderr,
-          })
-          .from(submissionResults)
-          .leftJoin(testcases, eq(testcases.id, submissionResults.testcaseId))
-          .where(eq(submissionResults.submissionId, latest.id))
-          .orderBy(submissionResults.position),
-      }
-    : null;
+  // The latest check of each reference: a whole program's (whatever its language), or
+  // each language's of a function problem, in the listed order.
+  const checked: (LanguageId | null)[] =
+    problem.mode === "function" ? sortLanguages(rows.map((r) => r.language)) : [null];
+  const checks = await Promise.all(
+    checked.map(async (language) => {
+      const [latest] = await db
+        .select({
+          id: submissions.id,
+          revision: submissions.checkRevision,
+          verdict: submissions.verdict,
+          score: submissions.score,
+          message: submissions.message,
+        })
+        .from(submissions)
+        .where(
+          and(
+            eq(submissions.problemId, problemId),
+            isNotNull(submissions.checkRevision),
+            language ? eq(submissions.language, language) : undefined,
+          ),
+        )
+        .orderBy(desc(submissions.id))
+        .limit(1);
+      return { language, check: latest ? await withResults(latest, problem.judgeRevision) : null };
+    }),
+  );
 
   const submissionCount = await keptSubmissionCount(submissions.problemId, problemId);
 
-  return { submissionCount, id: problem.id, fields: toFields(problem), cases, samples, usages, check };
+  return {
+    submissionCount,
+    id: problem.id,
+    fields: toFields(problem, rows),
+    // What students see of each language (the starter), for the student view.
+    savedLanguages: sortLanguages(rows.map((r) => r.language).filter(isLanguageId)),
+    cases,
+    samples,
+    usages,
+    checks,
+  };
+}
+
+async function withResults(
+  latest: { id: number; revision: number | null; verdict: Verdict; score: number | null; message: string | null },
+  judgeRevision: number,
+) {
+  return {
+    id: latest.id,
+    verdict: latest.verdict,
+    score: latest.score,
+    message: latest.message,
+    stale: latest.revision !== judgeRevision,
+    results: await db
+      .select({
+        position: submissionResults.position,
+        testcaseId: submissionResults.testcaseId,
+        verdict: submissionResults.verdict,
+        timeMs: submissionResults.timeMs,
+        memoryKb: submissionResults.memoryKb,
+        input: sql<string | null>`left(${testcases.input}, ${OUTPUT_PREVIEW_CHARS})`,
+        expected: sql<string | null>`left(${testcases.output}, ${OUTPUT_PREVIEW_CHARS})`,
+        actual: sql<string | null>`left(${submissionResults.actualOutput}, ${OUTPUT_PREVIEW_CHARS})`,
+        actualBytes: sql<number | null>`octet_length(${submissionResults.actualOutput})`,
+        actualCut: sql<boolean>`coalesce(char_length(${submissionResults.actualOutput}) > ${OUTPUT_PREVIEW_CHARS}, false)`,
+        stderr: submissionResults.stderr,
+      })
+      .from(submissionResults)
+      .leftJoin(testcases, eq(testcases.id, submissionResults.testcaseId))
+      .where(eq(submissionResults.submissionId, latest.id))
+      .orderBy(submissionResults.position),
+  };
 }
 
 export type Workbench = NonNullable<Awaited<ReturnType<typeof getWorkbench>>>;
-export type Check = NonNullable<Workbench["check"]>;
+export type Check = NonNullable<Workbench["checks"][number]["check"]>;

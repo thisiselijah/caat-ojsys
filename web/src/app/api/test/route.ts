@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { problems, submissions } from "@/db/schema";
+import { problemLanguages, problems, submissions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { isLanguageId, languageRefusal, MAX_SOURCE_BYTES } from "@/lib/languages";
+import { isLanguageId, languageNames, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { getVisibleProblem } from "@/lib/problems";
 import { testOnSamples } from "@/lib/sample-test";
 import { getSettings } from "@/lib/settings";
@@ -55,18 +55,21 @@ export async function POST(request: NextRequest) {
     return reply({ status: "unavailable", message: "這題沒有範例測資，無法測試" });
   }
 
-  const refusal = languageRefusal(problem.mode, language);
-  if (refusal) return reply({ error: refusal }, 400);
+  if (!problem.languages.includes(language)) {
+    return reply({ error: `這題只能用 ${languageNames(problem.languages)}` }, 400);
+  }
 
   let driver: string | null = null;
   let verified = false;
   if (problem.mode === "function") {
     const [hidden] = await db
-      .select({ driver: problems.driverCode, revision: problems.judgeRevision })
-      .from(problems)
-      .where(eq(problems.id, problem.id));
-    if (!hidden?.driver) return reply({ status: "unavailable", message: "此題的評測程式無法使用，請聯絡助教" });
+      .select({ driver: problemLanguages.driverCode, revision: problems.judgeRevision })
+      .from(problemLanguages)
+      .innerJoin(problems, eq(problems.id, problemLanguages.problemId))
+      .where(and(eq(problemLanguages.problemId, problem.id), eq(problemLanguages.language, language)));
+    if (!hidden?.driver) return reply({ status: "unavailable", message: "此題的 Judge 程式無法使用，請聯絡助教" });
     driver = hidden.driver;
+    // This language's reference passed at the current revision: a failed link is the student's.
     const [passed] = await db
       .select({ id: submissions.id })
       .from(submissions)
@@ -74,6 +77,7 @@ export async function POST(request: NextRequest) {
         and(
           eq(submissions.problemId, problem.id),
           eq(submissions.checkRevision, hidden.revision),
+          eq(submissions.language, language),
           eq(submissions.verdict, "AC"),
           eq(submissions.score, 100),
         ),

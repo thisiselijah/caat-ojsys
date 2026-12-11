@@ -33,9 +33,12 @@ pub struct Problem {
     pub memory_limit_kb: i32,
     /// "program" | "function"
     pub mode: String,
+    /// Function problems, in the job's language (problem_languages): None = the
+    /// problem has no such language.
     pub starter_code: Option<String>,
     pub driver_code: Option<String>,
-    /// The reference passed every case at the current revision.
+    /// The reference passed every case at the current revision: for a function
+    /// problem, the reference in the job's language, whose driver is the one used.
     pub verified: bool,
 }
 
@@ -131,17 +134,21 @@ pub async fn renew(pool: &PgPool, job: &Job, lease: Duration) -> Result<bool> {
     Ok(done.rows_affected() > 0)
 }
 
-pub async fn problem(pool: &PgPool, problem_id: i32) -> Result<Option<Problem>> {
+pub async fn problem(pool: &PgPool, problem_id: i32, language: &str) -> Result<Option<Problem>> {
     let query = sqlx::query_as::<_, Problem>(
-        "SELECT time_limit_ms, memory_limit_kb, mode::text AS mode, starter_code, driver_code,
+        "SELECT time_limit_ms, memory_limit_kb, mode::text AS mode, pl.starter_code, pl.driver_code,
                 EXISTS (
                   SELECT 1 FROM submissions s
                   WHERE s.problem_id = p.id AND s.check_revision = p.judge_revision
                     AND s.verdict = 'AC' AND s.score = 100
+                    AND (p.mode = 'program' OR s.language::text = $2)
                 ) AS verified
-         FROM problems p WHERE p.id = $1",
+         FROM problems p
+         LEFT JOIN problem_languages pl ON pl.problem_id = p.id AND pl.language::text = $2
+         WHERE p.id = $1",
     )
     .bind(problem_id)
+    .bind(language)
     .fetch_optional(pool);
     bounded(QUERY_TIMEOUT, "loading the problem", query).await
 }

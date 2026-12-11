@@ -1,5 +1,5 @@
 import "server-only";
-import { TESTCASE_MAX_BYTES } from "./constants";
+import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
 
 /**
  * One side of a test case: an uploaded file wins over the textarea. Text is

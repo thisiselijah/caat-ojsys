@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
-import type { TestcaseFormState } from "@/app/dashboard/problems/actions";
+import type { TestcaseFormState } from "./actions";
 import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
 
 const fileClass =

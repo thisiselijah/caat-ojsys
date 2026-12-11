@@ -3,9 +3,14 @@
 //! Languages (keep web/src/lib/sample-test.ts and web/src/lib/languages.ts in step):
 //! C11 and C++17 with GCC, Python 3.12 (whose "compile" is a syntax check).
 //!
-//! Function problems are C++ only: what is submitted is solution.cpp, linked
-//! into the problem's hidden driver (main.cpp) by an #include. Students never get
-//! compiler output that could show the driver.
+//! Function problems have a hidden driver per language (problem_languages). In C
+//! and C++ what is submitted is solution.c / solution.cpp, linked into the driver
+//! (main.c / main.cpp) by an #include. Students never get compiler output that
+//! could show the driver, and their code can't read it while it compiles: see
+//! `feeder`. (Once compiled, the driver's constants are in the same program as the
+//! solution, and so within its reach.) In Python the driver is main.py and does
+//! `from solution import *`: only solution.py is syntax-checked, and the driver,
+//! which must be there when it runs, can be read by the solution then.
 //!
 //! A check is the same thing for the reference answer, so it proves exactly
 //! what students will get; it also keeps outputs for the staff to look at.
@@ -24,8 +29,11 @@ const SEC: u64 = 1_000_000_000;
 const MB: u64 = 1 << 20;
 /// Compiler output kept for CE (characters).
 const MESSAGE_MAX_CHARS: usize = 8000;
-/// Force-included in function problems, so that neither side needs headers.
+/// Force-included in C++ function problems, so that neither side needs headers.
 const PRELUDE: &str = "#include <bits/stdc++.h>\nusing namespace std;\n";
+/// The same for C.
+const C_PRELUDE: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n\
+#include <stdbool.h>\n#include <stdint.h>\n#include <limits.h>\n#include <ctype.h>\n";
 /// Same limit as a test case in the web app.
 const ANSWER_MAX: usize = 3 << 20;
 /// Outputs kept by one check, in total.
@@ -34,8 +42,8 @@ const CHECK_OUTPUT_MAX: usize = 32 << 20;
 const PREVIEW_MAX_CHARS: usize = 4000;
 
 const MISMATCH: &str =
-    "無法和本題的評測程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
-const UNVERIFIED: &str = "此題的評測程式無法使用或尚未通過驗證，請聯絡助教";
+    "無法和本題的 Judge 程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
+const UNVERIFIED: &str = "此題的 Judge 程式無法使用或尚未通過驗證，請聯絡助教";
 
 /// Judges `job`. `Err` means the judging system failed (go-judge unreachable,
 /// hung, or an internal sandbox error): never the student's fault, the caller
@@ -53,9 +61,6 @@ pub async fn judge(
     let Some(lang) = Lang::parse(&job.language) else {
         return Ok(system_error(format!("不支援的語言：{}", job.language)));
     };
-    if problem.mode == "function" && lang != Lang::Cpp {
-        return Ok(system_error("函式題只支援 C++".into()));
-    }
     // A check still compiles, to prove the signature before there is test data.
     if cases.is_empty() && !job.is_check {
         return Ok(system_error("此題目還沒有測資".into()));
@@ -63,7 +68,8 @@ pub async fn judge(
     let driver = if problem.mode == "function" {
         match problem.driver_code.as_deref() {
             Some(driver) => Some(driver),
-            None => return Ok(system_error(UNVERIFIED.into())),
+            // The web app refuses these; the language may have been removed since.
+            None => return Ok(system_error(format!("此題不支援 {}", lang.label()))),
         }
     } else {
         None
@@ -72,22 +78,23 @@ pub async fn judge(
     // What students start from must fit the driver, not just the reference.
     if let (true, Some(driver)) = (job.is_check, driver) {
         let starter = problem.starter_code.as_deref().unwrap_or_default();
-        let r = gj
-            .run(
-                base,
-                compiler(Build::SyntaxWithDriver {
-                    solution: starter,
-                    driver,
-                }),
-            )
-            .await?;
+        let r = compile(
+            gj,
+            base,
+            Build::SyntaxWithDriver {
+                lang,
+                solution: starter,
+                driver,
+            },
+        )
+        .await?;
         if !r.exited_ok() {
             if !r.is_program_failure() {
                 bail!("checking the starter: {} {}", r.status, r.error);
             }
             return Ok(compile_error(
                 &r,
-                Some("學生起始碼和評測 main 無法一起編譯："),
+                Some("學生起始碼和 Judge main 無法一起編譯："),
             ));
         }
     }
@@ -95,6 +102,7 @@ pub async fn judge(
     // ── Compile ───────────────────────────────────────────────────────────
     let build = match driver {
         Some(driver) => Build::WithDriver {
+            lang,
             solution: &job.code,
             driver,
         },
@@ -103,20 +111,27 @@ pub async fn judge(
             code: &job.code,
         },
     };
-    let compiled = gj.run(base, compiler(build)).await?;
+    let compiled = compile(gj, base, build).await?;
 
-    let exe = compiled.file_ids.get(lang.program()).map(|id| CachedExe {
+    // Freed on drop, whatever happens next; all of it or nothing.
+    let names = build.left();
+    let kept: Vec<(String, String)> = names
+        .iter()
+        .filter_map(|&name| Some((name.to_string(), compiled.file_ids.get(name)?.clone())))
+        .collect();
+    let exe = CachedExe {
         gj: gj.clone(),
         base: base.to_string(),
-        id: id.clone(),
-    });
+        files: kept,
+    };
     // Success is "the compiler exited with 0 and left a program": a pile of warnings
     // overflowing the stderr collector must not turn into a CE.
     let exe = match exe {
-        Some(exe) if compiled.exited_ok() => exe,
+        exe if compiled.exited_ok() && exe.files.len() == names.len() => exe,
         _ if compiled.is_program_failure() => {
-            return if driver.is_some() && !job.is_check {
-                explain_to_student(gj, base, &job.code, problem.verified).await
+            // Python's check never sees the driver, so its message is the student's own.
+            return if driver.is_some() && !job.is_check && lang != Lang::Python {
+                explain_to_student(gj, base, lang, &job.code, problem.verified).await
             } else {
                 Ok(compile_error(&compiled, None))
             };
@@ -130,7 +145,7 @@ pub async fn judge(
 
     // ── Run each test case ────────────────────────────────────────────────
     Ok(aggregate(
-        run_cases(gj, base, lang, &exe.id, problem, cases, job.is_check).await?,
+        run_cases(gj, base, lang, &exe.files, problem, cases, job.is_check).await?,
     ))
 }
 
@@ -149,6 +164,23 @@ impl Lang {
             "cpp" => Some(Self::Cpp),
             "python" => Some(Self::Python),
             _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::C => "C11",
+            Self::Cpp => "C++17",
+            Self::Python => "Python 3.12",
+        }
+    }
+
+    /// Function problems: the student's file, which the driver includes or imports.
+    fn solution(self) -> &'static str {
+        match self {
+            Self::C => "solution.c",
+            Self::Cpp => "solution.cpp",
+            Self::Python => "solution.py",
         }
     }
 
@@ -185,18 +217,109 @@ enum Build<'a> {
         code: &'a str,
     },
     WithDriver {
+        lang: Lang,
         solution: &'a str,
         driver: &'a str,
     },
+    /// Checks only (the starter against the driver): the output is for the staff.
     SyntaxWithDriver {
+        lang: Lang,
         solution: &'a str,
         driver: &'a str,
     },
     /// The driver isn't even in the sandbox: safe to show to whoever wrote the code.
-    SyntaxAlone(&'a str),
+    SyntaxAlone {
+        lang: Lang,
+        solution: &'a str,
+    },
+}
+
+impl<'a> Build<'a> {
+    fn driver(self) -> Option<&'a str> {
+        match self {
+            Self::WithDriver { driver, .. } | Self::SyntaxWithDriver { driver, .. } => Some(driver),
+            Self::Program { .. } | Self::SyntaxAlone { .. } => None,
+        }
+    }
+
+    fn lang(self) -> Lang {
+        match self {
+            Self::Program { lang, .. }
+            | Self::WithDriver { lang, .. }
+            | Self::SyntaxWithDriver { lang, .. }
+            | Self::SyntaxAlone { lang, .. } => lang,
+        }
+    }
+
+    /// The driver reaches the compiler through a pipe (`feeder`): C and C++.
+    fn piped(self) -> bool {
+        self.driver().is_some() && self.lang() != Lang::Python
+    }
+
+    /// What the build leaves for running.
+    fn left(self) -> Vec<&'static str> {
+        match self {
+            Self::Program { lang, .. } => vec![lang.program()],
+            Self::WithDriver {
+                lang: Lang::Python, ..
+            } => vec!["main.py", "solution.py"],
+            Self::WithDriver { .. } => vec!["main"],
+            Self::SyntaxWithDriver { .. } | Self::SyntaxAlone { .. } => vec![],
+        }
+    }
 }
 
 const GCC_FLAGS: [&str; 3] = ["-O2", "-pipe", "-DONLINE_JUDGE"];
+/// Without -pipe: cc1plus, which holds the driver, has exited before the
+/// assembler (which runs the solution's `.incbin`s) starts.
+const DRIVER_GCC_FLAGS: [&str; 2] = ["-O2", "-DONLINE_JUDGE"];
+
+async fn compile(gj: &GoJudge, base: &str, build: Build<'_>) -> Result<RunResult> {
+    let cmd = compiler(build);
+    match build.driver() {
+        Some(driver) if build.piped() => {
+            gj.run_piped(base, feeder(build.lang(), driver), cmd).await
+        }
+        _ => gj.run(base, cmd).await,
+    }
+}
+
+/// How the driver reaches g++: through a pipe, from `cat` in a sandbox of its
+/// own. The compiling sandbox has no driver file, so what the solution can make
+/// the compiler read (`#include`, `__has_include`, `asm(".incbin")`, /dev/stdin)
+/// finds nothing: cc1plus reads the pipe to its end before looking at the solution.
+fn feeder(lang: Lang, driver: &str) -> Cmd {
+    let file = lang.source();
+    Cmd {
+        args: vec!["/bin/cat".into(), file.into()],
+        env: vec![ENV.into()],
+        files: [
+            StdFile::Content {
+                content: String::new(),
+            },
+            StdFile::Piped,
+            StdFile::Collector {
+                name: "stderr",
+                max: 4096,
+                pipe: true,
+            },
+        ],
+        cpu_limit: 5 * SEC,
+        clock_limit: 30 * SEC,
+        memory_limit: 64 * MB,
+        stack_limit: 8 * MB,
+        proc_limit: 1,
+        // So that compiler messages (for the staff) say main.cpp, not <stdin>.
+        copy_in: HashMap::from([(
+            file.into(),
+            CopyIn::Content {
+                content: format!("#line 1 \"{file}\"\n{driver}"),
+            },
+        )]),
+        copy_out: vec![],
+        copy_out_cached: vec![],
+    }
+}
 
 fn compiler(build: Build) -> Cmd {
     let (args, sources, cached): (Vec<&str>, Vec<(&str, &str)>, Vec<&str>) = match build {
@@ -219,9 +342,17 @@ fn compiler(build: Build) -> Cmd {
             };
             (args, vec![(lang.source(), code)], vec![lang.program()])
         }
-        _ => cpp_with_driver(build),
+        _ if build.lang() == Lang::Python => python_with_driver(build),
+        _ => c_with_driver(build),
     };
-    let needs_prelude = !matches!(build, Build::Program { .. });
+    let prelude = match build {
+        Build::Program { .. } => None,
+        _ => match build.lang() {
+            Lang::C => Some(C_PRELUDE),
+            Lang::Cpp => Some(PRELUDE),
+            Lang::Python => None,
+        },
+    };
 
     let mut copy_in: HashMap<String, CopyIn> = sources
         .iter()
@@ -230,8 +361,8 @@ fn compiler(build: Build) -> Cmd {
             (name.to_string(), CopyIn::Content { content })
         })
         .collect();
-    if needs_prelude {
-        let content = PRELUDE.to_string();
+    if let Some(prelude) = prelude {
+        let content = prelude.to_string();
         copy_in.insert("prelude.h".into(), CopyIn::Content { content });
     }
 
@@ -239,8 +370,12 @@ fn compiler(build: Build) -> Cmd {
         args: args.into_iter().map(String::from).collect(),
         env: vec![ENV.into()],
         files: [
-            StdFile::Content {
-                content: String::new(),
+            if build.piped() {
+                StdFile::Piped
+            } else {
+                StdFile::Content {
+                    content: String::new(),
+                }
             },
             StdFile::Collector {
                 name: "stdout",
@@ -264,38 +399,82 @@ fn compiler(build: Build) -> Cmd {
     }
 }
 
-/// Function problems (C++ only): (g++ arguments, sources, cached outputs).
-fn cpp_with_driver<'a>(
+/// Function problems in C or C++: (compiler arguments, sources, cached outputs).
+fn c_with_driver<'a>(
     build: Build<'a>,
 ) -> (
     Vec<&'static str>,
     Vec<(&'static str, &'a str)>,
     Vec<&'static str>,
 ) {
-    let mut args = [
-        &["/usr/bin/g++", "-std=gnu++17"][..],
-        &GCC_FLAGS,
-        &["-include", "prelude.h"],
-    ]
-    .concat();
-    let (sources, output): (Vec<(&str, &str)>, bool) = match build {
+    let (solution, output) = match build {
         Build::Program { .. } => unreachable!("whole programs are built by compiler()"),
-        Build::WithDriver { solution, driver } => {
-            (vec![("main.cpp", driver), ("solution.cpp", solution)], true)
+        Build::WithDriver { solution, .. } => (solution, true),
+        Build::SyntaxWithDriver { solution, .. } | Build::SyntaxAlone { solution, .. } => {
+            (solution, false)
         }
-        Build::SyntaxWithDriver { solution, driver } => (
-            vec![("main.cpp", driver), ("solution.cpp", solution)],
-            false,
-        ),
-        Build::SyntaxAlone(code) => (vec![("solution.cpp", code)], false),
     };
+    let lang = build.lang();
+    let piped = build.piped();
+    let mut args = match lang {
+        Lang::C => vec!["/usr/bin/gcc", "-std=gnu11"],
+        _ => vec!["/usr/bin/g++", "-std=gnu++17"],
+    };
+    args.extend_from_slice(if piped {
+        &DRIVER_GCC_FLAGS[..]
+    } else {
+        &GCC_FLAGS[..]
+    });
+    args.extend(["-include", "prelude.h"]);
     if output {
         args.extend(["-o", "main"]);
     } else {
         args.push("-fsyntax-only");
     }
-    args.push(sources[0].0);
-    (args, sources, if output { vec!["main"] } else { vec![] })
+    // The driver, from `feeder`, includes the solution.
+    if piped {
+        args.extend(["-x", if lang == Lang::C { "c" } else { "c++" }, "-"]);
+    } else {
+        args.push(lang.solution());
+    }
+    if output && lang == Lang::C {
+        args.push("-lm");
+    }
+    (args, vec![(lang.solution(), solution)], build.left())
+}
+
+/// Function problems in Python: only a syntax check, of the solution alone unless
+/// this is a check (whose output is for the staff). The driver is copied in to be
+/// kept for running: nothing of it shows in the student's messages.
+fn python_with_driver<'a>(
+    build: Build<'a>,
+) -> (
+    Vec<&'static str>,
+    Vec<(&'static str, &'a str)>,
+    Vec<&'static str>,
+) {
+    match build {
+        Build::WithDriver {
+            solution, driver, ..
+        } => (
+            vec![PYTHON, "-m", "py_compile", "solution.py"],
+            vec![("solution.py", solution), ("main.py", driver)],
+            build.left(),
+        ),
+        Build::SyntaxWithDriver {
+            solution, driver, ..
+        } => (
+            vec![PYTHON, "-m", "py_compile", "solution.py", "main.py"],
+            vec![("solution.py", solution), ("main.py", driver)],
+            vec![],
+        ),
+        Build::SyntaxAlone { solution, .. } => (
+            vec![PYTHON, "-m", "py_compile", "solution.py"],
+            vec![("solution.py", solution)],
+            vec![],
+        ),
+        Build::Program { .. } => unreachable!("whole programs are built by compiler()"),
+    }
 }
 
 /// A function solution didn't build with the driver. The compiler's output
@@ -303,10 +482,19 @@ fn cpp_with_driver<'a>(
 async fn explain_to_student(
     gj: &GoJudge,
     base: &str,
+    lang: Lang,
     code: &str,
     verified: bool,
 ) -> Result<Outcome> {
-    let alone = gj.run(base, compiler(Build::SyntaxAlone(code))).await?;
+    let alone = compile(
+        gj,
+        base,
+        Build::SyntaxAlone {
+            lang,
+            solution: code,
+        },
+    )
+    .await?;
     if !alone.exited_ok() {
         if !alone.is_program_failure() {
             bail!(
@@ -332,22 +520,24 @@ async fn explain_to_student(
     })
 }
 
-/// The compiled program in go-judge's file store; freed on drop, so also when
-/// judging fails or is cancelled.
+/// What the build left in go-judge's file store, (name, file id); freed on drop, so
+/// also when judging fails or is cancelled.
 struct CachedExe {
     gj: GoJudge,
     base: String,
-    id: String,
+    files: Vec<(String, String)>,
 }
 
 impl Drop for CachedExe {
     fn drop(&mut self) {
-        let (gj, base, id) = (self.gj.clone(), self.base.clone(), self.id.clone());
-        tokio::spawn(async move {
-            if let Err(e) = gj.delete_file(&base, &id).await {
-                tracing::warn!("could not delete cached file {id}: {e:#}");
-            }
-        });
+        for (_, id) in std::mem::take(&mut self.files) {
+            let (gj, base) = (self.gj.clone(), self.base.clone());
+            tokio::spawn(async move {
+                if let Err(e) = gj.delete_file(&base, &id).await {
+                    tracing::warn!("could not delete cached file {id}: {e:#}");
+                }
+            });
+        }
     }
 }
 
@@ -380,7 +570,7 @@ async fn run_cases(
     gj: &GoJudge,
     base: &str,
     lang: Lang,
-    exe: &str,
+    exe: &[(String, String)],
     problem: &Problem,
     cases: &[Testcase],
     is_check: bool,
@@ -424,12 +614,17 @@ async fn run_cases(
                     memory_limit: memory,
                     stack_limit: memory,
                     proc_limit: 1,
-                    copy_in: HashMap::from([(
-                        lang.program().into(),
-                        CopyIn::Cached {
-                            file_id: exe.into(),
-                        },
-                    )]),
+                    copy_in: exe
+                        .iter()
+                        .map(|(name, id)| {
+                            (
+                                name.clone(),
+                                CopyIn::Cached {
+                                    file_id: id.clone(),
+                                },
+                            )
+                        })
+                        .collect(),
                     copy_out: if is_check {
                         vec!["stdout", "stderr"]
                     } else {
@@ -663,12 +858,87 @@ mod tests {
         assert_eq!(case_verdict(&ok, None).unwrap(), None);
     }
 
-    #[test]
-    fn the_student_visible_build_has_no_driver() {
-        let cmd = compiler(Build::SyntaxAlone("int f();"));
+    fn files(cmd: &Cmd) -> Vec<String> {
         let mut files: Vec<_> = cmd.copy_in.keys().cloned().collect();
         files.sort();
-        assert_eq!(files, ["prelude.h", "solution.cpp"]);
+        files
+    }
+
+    #[test]
+    fn the_student_visible_build_has_no_driver() {
+        for (lang, expected) in [
+            (Lang::Cpp, &["prelude.h", "solution.cpp"][..]),
+            (Lang::C, &["prelude.h", "solution.c"][..]),
+            (Lang::Python, &["solution.py"][..]),
+        ] {
+            let cmd = compiler(Build::SyntaxAlone {
+                lang,
+                solution: "int f();",
+            });
+            assert_eq!(files(&cmd), expected);
+        }
+    }
+
+    #[test]
+    fn the_driver_is_never_a_file_where_the_solution_compiles() {
+        for (lang, solution, x, file) in [
+            (Lang::Cpp, "solution.cpp", "c++", "main.cpp"),
+            (Lang::C, "solution.c", "c", "main.c"),
+        ] {
+            for build in [
+                Build::WithDriver {
+                    lang,
+                    solution: "s",
+                    driver: "DRIVER",
+                },
+                Build::SyntaxWithDriver {
+                    lang,
+                    solution: "s",
+                    driver: "DRIVER",
+                },
+            ] {
+                let cmd = compiler(build);
+                assert_eq!(files(&cmd), ["prelude.h", solution]);
+                let dash = cmd.args.iter().position(|a| a == "-").unwrap();
+                assert_eq!(cmd.args[dash - 2..=dash], ["-x", x, "-"]);
+                assert!(matches!(cmd.files[0], StdFile::Piped));
+                assert!(
+                    !cmd.args.contains(&"-pipe".into()),
+                    "cc1 must be gone before `as` runs"
+                );
+                let json = serde_json::to_string(&cmd).unwrap();
+                assert!(!json.contains("DRIVER"));
+                assert!(json.starts_with(r#"{"args""#) && json.contains(r#""files":[null,"#));
+
+                let feed = feeder(lang, "DRIVER");
+                assert!(matches!(feed.files[1], StdFile::Piped));
+                assert_eq!(feed.args, ["/bin/cat", file]);
+                assert!(serde_json::to_string(&feed).unwrap().contains("DRIVER"));
+            }
+        }
+    }
+
+    #[test]
+    fn python_checks_only_the_solution_for_students() {
+        let build = Build::WithDriver {
+            lang: Lang::Python,
+            solution: "s",
+            driver: "DRIVER",
+        };
+        assert!(!build.piped());
+        let cmd = compiler(build);
+        assert_eq!(cmd.args, [PYTHON, "-m", "py_compile", "solution.py"]);
+        assert_eq!(files(&cmd), ["main.py", "solution.py"]);
+        assert_eq!(cmd.copy_out_cached, ["main.py", "solution.py"]);
+        assert!(matches!(cmd.files[0], StdFile::Content { .. }));
+        // A check of the starter also checks the driver: that output is for the staff.
+        let check = compiler(Build::SyntaxWithDriver {
+            lang: Lang::Python,
+            solution: "s",
+            driver: "DRIVER",
+        });
+        assert_eq!(check.args[3..], ["solution.py", "main.py"]);
+        assert!(check.copy_out_cached.is_empty());
     }
 
     #[test]
@@ -690,13 +960,26 @@ mod tests {
         assert_eq!(py.copy_out_cached, ["main.py"]);
         assert_eq!(Lang::Python.run_args(), [PYTHON, "-B", "main.py"]);
         assert_eq!(Lang::C.run_args(), ["main"]);
-        // Function problems: C++17 with the prelude, whatever is submitted.
-        let f = compiler(Build::WithDriver {
-            solution: "s",
-            driver: "d",
-        });
-        assert_eq!(f.args[..2], ["/usr/bin/g++", "-std=gnu++17"]);
-        assert!(f.copy_in.contains_key("prelude.h"));
+        // Function problems: each language with its own compiler and prelude.
+        let f = |lang| {
+            compiler(Build::WithDriver {
+                lang,
+                solution: "s",
+                driver: "d",
+            })
+        };
+        let cpp = f(Lang::Cpp);
+        assert_eq!(cpp.args[..2], ["/usr/bin/g++", "-std=gnu++17"]);
+        assert!(
+            matches!(&cpp.copy_in["prelude.h"], CopyIn::Content { content } if content == PRELUDE)
+        );
+        let c = f(Lang::C);
+        assert_eq!(c.args[..2], ["/usr/bin/gcc", "-std=gnu11"]);
+        assert!(c.args.ends_with(&["-".into(), "-lm".into()]));
+        assert!(
+            matches!(&c.copy_in["prelude.h"], CopyIn::Content { content } if content == C_PRELUDE)
+        );
+        assert_eq!(c.copy_out_cached, ["main"]);
         assert_eq!(Lang::parse("java"), None);
     }
 

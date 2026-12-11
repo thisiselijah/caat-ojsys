@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { logout } from "@/app/actions/auth";
 import { footerHeightClass } from "@/components/footer";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { clearDrafts } from "@/lib/draft-key";
 import type { AssignmentKind, CourseRole } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
 
@@ -205,7 +207,9 @@ export function SidebarShell({
             <p className="truncate font-medium">{account}</p>
             <p className="text-xs text-zinc-500">{identityLabel}</p>
           </div>
-          <form action={logout}>
+          <ThemeToggle />
+          {/* Drafts go at logout (src/lib/draft-key.ts); the login screen clears them too. */}
+          <form action={logout} onSubmit={clearDrafts}>
             <button
               type="submit"
               className="rounded-md px-2 py-1 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"

@@ -1,4 +1,5 @@
 import "server-only";
+import { problemLanguageListSql } from "@/lib/problem-languages";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -107,7 +108,7 @@ export async function getAssignmentForViewer(viewer: Viewer, courseId: number, a
   if (!course) return null;
 
   const [assignment] = await db
-    .select({ ...assignmentColumns, description: assignments.description })
+    .select({ ...assignmentColumns, description: assignments.description, languages: assignments.languages })
     .from(assignments)
     .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)))
     .limit(1);
@@ -122,6 +123,7 @@ export async function getAssignmentForViewer(viewer: Viewer, courseId: number, a
           timeLimitMs: problems.timeLimitMs,
           memoryLimitKb: problems.memoryLimitKb,
           score: assignmentProblems.score,
+          languages: problemLanguageListSql,
         })
         .from(assignmentProblems)
         .innerJoin(problems, eq(problems.id, assignmentProblems.problemId))

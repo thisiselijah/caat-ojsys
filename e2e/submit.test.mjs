@@ -108,6 +108,10 @@ test("invalid submissions are rejected and not stored", async () => {
   await rejected(students, { assignmentId: null }, "請選擇要提交的作業");
   await rejected(students, { code: "  " }, "程式碼是空的");
   await rejected(students, { language: "java" }, "不支援的語言");
+  // The assignment's languages: C only here.
+  const { id: cOnly } = await db.one("insert into assignments (course_id, title, starts_at, ends_at, languages) values ($1, 'C only', now() - interval '1 hour', now() + interval '1 day', '{c}') returning id", [cid]);
+  await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, 1, 50)", [cOnly, pid]);
+  await rejected(students, { assignmentId: cOnly }, "這份作業只接受 C11");
   await rejected(students, { problemId: "1; drop" }, "參數錯誤");
   await rejected(null, {}, "請先登入");
   assert.equal((await db.rows("select id from submissions")).length, 0);
@@ -166,7 +170,7 @@ test("at most 3 submissions waiting per student", async () => {
      from generate_series(1, 3)`,
     [students.userId, pid, open],
   );
-  assert.deepEqual(await submit(students), { ok: false, error: "還有提交在等待評測，請稍候" });
+  assert.deepEqual(await submit(students), { ok: false, error: "還有提交在等待 Judge，請稍候" });
 });
 
 test("staff can practise, without cooldown", async () => {
@@ -198,11 +202,11 @@ describe("function problems on the web", () => {
   }
 
   before(async () => {
-    fn = (await db.one(
-      `insert into problems (title, mode, starter_code, driver_code, reference_code, reference_language)
-       values ('fn', 'function', $1, $2, $3, 'cpp') returning id`,
-      [starter, driver, reference],
-    )).id;
+    fn = (await db.one("insert into problems (title, mode) values ('fn', 'function') returning id")).id;
+    await db.rows(
+      "insert into problem_languages (problem_id, language, starter_code, driver_code, reference_code) values ($1, 'cpp', $2, $3, $4)",
+      [fn, starter, driver, reference],
+    );
     await db.rows("insert into testcases (problem_id, position, input, output, is_sample) values ($1, 1, '1 2', '3', true), ($1, 2, '70000 7', null, true)", [fn]);
     await db.rows("insert into assignment_problems (assignment_id, problem_id, position) values ($1, $2, 2)", [open, fn]);
     caseId = (await db.one("select id from testcases where problem_id = $1 and output is null", [fn])).id;
@@ -232,6 +236,7 @@ describe("function problems on the web", () => {
     const state = () =>
       db.one(
         `select (select to_jsonb(p) from problems p where p.id = $1) as problem,
+                (select jsonb_agg(l order by l.language) from problem_languages l where l.problem_id = $1) as languages,
                 (select jsonb_agg(t order by t.id) from testcases t where t.problem_id = $1) as cases,
                 (select count(*) from submissions where problem_id = $1) as submissions`,
         [fn],
@@ -239,6 +244,7 @@ describe("function problems on the web", () => {
     const before = await state();
     const calls = [
       ["saveWorkbench", [fn, { title: { from: "fn", to: "pwned" } }, true]],
+      ["saveWorkbench", [fn, { languages: { from: "cpp", to: "cpp,python" }, "driver:python": { from: "", to: "import solution" } }, false]],
       ["acceptAnswers", [fn, checkId, [caseId]]],
       ["loadCheckOutput", [fn, checkId, 2]],
       ["loadTestcase", [fn, caseId]],
@@ -268,9 +274,54 @@ describe("function problems on the web", () => {
     await db.rows("update submissions set verdict = 'AC' where user_id = $1 and verdict = 'JUDGING'", [students.userId]);
     await skipCooldown();
     for (const language of ["c", "python"]) {
-      assert.deepEqual(await submit(students, { problemId: fn, language, code: "print(1)" }), { ok: false, error: "函式題只能用 C++" }, language);
+      assert.deepEqual(await submit(students, { problemId: fn, language, code: "print(1)" }), { ok: false, error: "這題只能用 C++17" }, language);
     }
     const sent = await submit(students, { problemId: fn, code: reference });
     assert.equal((await judged(sent.ref)).score, 100);
+  });
+
+  test("another language: its own starter, driver and reference, each checked", async () => {
+    const pyStarter = "def STARTER_PY(a, b):\n    return 0\n";
+    const pyDriver = "from solution import *\n# DRIVER_PY_SECRET\na, b = map(int, input().split())\nprint(STARTER_PY(a, b))\n";
+    const pyReference = "def STARTER_PY(a, b):\n    return a + b  # REFERENCE_PY_SECRET\n";
+    const add = (driver) => ({
+      languages: { from: "cpp", to: "cpp,python" },
+      "starter:python": { from: "", to: pyStarter },
+      "driver:python": { from: "", to: driver },
+      "reference:python": { from: "", to: pyReference },
+    });
+    // The driver has to take the solution in.
+    assert.match(await action(teacher, "saveWorkbench", [fn, add("print(1)\n"), false]), /Python 3\.12 的 Judge main 需要有一行 from solution import \*/);
+    assert.equal((await db.rows("select 1 from problem_languages where problem_id = $1", [fn])).length, 1);
+
+    const { judge_revision: before } = await db.one("select judge_revision from problems where id = $1", [fn]);
+    await action(teacher, "saveWorkbench", [fn, add(pyDriver), true]);
+    assert.ok((await db.one("select judge_revision from problems where id = $1", [fn])).judge_revision > before, "a new language invalidates the checks");
+    // One check per language, both at the new revision, both passing.
+    const checks = await db.rows(
+      "select ref, language from submissions where problem_id = $1 and check_revision = (select judge_revision from problems where id = $1) order by language",
+      [fn],
+    );
+    assert.deepEqual(checks.map((c) => c.language), ["cpp", "python"]);
+    for (const c of checks) assert.deepEqual([(await judged(c.ref)).verdict, (await judged(c.ref)).score], ["AC", 100], c.language);
+
+    // Students: both signatures, the language menu, never a driver or a reference.
+    const html = await page(students, `/problems/${fn}`);
+    assert.ok(html.includes("STARTER_VISIBLE") && html.includes("STARTER_PY"));
+    assert.doesNotMatch(html, /DRIVER_SECRET|DRIVER_PY_SECRET|REFERENCE_SECRET|REFERENCE_PY_SECRET/);
+    await skipCooldown();
+    const sent = await submit(students, { problemId: fn, language: "python", code: pyReference.replace("# REFERENCE_PY_SECRET", "") });
+    assert.equal((await judged(sent.ref)).score, 100);
+    await skipCooldown();
+    assert.deepEqual(await submit(students, { problemId: fn, language: "c", code: "int x;" }), { ok: false, error: "這題只能用 C++17、Python 3.12" });
+
+    // Taken out again: its row goes, and with it the language.
+    const workbench = await page(teacher, `/dashboard/problems/${fn}`);
+    assert.match(workbench, /函式題語言/);
+    assert.match(await action(teacher, "saveWorkbench", [fn, { languages: { from: "cpp,python", to: "" } }, false]), /函式題至少要有一種語言/);
+    await action(teacher, "saveWorkbench", [fn, { languages: { from: "cpp,python", to: "cpp" } }, false]);
+    assert.deepEqual((await db.rows("select language from problem_languages where problem_id = $1", [fn])).map((r) => r.language), ["cpp"]);
+    await skipCooldown();
+    assert.deepEqual(await submit(students, { problemId: fn, language: "python", code: "x = 1" }), { ok: false, error: "這題只能用 C++17" });
   });
 });

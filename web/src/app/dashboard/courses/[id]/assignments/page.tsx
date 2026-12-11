@@ -4,17 +4,20 @@ import { Suspense } from "react";
 import { asc, count, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courses, submissions } from "@/db/schema";
-import { requireCourseManager } from "@/lib/auth";
-import { keptSubmissionCounts } from "@/lib/deletion";
-import { DeleteButton } from "@/components/delete-button";
+import { isTeacher, requireCourseManager } from "@/lib/auth";
+import { keptSubmissionCounts, keptSubmitterCounts } from "@/lib/deletion";
+import { AssignmentDelete } from "./assignment-delete";
 import { semesterLabels } from "../../constants";
-import { createAssignment, deleteAssignment } from "./actions";
+import { createAssignment } from "./actions";
 import {
+  EXAM_DEFAULT_MINUTES,
   dateTimeFormat,
   kindLabels,
   statusLabels,
   toTaipeiInput,
 } from "@/lib/assignments";
+import type { AssignmentKind } from "@/db/schema";
+import type { Schedule } from "./assignment-fields";
 import { CreateAssignmentForm } from "./create-assignment-form";
 import { assignmentStatusSql } from "@/lib/assignment-status";
 import { currentNetwork } from "@/lib/exam";
@@ -36,20 +39,26 @@ export default function CourseAssignmentsPage(props: PageProps<"/dashboard/cours
   );
 }
 
-/** Form defaults: start at the next full hour, due 7 days later at 23:59 (Taiwan time). */
-function defaultSchedule(): { startsAt: string; endsAt: string } {
+/**
+ * Form defaults, starting at the next full hour (Taiwan time): homework is due 7
+ * days later at 23:59, an exam lasts EXAM_DEFAULT_MINUTES.
+ */
+function defaultSchedule(): Record<AssignmentKind, Schedule> {
   const start = new Date();
   start.setUTCMinutes(60, 0, 0);
   const startsAt = toTaipeiInput(start);
   const endDay = toTaipeiInput(new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000)).slice(0, 10);
-  return { startsAt, endsAt: `${endDay}T23:59` };
+  return {
+    homework: { startsAt, endsAt: `${endDay}T23:59` },
+    exam: { startsAt, endsAt: toTaipeiInput(new Date(start.getTime() + EXAM_DEFAULT_MINUTES * 60 * 1000)) },
+  };
 }
 
 async function Assignments({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const courseId = Number(id);
   if (!Number.isInteger(courseId) || courseId <= 0) notFound();
-  await requireCourseManager(courseId);
+  const teacher = isTeacher(await requireCourseManager(courseId));
 
   const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
   if (!course) notFound();
@@ -71,7 +80,8 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
     .groupBy(assignments.id)
     .orderBy(asc(assignments.startsAt), asc(assignments.id));
 
-  const kept = await keptSubmissionCounts(submissions.assignmentId);
+  const kept = await keptSubmissionCounts(submissions.assignmentId, list.map((a) => a.id));
+  const submitters = await keptSubmitterCounts(submissions.assignmentId, list.map((a) => a.id));
   const defaults = defaultSchedule();
 
   return (
@@ -83,20 +93,21 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
         </p>
       </header>
 
-      <CreateAssignmentForm
-        action={createAssignment.bind(null, course.id)}
-        defaultStartsAt={defaults.startsAt}
-        defaultEndsAt={defaults.endsAt}
-        myNetwork={await currentNetwork()}
-      />
-
       <section className="flex flex-col gap-3">
-        <h3 className="font-medium">
-          作業與考試 <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
-        </h3>
+        <CreateAssignmentForm
+          action={createAssignment.bind(null, course.id)}
+          defaults={defaults}
+          myNetwork={await currentNetwork()}
+          startOpen={list.length === 0}
+          heading={
+            <h3 className="font-medium">
+              作業與考試 <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
+            </h3>
+          }
+        />
         {list.length === 0 ? (
           <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-            尚無作業或考試，用上方表單新增。
+            尚無作業或考試。
           </p>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
@@ -161,10 +172,13 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
                         >
                           成績 →
                         </Link>
-                        <DeleteButton
-                          action={deleteAssignment.bind(null, course.id, a.id)}
-                          blocked={kept.has(a.id) && `有 ${kept.get(a.id)} 筆提交，不能刪除`}
-                          confirmText={`刪除「${a.title}」？`}
+                        <AssignmentDelete
+                          courseId={course.id}
+                          assignment={a}
+                          submissions={kept.get(a.id) ?? 0}
+                          students={submitters.get(a.id) ?? 0}
+                          problems={a.problemCount}
+                          teacher={teacher}
                         />
                       </div>
                     </td>

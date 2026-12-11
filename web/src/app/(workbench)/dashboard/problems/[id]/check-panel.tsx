@@ -22,8 +22,8 @@ export function CheckPanel({ problemId, check }: { problemId: number; check: Che
     return (
       <p role="status" className="p-3 text-sm text-sky-600 dark:text-sky-400">
         {check.verdict === "PENDING"
-          ? "等待評測機…（一直停在這裡時，請確認 judge worker 有在執行）"
-          : "參考解評測中…"}
+          ? "等待 Judge…（一直停在這裡時，請確認 judge worker 有在執行）"
+          : "參考解 Judge 中…"}
       </p>
     );
   }

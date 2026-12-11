@@ -1,5 +1,5 @@
 import "server-only";
-import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, type Cmd, type RunResult } from "@/lib/go-judge";
+import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, runPiped, type Cmd, type RunResult } from "@/lib/go-judge";
 import type { LanguageId } from "@/lib/languages";
 import type { SampleVerdict, TestResult } from "@/lib/test-run";
 
@@ -12,6 +12,7 @@ import type { SampleVerdict, TestResult } from "@/lib/test-run";
 const ENV = "PATH=/usr/local/bin:/usr/bin:/bin";
 const PYTHON = "/usr/local/bin/python3.12";
 const GCC_FLAGS = ["-O2", "-pipe", "-DONLINE_JUDGE"];
+const DRIVER_GCC_FLAGS = ["-O2", "-DONLINE_JUDGE"];
 
 /** Per language, as Lang in the worker: the source file, what the build leaves, and how to run it. */
 const toolchains: Record<LanguageId, { source: string; program: string; build: string[]; run: string[] }> = {
@@ -22,7 +23,21 @@ const toolchains: Record<LanguageId, { source: string; program: string; build: s
 };
 const SEC = 1e9;
 const MB = 1 << 20;
-const PRELUDE = "#include <bits/stdc++.h>\nusing namespace std;\n";
+/** Function problems: force-included, so that neither side needs headers. */
+const PRELUDES = {
+  cpp: "#include <bits/stdc++.h>\nusing namespace std;\n",
+  c: ["stdio", "stdlib", "string", "math", "stdbool", "stdint", "limits", "ctype"].map((h) => `#include <${h}.h>\n`).join(""),
+};
+
+/**
+ * Function problems, per language: the student's file, the driver's file and how to
+ * build them together. C and C++ get the driver through stdin (`feeder`); Python can't
+ * compile ahead, so its driver is main.py next to solution.py when it runs.
+ */
+const linked = {
+  c: { solution: "solution.c", driver: "main.c", cc: ["/usr/bin/gcc", "-std=gnu11"], x: "c", libs: ["-lm"] },
+  cpp: { solution: "solution.cpp", driver: "main.cpp", cc: ["/usr/bin/g++", "-std=gnu++17"], x: "c++", libs: [] },
+} as const;
 const MESSAGE_MAX_CHARS = 8000;
 // Not the problem's time limit: only what ends a program that never would. As long as
 // the longest time limit a problem can have (dashboard/problems/constants.ts).
@@ -31,8 +46,8 @@ const SAFETY_CLOCK_SECONDS = 15;
 /** Once this has passed the remaining samples are skipped. */
 const TOTAL_BUDGET_MS = 20_000;
 
-const MISMATCH = "無法和本題的評測程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
-const UNVERIFIED = "此題的評測程式無法使用或尚未通過驗證，請聯絡助教";
+const MISMATCH = "無法和本題的 Judge 程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
+const UNVERIFIED = "此題的 Judge 程式無法使用或尚未通過驗證，請聯絡助教";
 
 export type TestProblem = {
   memoryLimitKb: number;
@@ -43,24 +58,27 @@ export type TestProblem = {
   samples: { input: string; output: string }[];
 };
 
-/** `language`: C++ for function problems (the route refuses anything else). */
+/** `language`: for a function problem, one it has a driver in (the route checks). */
 export async function testOnSamples(base: string, language: LanguageId, code: string, problem: TestProblem): Promise<TestResult> {
   const { driver } = problem;
-  const tool = toolchains[driver === null ? language : "cpp"];
-  const compiled = await runCommand(
-    base,
+  const compiled =
     driver === null
-      ? program(language, code)
-      : compiler({ "main.cpp": driver, "solution.cpp": code }, { prelude: true, output: true }),
-  );
-  const exe = compiled.fileIds?.[tool.program];
+      ? await runCommand(base, program(language, code))
+      : language === "python"
+        ? await runCommand(base, pythonWithDriver(code, driver))
+        : await runPiped(base, feeder(language, driver), compiler(language, code, { withDriver: true, output: true }));
+  // What the build leaves for running, by name: all of it, or nothing.
+  const run = driver !== null && language === "python" ? ["main.py", "solution.py"] : [toolchains[language].program];
+  const ids = run.map((name) => compiled.fileIds?.[name]);
+  const exe = ids.every((id) => id !== undefined) ? Object.fromEntries(run.map((name, i) => [name, ids[i]!])) : null;
   try {
     if (!exe || !exitedOk(compiled)) {
       if (!isProgramFailure(compiled)) throw new Error(`compiling a test: ${compiled.status} ${compiled.error ?? ""}`);
-      if (driver === null) return { status: "compile_error", message: compilerMessage(compiled) };
+      // Python's check never sees the driver: its message is the student's own.
+      if (driver === null || language === "python") return { status: "compile_error", message: compilerMessage(compiled) };
 
       // That output quotes the driver: show what the student's code gives on its own.
-      const alone = await runCommand(base, compiler({ "solution.cpp": code }, { prelude: true, output: false }));
+      const alone = await runCommand(base, compiler(language, code, { withDriver: false, output: false }));
       if (!exitedOk(alone)) {
         if (!isProgramFailure(alone)) throw new Error(`compiling a test alone: ${alone.status} ${alone.error ?? ""}`);
         return { status: "compile_error", message: compilerMessage(alone) };
@@ -69,9 +87,9 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
         ? { status: "compile_error", message: MISMATCH }
         : { status: "unavailable", message: UNVERIFIED };
     }
-    return { status: "done", samples: await runSamples(base, tool, exe, problem) };
+    return { status: "done", samples: await runSamples(base, toolchains[language].run, exe, problem) };
   } finally {
-    if (exe) await deleteCachedFile(base, exe);
+    for (const id of ids) if (id) await deleteCachedFile(base, id);
   }
 }
 
@@ -97,18 +115,61 @@ const buildLimits = {
   copyOut: ["stdout", "stderr"],
 } satisfies Partial<Cmd>;
 
-/** Function problems: C++ with the driver and the prelude. */
-function compiler(sources: Record<string, string>, { prelude, output }: { prelude: boolean; output: boolean }): Cmd {
-  const args = ["/usr/bin/g++", "-std=gnu++17", ...GCC_FLAGS];
-  if (prelude) args.push("-include", "prelude.h");
+/**
+ * Function problems in C or C++, with the prelude. `withDriver`: the driver comes from
+ * `feeder` through stdin and includes the solution; without -pipe, so cc1/cc1plus
+ * (holding the driver) is gone before the assembler runs the solution's `.incbin`s.
+ */
+function compiler(language: "c" | "cpp", solution: string, { withDriver, output }: { withDriver: boolean; output: boolean }): Cmd {
+  const l = linked[language];
+  const args: string[] = [...l.cc, ...(withDriver ? DRIVER_GCC_FLAGS : GCC_FLAGS), "-include", "prelude.h"];
   if (output) args.push("-o", "main");
   else args.push("-fsyntax-only");
-  args.push(Object.keys(sources)[0]);
+  args.push(...(withDriver ? ["-x", l.x, "-"] : [l.solution]));
+  if (output) args.push(...l.libs);
 
-  const copyIn = Object.fromEntries(Object.entries(sources).map(([name, content]) => [name, { content }]));
-  if (prelude) copyIn["prelude.h"] = { content: PRELUDE };
+  const [, stdout, stderr] = buildLimits.files;
+  return {
+    ...buildLimits,
+    files: [withDriver ? null : { content: "" }, stdout, stderr],
+    args,
+    copyIn: { [l.solution]: { content: solution }, "prelude.h": { content: PRELUDES[language] } },
+    copyOutCached: output ? ["main"] : [],
+  };
+}
 
-  return { ...buildLimits, args, copyIn, copyOutCached: output ? ["main"] : [] };
+/**
+ * Python function problems: the syntax check sees only the student's file, so its
+ * message never quotes the driver; the driver is only kept, to run next to it.
+ */
+function pythonWithDriver(solution: string, driver: string): Cmd {
+  return {
+    ...buildLimits,
+    args: [PYTHON, "-m", "py_compile", "solution.py"],
+    copyIn: { "solution.py": { content: solution }, "main.py": { content: driver } },
+    copyOutCached: ["main.py", "solution.py"],
+  };
+}
+
+/**
+ * The driver, piped into the compiler by `cat` in a sandbox of its own: the solution
+ * compiles where there is no driver file to #include or .incbin (feeder in the worker).
+ */
+function feeder(language: "c" | "cpp", driver: string): Cmd {
+  const file = linked[language].driver;
+  return {
+    args: ["/bin/cat", file],
+    env: [ENV],
+    files: [{ content: "" }, null, { name: "stderr", max: 4096, pipe: true }],
+    cpuLimit: 5 * SEC,
+    clockLimit: 30 * SEC,
+    memoryLimit: 64 * MB,
+    stackLimit: 8 * MB,
+    procLimit: 1,
+    copyIn: { [file]: { content: `#line 1 "${file}"\n${driver}` } },
+    copyOut: [],
+    copyOutCached: [],
+  };
 }
 
 function compilerMessage(r: RunResult): string {
@@ -119,12 +180,8 @@ function compilerMessage(r: RunResult): string {
   return out.length > MESSAGE_MAX_CHARS ? `${out.slice(0, MESSAGE_MAX_CHARS)}\n…（已截斷）` : out;
 }
 
-async function runSamples(
-  base: string,
-  tool: (typeof toolchains)[LanguageId],
-  exe: string,
-  problem: TestProblem,
-): Promise<SampleVerdict[]> {
+/** `files`: what the build left, by name (go-judge file ids). */
+async function runSamples(base: string, args: string[], files: Record<string, string>, problem: TestProblem): Promise<SampleVerdict[]> {
   const memory = problem.memoryLimitKb * 1024;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   const verdicts: SampleVerdict[] = [];
@@ -136,7 +193,7 @@ async function runSamples(
       continue;
     }
     const r = await runCommand(base, {
-      args: tool.run,
+      args,
       env: [ENV],
       files: [
         { content: sample.input },
@@ -148,7 +205,7 @@ async function runSamples(
       memoryLimit: memory,
       stackLimit: memory,
       procLimit: 1,
-      copyIn: { [tool.program]: { fileId: exe } },
+      copyIn: Object.fromEntries(Object.entries(files).map(([name, fileId]) => [name, { fileId }])),
       copyOut: ["stdout"],
       copyOutCached: [],
     });

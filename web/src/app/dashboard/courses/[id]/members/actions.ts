@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
 import { isTeacher, requireCourseManager, requireTeacher } from "@/lib/auth";
+import { deleteUser, HAS_SUBMISSIONS } from "@/lib/deletion";
 import { sameAccount } from "@/lib/accounts";
 import type { DeleteResult } from "@/components/delete-button";
 import { decodeCsv, parseCsv } from "@/lib/csv";
@@ -203,6 +204,44 @@ export async function removeMember(
     )
     .returning({ userId: courseMembers.userId });
   if (!teacher && removed.length === 0) return { error: `找不到這位學生（${TA_BY_TEACHER}）` };
+
+  refresh();
+  return undefined;
+}
+
+/**
+ * Bound: `deleteStudent.bind(null, courseId, userId)`: the account itself, not only
+ * the membership. Only a student of this course. A teacher's takes every submission
+ * with it; a TA's only an account that has none and is in none of the courses they
+ * don't assist (it would be gone from those too).
+ */
+export async function deleteStudent(courseId: number, userId: number): Promise<DeleteResult> {
+  const me = await requireCourseManager(courseId);
+  if (!Number.isInteger(courseId) || !Number.isInteger(userId)) return { error: "參數錯誤" };
+  const teacher = isTeacher(me);
+
+  try {
+    const refused = await db.transaction(async (tx): Promise<string | null> => {
+      // The account first, FOR UPDATE: joining a course meanwhile (its foreign key) waits
+      // for this, so the memberships read below are all there are.
+      const [target] = await tx.select({ identity: users.identity }).from(users).where(eq(users.id, userId)).for("update");
+      const memberships = await tx
+        .select({ courseId: courseMembers.courseId, role: courseMembers.role })
+        .from(courseMembers)
+        .where(eq(courseMembers.userId, userId));
+      const here = memberships.find((m) => m.courseId === courseId);
+      if (!target || !here) return "找不到這位學生，可能已被移除";
+      if (here.role !== "student" || target.identity !== "student") return "只能在這裡刪除學生的帳號";
+      if (!teacher && memberships.some((m) => !me.taCourseIds.includes(m.courseId))) {
+        return "這位學生也在你沒有擔任助教的課程，只有老師可以刪除";
+      }
+      return deleteUser(tx, userId, teacher);
+    });
+    if (refused) return { error: refused };
+  } catch (err) {
+    if (isForeignKeyViolation(err)) return { error: `此帳號${HAS_SUBMISSIONS}` };
+    throw err;
+  }
 
   refresh();
   return undefined;

@@ -124,9 +124,9 @@ export async function getMonitor() {
 
   let health: Health = { state: "ok", text: "正常", detail: "沒有積壓" };
   if (queue.leaseExpired > 0) {
-    health = { state: "down", text: "評測中斷", detail: `${queue.leaseExpired} 筆的 worker 失去回應，會自動重排` };
+    health = { state: "down", text: "Judge 中斷", detail: `${queue.leaseExpired} 筆的 worker 失去回應，會自動重排` };
   } else if (queue.oldestWait > STALLED_AFTER_SECONDS && queue.judging === 0) {
-    health = { state: "down", text: "沒有在處理", detail: "有提交在等，但沒有任何一筆在評測" };
+    health = { state: "down", text: "沒有在處理", detail: "有提交在等，但沒有任何一筆在 Judge" };
   } else if (queue.oldestWait > CONGESTED_AFTER_SECONDS) {
     health = { state: "down", text: "壅塞", detail: "等待超過 2 分鐘" };
   } else if (queue.waiting + queue.judging + queue.retrying > 0) {

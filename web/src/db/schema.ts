@@ -44,6 +44,17 @@ export const users = pgTable(
   (t) => [uniqueIndex("users_account_lower_idx").on(sql`lower(${t.account})`)],
 );
 
+/**
+ * Sessions ended by logging out (their `sid`, src/lib/session.ts). The cookie is
+ * a signed token that stays valid until it expires, so getCurrentUser also checks
+ * here: a copy of the cookie is worthless once its owner logs out. Rows go once
+ * the token would have expired anyway.
+ */
+export const revokedSessions = pgTable("revoked_sessions", {
+  sid: text("sid").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 /** One-time links to set a new password. Only the token's SHA-256 is stored. */
 export const passwordResets = pgTable(
   "password_resets",
@@ -152,7 +163,7 @@ export const languageEnum = pgEnum("language", ["c", "cpp", "python", "java"]);
  * problem changes it everywhere it is used.
  */
 // program: students submit a whole program. function: they submit only the
-// function(s); the hidden driver (a main that includes solution.cpp) calls them.
+// function(s); a hidden driver (problem_languages) calls them.
 export const problemModeEnum = pgEnum("problem_mode", ["program", "function"]);
 
 export const problems = pgTable(
@@ -165,13 +176,11 @@ export const problems = pgTable(
     timeLimitMs: integer("time_limit_ms").notNull().default(1000),
     memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
     mode: problemModeEnum("mode").notNull().default("program"),
-    // Function problems: what students start from, and the staff-only main that calls it.
-    starterCode: text("starter_code"),
-    driverCode: text("driver_code"),
     // Bumped by triggers (migration 0016) whenever something that affects judging
     // changes, test cases included. A check is valid only for the revision it ran on.
     judgeRevision: integer("judge_revision").notNull().default(1),
-    // Staff-only reference answer (never sent to students). Both NULL = none yet.
+    // Whole programs: the staff-only reference answer (never sent to students). Both
+    // NULL = none yet. Function problems keep theirs per language in problem_languages.
     referenceLanguage: languageEnum("reference_language"),
     referenceCode: text("reference_code"),
     // Author; kept as NULL if the account is deleted so the problem survives.
@@ -187,6 +196,32 @@ export const problems = pgTable(
     check("problems_memory_limit_check", sql`${t.memoryLimitKb} > 0`),
   ],
 );
+
+/**
+ * The languages a function problem can be solved in, each with its own code:
+ * what students start from, the hidden driver (a main that includes the solution:
+ * solution.c, solution.cpp, or `from solution import` in Python) and the staff's
+ * reference. Every language must pass a check of its own (migration 0025).
+ */
+export const problemLanguages = pgTable(
+  "problem_languages",
+  {
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "cascade" }),
+    language: languageEnum("language").notNull(),
+    starterCode: text("starter_code").notNull(),
+    driverCode: text("driver_code").notNull(),
+    // NULL = none yet.
+    referenceCode: text("reference_code"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.problemId, t.language] }),
+    check("problem_languages_language_check", sql`${t.language} IN ('c', 'cpp', 'python')`),
+  ],
+);
+
+export type ProblemLanguage = typeof problemLanguages.$inferSelect;
 
 /**
  * Test data of a problem, judged in `position` order. Sample cases are also
@@ -231,6 +266,8 @@ export const assignments = pgTable(
     resultsReleasedAt: timestamp("results_released_at", { withTimezone: true }),
     // Exams: IPs / CIDR ranges students may take it from, one per line; "" = anywhere.
     allowedIps: text("allowed_ips").notNull().default(""),
+    // What students may submit in (src/lib/languages.ts), on top of what each problem allows.
+    languages: languageEnum("languages").array().notNull().default(sql`'{c,cpp,python}'::language[]`),
     title: text("title").notNull(),
     description: text("description").notNull().default(""), // Markdown
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -244,6 +281,11 @@ export const assignments = pgTable(
   },
   (t) => [
     check("assignments_time_range_check", sql`${t.endsAt} > ${t.startsAt}`),
+    // At least one, and only languages that are offered (the enum also has java).
+    check(
+      "assignments_languages_check",
+      sql`cardinality(${t.languages}) > 0 AND ${t.languages} <@ '{c,cpp,python}'::language[]`,
+    ),
     index("assignments_course_idx").on(t.courseId),
   ],
 );
@@ -357,6 +399,12 @@ export const submissions = pgTable(
     index("submissions_judged_at_idx").on(t.judgedAt),
     index("submissions_judging_idx").on(t.id).where(sql`${t.verdict} = 'JUDGING'`),
     index("submissions_check_idx").on(t.problemId, t.id).where(sql`${t.checkRevision} IS NOT NULL`),
+    // The submissions that must be kept (src/lib/deletion.ts), for the counts on the
+    // account, course and assignment lists. Without it those read the whole table,
+    // code included, which only grows: nothing old is ever deleted.
+    index("submissions_kept_idx")
+      .on(t.assignmentId, t.userId)
+      .where(sql`${t.checkRevision} IS NULL AND NOT ${t.practice}`),
     check("submissions_practice_check", sql`NOT ${t.practice} OR ${t.assignmentId} IS NULL`),
     check("submissions_score_check", sql`${t.score} BETWEEN 0 AND 100`),
   ],
@@ -380,7 +428,12 @@ export const submissionResults = pgTable(
     actualOutput: text("actual_output"),
     stderr: text("stderr"),
   },
-  (t) => [primaryKey({ columns: [t.submissionId, t.position] })],
+  (t) => [
+    primaryKey({ columns: [t.submissionId, t.position] }),
+    // Deleting or replacing a test case sets testcase_id to NULL here: without the
+    // index, each case deleted reads the whole table (every case of every submission).
+    index("submission_results_testcase_idx").on(t.testcaseId),
+  ],
 );
 
 export type User = typeof users.$inferSelect;

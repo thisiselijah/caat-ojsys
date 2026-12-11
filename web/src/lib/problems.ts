@@ -1,7 +1,9 @@
 import "server-only";
+import { problemLanguageListSql } from "@/lib/problem-languages";
 import { and, asc, desc, eq, exists, inArray, isNotNull, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { assignmentProblems, assignments, courseMembers, courses, problems, testcases } from "@/db/schema";
+import { assignmentProblems, assignments, courseMembers, courses, problemLanguages, problems, testcases } from "@/db/schema";
+import { ALL_LANGUAGES, isLanguageId, sortLanguages } from "@/lib/languages";
 import { isStaff, type CurrentUser } from "@/lib/auth";
 
 type Viewer = CurrentUser;
@@ -92,7 +94,12 @@ export async function listVisibleProblems(viewer: Viewer) {
 export async function getVisibleProblem(viewer: Viewer, problemId: number) {
   const [problem] = await db
     // Never the driver or the reference: students get this object.
-    .select({ ...listColumns, description: problems.description, mode: problems.mode, starterCode: problems.starterCode })
+    .select({
+      ...listColumns,
+      description: problems.description,
+      mode: problems.mode,
+      languages: problemLanguageListSql,
+    })
     .from(problems)
     .where(and(eq(problems.id, problemId), visibleTo(viewer)))
     .limit(1);
@@ -103,5 +110,22 @@ export async function getVisibleProblem(viewer: Viewer, problemId: number) {
     .from(testcases)
     .where(and(eq(testcases.problemId, problem.id), eq(testcases.isSample, true), isNotNull(testcases.output)))
     .orderBy(asc(testcases.position), asc(testcases.id));
-  return { ...problem, samples, usages: await usagesOf(viewer, [problem.id]) };
+  // Function problems: what students start from in each language (never the driver or reference).
+  const starters =
+    problem.mode === "function"
+      ? (
+          await db
+            .select({ language: problemLanguages.language, code: problemLanguages.starterCode })
+            .from(problemLanguages)
+            .where(eq(problemLanguages.problemId, problem.id))
+        ).flatMap((s) => (isLanguageId(s.language) ? [{ language: s.language, code: s.code }] : []))
+      : [];
+  starters.sort((a, b) => ALL_LANGUAGES.indexOf(a.language) - ALL_LANGUAGES.indexOf(b.language));
+  return {
+    ...problem,
+    languages: sortLanguages(problem.languages),
+    starters,
+    samples,
+    usages: await usagesOf(viewer, [problem.id]),
+  };
 }

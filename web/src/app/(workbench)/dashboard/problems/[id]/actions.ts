@@ -3,10 +3,20 @@
 import { refresh } from "next/cache";
 import { and, count, eq, inArray, isNotNull, isNull, notInArray, or, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { problems, submissionResults, submissions, testcases, type Problem, type ProblemMode } from "@/db/schema";
+import {
+  problemLanguages,
+  problems,
+  submissionResults,
+  submissions,
+  testcases,
+  type Language as StoredLanguage,
+  type Problem,
+  type ProblemMode,
+} from "@/db/schema";
 import { requireStaff } from "@/lib/auth";
-import { MAX_SOURCE_BYTES } from "@/lib/languages";
-import { INCLUDES_SOLUTION } from "@/lib/problem-templates";
+import type { DeleteResult } from "@/components/delete-button";
+import { getLanguage, languageNames, MAX_SOURCE_BYTES, type LanguageId } from "@/lib/languages";
+import { functionLanguages } from "@/lib/problem-templates";
 import { MAX_QUEUED_PER_USER } from "@/lib/verdicts";
 import {
   DESCRIPTION_MAX,
@@ -16,8 +26,10 @@ import {
   TIME_LIMIT_MS,
   TITLE_MAX,
 } from "@/app/dashboard/problems/constants";
-import { readSide } from "@/app/dashboard/problems/testcase-input";
-import { fieldLabels, toFields, type Edits, type Field, type Fields } from "./fields";
+import { readSide } from "./testcase-input";
+import { fieldLabels, languageField, parseLanguages, toFields, type Edits, type Field, type Fields } from "./fields";
+
+const utf8Length = (s: string) => Buffer.byteLength(s, "utf8");
 
 // Arguments come from the client: every one of them is re-checked.
 const isId = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0;
@@ -46,15 +58,22 @@ function validate(f: Fields, changed: Set<Field>): string | null {
   ) {
     return `記憶體限制需為 ${MEMORY_LIMIT_MB.min}–${MEMORY_LIMIT_MB.max} MB 的整數`;
   }
-  for (const key of ["starterCode", "driverCode", "referenceCode"] as const) {
-    if (Buffer.byteLength(f[key], "utf8") > MAX_SOURCE_BYTES) {
+  for (const key of changed) {
+    if (key !== "languages" && key !== "title" && key !== "description" && Buffer.byteLength(f[key], "utf8") > MAX_SOURCE_BYTES) {
       return `${fieldLabels[key]}最多 ${MAX_SOURCE_BYTES / 1024} KB`;
     }
   }
   if (f.mode !== "program" && f.mode !== "function") return "題型不正確";
+  const languages = parseLanguages(f.languages);
+  if (languages.join(",") !== f.languages) return "語言不正確";
   if (f.mode === "function") {
-    if (!f.starterCode.trim()) return "函式題需要學生起始碼（函式簽名）";
-    if (!INCLUDES_SOLUTION.test(f.driverCode)) return '評測 main 需要有一行 #include "solution.cpp"';
+    if (languages.length === 0) return "函式題至少要有一種語言";
+    for (const l of languages) {
+      const { label } = getLanguage(l);
+      if (!f[languageField("starter", l)].trim()) return `${label} 需要學生起始碼（函式簽名）`;
+      const rule = functionLanguages[l];
+      if (!rule.includes.test(f[languageField("driver", l)])) return `${label} 的 Judge main 需要有一行 ${rule.includeLine}`;
+    }
   }
   return null;
 }
@@ -63,7 +82,7 @@ function normalize(key: Field, value: string): string {
   const s = value.replace(/\r\n/g, "\n");
   if (key === "title") return s.trim();
   if (key === "description") return s.trimEnd();
-  if (key === "timeLimitMs" || key === "memoryLimitMb") return s.trim();
+  if (key === "timeLimitMs" || key === "memoryLimitMb" || key === "languages") return s.trim();
   return s.trim() === "" ? "" : s;
 }
 
@@ -85,7 +104,8 @@ export async function saveWorkbench(problemId: number, edits: Edits, verify: boo
     const problem = await lockProblem(tx, problemId);
     if (!problem) return { ok: false, error: "題目不存在，可能已被刪除" };
 
-    const next = toFields(problem);
+    const rows = await tx.select().from(problemLanguages).where(eq(problemLanguages.problemId, problemId));
+    const next = toFields(problem, rows);
     const saved: Partial<Fields> = {};
     const conflicts: string[] = [];
     for (const [key, { from, to }] of entries) {
@@ -108,19 +128,54 @@ export async function saveWorkbench(problemId: number, edits: Edits, verify: boo
       if (changed.has("timeLimitMs")) set.timeLimitMs = Number(next.timeLimitMs);
       if (changed.has("memoryLimitMb")) set.memoryLimitKb = Number(next.memoryLimitMb) * 1024;
       if (changed.has("mode")) set.mode = next.mode as ProblemMode;
-      if (changed.has("starterCode")) set.starterCode = next.starterCode || null;
-      if (changed.has("driverCode")) set.driverCode = next.driverCode || null;
       if (changed.has("referenceCode")) {
         set.referenceCode = next.referenceCode || null;
         set.referenceLanguage = next.referenceCode ? "cpp" : null;
       }
-      await tx.update(problems).set(set).where(eq(problems.id, problemId));
+      if (Object.keys(set).length > 0) await tx.update(problems).set(set).where(eq(problems.id, problemId));
+      await saveLanguages(tx, problemId, rows, next, changed);
     }
     return { ok: true, saved, checkError: verify ? await queueCheck(tx, problemId, user.id) : null };
   });
 
   if (result.ok) refresh();
   return result;
+}
+
+/**
+ * A function problem's languages: the rows of `next.languages`, each with its code;
+ * a language taken out loses its row (its code stays on the staff's screen until
+ * they leave). Rows only change when something of theirs was edited, so that the
+ * revision (trigger, migration 0025) only moves for a real change.
+ */
+async function saveLanguages(
+  tx: Tx,
+  problemId: number,
+  rows: { language: StoredLanguage }[],
+  next: Fields,
+  changed: Set<Field>,
+) {
+  const wanted = parseLanguages(next.languages);
+  const had = new Set(rows.map((r) => r.language as string));
+  const gone = [...had].filter((l) => !wanted.includes(l as LanguageId));
+  if (gone.length > 0) {
+    await tx
+      .delete(problemLanguages)
+      .where(and(eq(problemLanguages.problemId, problemId), inArray(problemLanguages.language, gone as StoredLanguage[])));
+  }
+  for (const l of wanted) {
+    const keys = [languageField("starter", l), languageField("driver", l), languageField("reference", l)];
+    if (had.has(l) && !keys.some((key) => changed.has(key))) continue;
+    const values = {
+      starterCode: next[keys[0]],
+      driverCode: next[keys[1]],
+      referenceCode: next[keys[2]] || null,
+    };
+    await tx
+      .insert(problemLanguages)
+      .values({ problemId, language: l, ...values })
+      .onConflictDoUpdate({ target: [problemLanguages.problemId, problemLanguages.language], set: values });
+  }
 }
 
 // ── Checks ──────────────────────────────────────────────────────────────────
@@ -130,19 +185,38 @@ async function lockProblem(tx: Tx, problemId: number) {
   return problem;
 }
 
-/** Queues the stored reference at the current revision. Returns why not, if not. */
+/**
+ * Queues the stored references at the current revision: a whole program's, or each
+ * language's of a function problem (each must pass on its own). Returns why not, if not.
+ */
 async function queueCheck(tx: Tx, problemId: number, userId: number): Promise<string | null> {
   // Read again: writes earlier in the transaction bump the revision.
   const problem = await lockProblem(tx, problemId);
-  if (!problem?.referenceCode) return "還沒有參考解，無法驗證";
+  if (!problem) return "題目不存在，可能已被刪除";
+
+  let references: { language: StoredLanguage; code: string }[];
+  let missing: string[] = [];
+  if (problem.mode === "function") {
+    const rows = await tx.select().from(problemLanguages).where(eq(problemLanguages.problemId, problemId));
+    references = rows.flatMap((r) => (r.referenceCode ? [{ language: r.language, code: r.referenceCode }] : []));
+    missing = rows.filter((r) => !r.referenceCode).map((r) => r.language);
+  } else {
+    references = problem.referenceCode ? [{ language: problem.referenceLanguage ?? "cpp", code: problem.referenceCode }] : [];
+  }
+  if (references.length === 0) return "還沒有參考解，無法驗證";
+  const lacking = missing.length > 0 ? `${languageNames(missing)} 還沒有參考解，沒有驗證` : null;
 
   const queued = await tx
-    .select({ revision: submissions.checkRevision, problemId: submissions.problemId })
+    .select({ revision: submissions.checkRevision, problemId: submissions.problemId, language: submissions.language })
     .from(submissions)
     .where(and(isNotNull(submissions.checkRevision), inArray(submissions.verdict, ["PENDING", "JUDGING"]),
       or(eq(submissions.problemId, problemId), eq(submissions.userId, userId))));
-  if (queued.some((q) => q.problemId === problemId && q.revision === problem.judgeRevision)) return null;
-  if (queued.length >= MAX_QUEUED_PER_USER) return "還有驗證在等待評測，請稍候";
+  const waiting = (language: string) =>
+    queued.some((q) => q.problemId === problemId && q.revision === problem.judgeRevision && q.language === language);
+  const toQueue = references.filter((r) => !waiting(r.language));
+  if (toQueue.length === 0) return lacking;
+  // A check per language: they count together, but one problem's are never cut in half.
+  if (queued.length > 0 && queued.length + toQueue.length > MAX_QUEUED_PER_USER) return "還有驗證在等待 Judge，請稍候";
 
   // Checks keep outputs, so don't let them pile up. The last pass at this revision
   // stays: the worker relies on it while the new one runs.
@@ -158,14 +232,16 @@ async function queueCheck(tx: Tx, problemId: number, userId: number): Promise<st
       ),
     ),
   );
-  await tx.insert(submissions).values({
-    userId,
-    problemId,
-    language: "cpp",
-    code: problem.referenceCode,
-    checkRevision: problem.judgeRevision,
-  });
-  return null;
+  await tx.insert(submissions).values(
+    toQueue.map((r) => ({
+      userId,
+      problemId,
+      language: r.language,
+      code: r.code,
+      checkRevision: problem.judgeRevision,
+    })),
+  );
+  return lacking;
 }
 
 export type SimpleResult = { error: string } | { message: string };
@@ -284,4 +360,89 @@ export async function updateTestcase(
   });
   refresh();
   return result;
+}
+
+// ── Test cases ──────────────────────────────────────────────────────────────
+
+export type TestcaseFormState =
+  | { status: "error"; message: string; input: string; output: string; isSample: boolean }
+  | { status: "success"; message: string }
+  | undefined;
+
+/** Bound: `addTestcase.bind(null, problemId)`. Appended after the last case. */
+export async function addTestcase(
+  problemId: number,
+  _prev: TestcaseFormState,
+  formData: FormData,
+): Promise<TestcaseFormState> {
+  await requireStaff();
+
+  const rawInput = String(formData.get("input") ?? "");
+  const rawOutput = String(formData.get("output") ?? "");
+  const isSample = formData.get("isSample") === "on";
+  const fail = (message: string) =>
+    ({ status: "error" as const, message, input: rawInput, output: rawOutput, isSample });
+
+  if (!isId(problemId)) return fail("參數錯誤");
+  const input = await readSide(formData, "input");
+  if (typeof input !== "string") return fail(input.error);
+  const output = await readSide(formData, "output");
+  if (typeof output !== "string") return fail(output.error);
+  if (utf8Length(input) > TESTCASE_MAX_BYTES || utf8Length(output) > TESTCASE_MAX_BYTES) {
+    return fail("輸入與輸出各自最多 3 MB");
+  }
+
+  // Under the problem's lock, as every test case change: two adds at once can't both
+  // pass the limit or take the same position.
+  const added = await db.transaction(async (tx) => {
+    if (!(await lockProblem(tx, problemId))) return "題目不存在，可能已被刪除";
+    const [{ n, last }] = await tx
+      .select({ n: count(), last: sql<number>`coalesce(max(${testcases.position}), 0)::int` })
+      .from(testcases)
+      .where(eq(testcases.problemId, problemId));
+    if (n >= TESTCASES_MAX) return `每題最多 ${TESTCASES_MAX} 筆測資`;
+    await tx.insert(testcases).values({
+      problemId,
+      input,
+      // Blank = no answer yet: filled from a check of the reference.
+      output: output.trim() === "" ? null : output,
+      isSample,
+      position: last + 1,
+    });
+    return n + 1;
+  });
+  if (typeof added === "string") return fail(added);
+
+  refresh();
+  return { status: "success", message: `已新增第 ${added} 筆測資` };
+}
+
+/** Bound: `deleteTestcase.bind(null, problemId, testcaseId)`. */
+export async function deleteTestcase(problemId: number, testcaseId: number): Promise<DeleteResult> {
+  await requireStaff();
+  if (!isId(problemId) || !isId(testcaseId)) return { error: "參數錯誤" };
+  await db.transaction(async (tx) => {
+    // Problem first: the revision trigger updates it.
+    await lockProblem(tx, problemId);
+    await tx.delete(testcases).where(and(eq(testcases.id, testcaseId), eq(testcases.problemId, problemId)));
+  });
+  refresh();
+  return undefined;
+}
+
+/**
+ * Bound: `setSample.bind(null, problemId, testcaseId, sample)`. Samples are shown to students.
+ * Sets the value the button asked for rather than flipping it: a stale tab's
+ * 「取消」 must never publish a case someone else has hidden meanwhile
+ * (verification/sample_toggle.py checks both against every interleaving).
+ */
+export async function setSample(problemId: number, testcaseId: number, sample: boolean): Promise<DeleteResult> {
+  await requireStaff();
+  if (!isId(problemId) || !isId(testcaseId) || typeof sample !== "boolean") return { error: "參數錯誤" };
+  await db
+    .update(testcases)
+    .set({ isSample: sample })
+    .where(and(eq(testcases.id, testcaseId), eq(testcases.problemId, problemId)));
+  refresh();
+  return undefined;
 }

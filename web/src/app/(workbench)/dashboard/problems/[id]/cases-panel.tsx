@@ -2,9 +2,8 @@
 
 import { Fragment, useState, useTransition } from "react";
 import { ActionButton, DeleteButton } from "@/components/delete-button";
-import { addTestcase, deleteTestcase, setSample } from "@/app/dashboard/problems/actions";
 import { TESTCASES_MAX } from "@/app/dashboard/problems/constants";
-import { loadTestcase } from "./actions";
+import { addTestcase, deleteTestcase, loadTestcase, setSample } from "./actions";
 import type { Workbench } from "./data";
 import { TestcaseEditor } from "./testcase-editor";
 import { TestcaseForm } from "./testcase-form";
@@ -33,7 +32,7 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-xs text-zinc-500">
-          依序執行（{cases.length}／{TESTCASES_MAX}）。「範例」學生看得到；沒有答案的測資不會用來評測學生。
+          依序執行（{cases.length}／{TESTCASES_MAX}）。「範例」學生看得到；沒有答案的測資不會用來 Judge 學生。
         </p>
         <button type="button" onClick={() => setAdding(!adding)} aria-expanded={adding} className={`text-sm ${linkButtonClass}`}>
           {adding ? "收起新增表單" : "＋ 新增一筆"}
@@ -48,7 +47,7 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
         </p>
       )}
       {cases.length === 0 ? (
-        <p className="text-sm text-amber-600 dark:text-amber-400">尚無測資，這題還不能評測。</p>
+        <p className="text-sm text-amber-600 dark:text-amber-400">尚無測資，這題還不能 Judge。</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">

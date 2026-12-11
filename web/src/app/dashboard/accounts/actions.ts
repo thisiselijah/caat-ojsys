@@ -4,9 +4,9 @@ import { refresh } from "next/cache";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation, isUniqueViolation } from "@/db/errors";
-import { identityEnum, passwordResets, submissions, users, type Identity } from "@/db/schema";
+import { identityEnum, passwordResets, users, type Identity } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
-import { deleteDisposableSubmissions, HAS_SUBMISSIONS } from "@/lib/deletion";
+import { deleteUser, HAS_SUBMISSIONS } from "@/lib/deletion";
 import { appUrl } from "@/lib/mail";
 import { normalizeStudentId } from "@/lib/students";
 import { generateToken, hashToken } from "@/lib/tokens";
@@ -70,13 +70,9 @@ export async function deleteAccount(
     return { error: "不能刪除自己的帳號" };
   }
 
+  // Teachers only: with every submission of theirs, students' grades included.
   try {
-    await db.transaction(async (tx) => {
-      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
-      await deleteDisposableSubmissions(tx, submissions.userId, userId);
-      // course_members rows are removed by ON DELETE CASCADE.
-      await tx.delete(users).where(eq(users.id, userId));
-    });
+    await db.transaction((tx) => deleteUser(tx, userId, true));
   } catch (err) {
     if (isForeignKeyViolation(err)) return { error: `此帳號${HAS_SUBMISSIONS}` };
     throw err;

@@ -1,10 +1,10 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
-import { courses } from "@/db/schema";
+import { assignments, courses, submissions } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
 import { HAS_SUBMISSIONS } from "@/lib/deletion";
 import type { DeleteResult } from "@/components/delete-button";
@@ -64,10 +64,24 @@ export async function deleteCourse(
   if (!Number.isInteger(courseId)) return { error: "參數錯誤" };
 
   try {
-    // Members and assignments go with it (ON DELETE CASCADE)...
-    await db.delete(courses).where(eq(courses.id, courseId));
+    await db.transaction(async (tx) => {
+      // FOR UPDATE, course and assignments: a submission or an assignment added meanwhile
+      // waits, then fails its foreign key.
+      await tx.select({ id: courses.id }).from(courses).where(eq(courses.id, courseId)).for("update");
+      const owned = await tx
+        .select({ id: assignments.id })
+        .from(assignments)
+        .where(eq(assignments.courseId, courseId))
+        .for("update");
+      // Every submission to its assignments and exams, students' grades included.
+      if (owned.length > 0) {
+        await tx.delete(submissions).where(inArray(submissions.assignmentId, owned.map((a) => a.id)));
+      }
+      // Members, invitations, assignments and their problem lists go with it (ON DELETE CASCADE).
+      await tx.delete(courses).where(eq(courses.id, courseId));
+    });
   } catch (err) {
-    // ...unless an assignment has submissions (ON DELETE RESTRICT).
+    // Not expected: everything that refers to it is deleted above.
     if (isForeignKeyViolation(err)) return { error: `課程的作業${HAS_SUBMISSIONS}` };
     throw err;
   }

@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { asc, eq } from "drizzle-orm";
+import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { courseMembers, courses, submissions, users } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
 import { keptSubmissionCounts } from "@/lib/deletion";
-import { DeleteButton } from "@/components/delete-button";
+import { PurgeButton } from "@/components/purge-button";
 import { deleteAccount } from "./actions";
 import { CreateAccountForm } from "./create-account-form";
 import { ResetLinkButton } from "./reset-link-button";
@@ -44,6 +44,14 @@ async function Accounts() {
     .orderBy(asc(courses.id));
   const taCourses = Map.groupBy(assisting, (r) => r.userId);
   const kept = await keptSubmissionCounts(submissions.userId);
+  const enrolled = new Map(
+    (
+      await db
+        .select({ userId: courseMembers.userId, n: count() })
+        .from(courseMembers)
+        .groupBy(courseMembers.userId)
+    ).map((r) => [r.userId, r.n]),
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -93,10 +101,15 @@ async function Accounts() {
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 whitespace-nowrap">
                       {u.id !== me.id && <ResetLinkButton userId={u.id} />}
                       {u.id !== me.id ? (
-                        <DeleteButton
+                        <PurgeButton
                           action={deleteAccount.bind(null, u.id)}
-                          blocked={kept.has(u.id) && `有 ${kept.get(u.id)} 筆提交，不能刪除`}
-                          confirmText={`刪除「${u.account}」？`}
+                          title={`刪除帳號「${u.account}」？`}
+                          consequences={[
+                            `帳號「${u.account}」：無法再登入`,
+                            ...(kept.has(u.id) ? [`${kept.get(u.id)} 筆提交紀錄與它們的成績（所有課程）`] : []),
+                            ...(enrolled.has(u.id) ? [`${enrolled.get(u.id)} 門課的修課／助教資料`] : []),
+                          ]}
+                          confirmName={kept.has(u.id) ? u.account : undefined}
                         />
                       ) : (
                         <Link href="/password" className="font-medium underline-offset-4 hover:underline">

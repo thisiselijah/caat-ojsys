@@ -43,7 +43,8 @@ const get = (who, path) =>
 before(async () => {
   db = await startDatabase();
   tmp = tempDir();
-  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: "http://127.0.0.1:9" });
+  // A short statement timeout, to see it work without waiting 30 seconds ("the database connection" below).
+  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: "http://127.0.0.1:9", DATABASE_STATEMENT_TIMEOUT_MS: "4000" });
 
   const course = await id("insert into courses (name_zh, name_en, year, semester) values ('演算法','Algo',115,1)");
   const other = await id("insert into courses (name_zh, name_en, year, semester) values ('別課','Other',115,1)");
@@ -75,14 +76,17 @@ before(async () => {
   w.gone = await user("=HYPERLINK(1)");
   for (const s of [w.s1, w.s2, w.s3, w.s4]) await member(s);
 
-  // S001: best of several, ties keep the earlier one → 10 + 50 = 60.
-  await submit(w.s1, p1, ["AC", "WA", "WA"]);
-  w.s1Best = await submit(w.s1, p1, ["AC", "AC", "AC"]);
-  w.s1Later = await submit(w.s1, p1, ["AC", "AC", "AC"]);
+  // S001, homework: the best one counts: 10 (not the later 3.33) + 50 (not the later CE's 0).
+  // In an exam the last one would: 3.33 + 0 (see "exams count the last submission").
+  w.s1Full = await submit(w.s1, p1, ["AC", "AC", "AC"]);
+  w.s1Last = await submit(w.s1, p1, ["AC", "WA", "WA"]);
   await submit(w.s1, p2, ["AC", "WA"]);
+  await submit(w.s1, p2, "CE");
   // S002: 2 of 3 cases of a 10-point problem is 6.67, not 6 (submissions.score would say 66).
+  // A system error isn't the student's and never counts, in either rule → 100.
   await submit(w.s2, p1, ["AC", "AC", "TLE"]);
   await submit(w.s2, p2, "CE");
+  await submit(w.s2, p2, ["AC", "AC"]);
   await submit(w.s2, p2, "SE");
   // S003: nothing. S004: still in the queue.
   await submit(w.s4, p2, null);
@@ -122,7 +126,7 @@ describe("grades.csv", () => {
     const by = Object.fromEntries(rows.map((r) => [r[0], r]));
     assert.deepEqual(Object.keys(by).sort(), ["'=HYPERLINK(1)", "S001", "S002", "S003", "S004"], "students and leavers, no TA");
     assert.deepEqual(by.S001, ["S001", "60.00", "110.00", "4", "5", "ok", "10.00", "50.00", "4"]);
-    assert.deepEqual(by.S002, ["S002", "6.67", "110.00", "2", "5", "ok", "6.67", "0.00", "3"]);
+    assert.deepEqual(by.S002, ["S002", "106.67", "110.00", "4", "5", "ok", "6.67", "100.00", "4"]);
     assert.deepEqual(by.S003, ["S003", "0.00", "110.00", "0", "5", "no_submission", "0.00", "0.00", "0"]);
     assert.deepEqual(by.S004, ["S004", "0.00", "110.00", "0", "5", "judging", "0.00", "0.00", "1"]);
     assert.deepEqual(by["'=HYPERLINK(1)"], ["'=HYPERLINK(1)", "3.33", "110.00", "1", "5", "left_course", "3.33", "0.00", "1"]);
@@ -133,13 +137,29 @@ describe("grades.csv", () => {
     try {
       const rows = parseCsv(new TextDecoder().decode(await (await get(w.teacher, `${base()}/grades.csv`)).arrayBuffer())).slice(1);
       const by = Object.fromEntries(rows.map((r) => [r[0], r]));
-      // S001: Sort 3/3 → 10, =SUM(1) 1/2 → 0. S002: 2/3 → 0. Case counts don't change.
+      // S001: Sort 3/3 → 10, =SUM(1) 1/2 → 0 (ties with the CE, but passed a larger share). S002: 2/3 → 0, 2/2 → 100.
       assert.deepEqual(by.S001.slice(1, 8), ["10.00", "110.00", "4", "5", "ok", "10.00", "0.00"]);
-      assert.deepEqual(by.S002.slice(1, 8), ["0.00", "110.00", "2", "5", "ok", "0.00", "0.00"]);
+      assert.deepEqual(by.S002.slice(1, 8), ["100.00", "110.00", "4", "5", "ok", "0.00", "100.00"]);
       const html = await (await get(w.teacher, `${base()}/grades`)).text();
       assert.ok(html.includes("全對才給分"));
     } finally {
       await db.rows("update assignments set scoring = 'proportional' where id = $1", [w.assignment]);
+    }
+  });
+
+  test("exams count the last submission, even when worse", async () => {
+    await db.rows("update assignments set kind = 'exam' where id = $1", [w.assignment]);
+    try {
+      const rows = parseCsv(new TextDecoder().decode(await (await get(w.teacher, `${base()}/grades.csv`)).arrayBuffer())).slice(1);
+      const by = Object.fromEntries(rows.map((r) => [r[0], r]));
+      // S001: Sort's last is 1/3 → 3.33, =SUM(1)'s last is a CE → 0. S002: the SE is skipped either way.
+      assert.deepEqual(by.S001, ["S001", "3.33", "110.00", "1", "5", "ok", "3.33", "0.00", "4"]);
+      assert.deepEqual(by.S002.slice(1, 8), ["106.67", "110.00", "4", "5", "ok", "6.67", "100.00"]);
+      const html = await (await get(w.teacher, `${base()}/grades`)).text();
+      assert.ok(html.includes("每題以最後一次提交計分"));
+      assert.ok(html.includes(`/submissions/${w.s1Last}"`) && !html.includes(`/submissions/${w.s1Full}"`), "links the last one");
+    } finally {
+      await db.rows("update assignments set kind = 'homework' where id = $1", [w.assignment]);
     }
   });
 
@@ -162,11 +182,12 @@ describe("grades.csv", () => {
 describe("grades page", () => {
   test("table, statistics and the system-error notice", async () => {
     const html = await (await get(w.teacher, `${base()}/grades`)).text();
-    for (const s of ["S001", "S002", "S003", "S004", "6.67", "已退出課程", "未繳交", "評測中", "需要人工確認", "下載 CSV", "各測資通過率"]) {
+    for (const s of ["S001", "S002", "S003", "S004", "6.67", "已退出課程", "未繳交", "Judge 中", "需要人工確認", "下載 CSV", "各測資通過率"]) {
       assert.ok(html.includes(s), s);
     }
-    assert.ok(html.includes(`/submissions/${w.s1Best}"`), "links the first best submission");
-    assert.ok(!html.includes(`/submissions/${w.s1Later}"`), "not the later tie");
+    assert.ok(html.includes(`/submissions/${w.s1Full}"`), "links the best submission");
+    assert.ok(!html.includes(`/submissions/${w.s1Last}"`), "not a later, worse one");
+    assert.ok(html.includes("每題取得分最高的那次提交"));
     assert.ok(!html.includes(">ta1<"), "the TA is not a row");
   });
 
@@ -202,7 +223,41 @@ describe("submissions page", () => {
 
 test("the student sees the same score as the grades table", async () => {
   const html = await (await get(w.s2, `/courses/${w.course}/assignments/${w.assignment}`)).text();
-  assert.match(html, /我的得分.*?6\.67/s);
+  assert.match(html, /我的得分\D*106\.67/);
+  const s1 = await (await get(w.s1, `/courses/${w.course}/assignments/${w.assignment}`)).text();
+  assert.match(s1, /我的得分\D*60(?!\.)/, "the best submissions, not the worse later ones");
+  assert.ok(s1.includes("每題取得分最高的那次提交"));
+});
+
+describe("the database connection", () => {
+  const poll = (who) => get(who, `/api/submissions?problemId=${w.p1.id}`);
+
+  test("the site outlives PostgreSQL dropping its connections", async () => {
+    assert.equal((await poll(w.s1)).status, 200);
+    // What a restart of PostgreSQL does to idle connections: the site must reconnect.
+    const { n } = await db.one("select count(pg_terminate_backend(pid))::int as n from pg_stat_activity where application_name = 'caat-oj-web'");
+    assert.ok(n >= 1, "the site's connections are named");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal((await poll(w.s1)).status, 200, "still up, on new connections");
+  });
+
+  test("a query stuck behind a lock gives up instead of hanging the request", async () => {
+    const { Client } = webRequire("pg");
+    const locker = new Client({ connectionString: db.url });
+    await locker.connect();
+    try {
+      await locker.query("begin; lock table users in access exclusive mode");
+      const started = Date.now();
+      const res = await poll(w.s1);
+      const took = Date.now() - started;
+      assert.equal(res.status, 500);
+      assert.ok(took >= 3500 && took < 15_000, `gave up after the statement timeout (${took} ms)`);
+    } finally {
+      await locker.query("rollback").catch(() => {});
+      await locker.end();
+    }
+    assert.equal((await poll(w.s1)).status, 200, "fine again once the lock is gone");
+  });
 });
 
 test("migration 0019 gives existing submissions distinct refs, and new ones get theirs from the database", async () => {

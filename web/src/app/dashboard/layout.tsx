@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { getCurrentUser, isStaff, isTeacher } from "@/lib/auth";
 import { DashboardTabs, TabsView } from "./tabs";
 
@@ -13,11 +14,14 @@ export const metadata: Metadata = {
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-10">
-      <header className="flex items-baseline justify-between">
+      <header className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">管理後台</h1>
-        <Link href="/" className="text-sm text-zinc-500 hover:underline dark:text-zinc-400">
-          回首頁
-        </Link>
+        <div className="flex items-center gap-4">
+          <ThemeToggle />
+          <Link href="/" className="text-sm text-zinc-500 hover:underline dark:text-zinc-400">
+            回首頁
+          </Link>
+        </div>
       </header>
       {/* The tabs depend on who is looking and on the URL, so they stream in. */}
       <Suspense fallback={<TabsView active={null} access={null} />}>

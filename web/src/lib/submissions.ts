@@ -17,6 +17,7 @@ import { canManageCourse, isStaff, isTeacher, type CurrentUser } from "@/lib/aut
 import { assignmentStatusSql, resultsHiddenSql } from "@/lib/assignment-status";
 import type { ShownVerdict } from "@/lib/verdicts";
 import type { AssignmentStatus } from "@/lib/assignments";
+import { sortLanguages, type LanguageId } from "@/lib/languages";
 
 type Viewer = CurrentUser;
 
@@ -26,6 +27,8 @@ export type SubmitTarget = {
   status: AssignmentStatus;
   /** false: the viewer is the course's TA, who submits there only on purpose. */
   asStudent: boolean;
+  /** What the assignment accepts (the problem may allow fewer). */
+  languages: LanguageId[];
 };
 
 /**
@@ -44,6 +47,7 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
       courseName: courses.nameZh,
       status: assignmentStatusSql,
       role: courseMembers.role,
+      languages: assignments.languages,
     })
     .from(assignmentProblems)
     .innerJoin(assignments, eq(assignments.id, assignmentProblems.assignmentId))
@@ -62,6 +66,7 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
         label: `${r.courseName} · ${r.title}`,
         status: r.status,
         asStudent: r.role === "student",
+        languages: sortLanguages(r.languages),
       }),
     ),
     practice: isStaff(viewer),

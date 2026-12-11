@@ -1,11 +1,12 @@
 "use client";
 
 import { useActionState, useState, type ReactNode } from "react";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import type { AssignmentKind } from "@/db/schema";
 import type { CreateAssignmentState } from "./actions";
 import { AssignmentFields, type Schedule } from "./assignment-fields";
 import { useExamConfirm } from "./use-exam-confirm";
+import { Flash } from "@/components/flash";
 
 const secondaryButtonClass =
   "rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900";
@@ -90,9 +91,9 @@ export function CreateAssignmentForm({
               取消
             </button>
             {state && !state.field && (
-              <p role="alert" className={messageClass("error")}>
+              <Flash of={state} tone="error">
                 {state.message}
-              </p>
+              </Flash>
             )}
           </div>
         </form>

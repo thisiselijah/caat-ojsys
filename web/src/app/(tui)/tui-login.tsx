@@ -7,6 +7,7 @@ import { requestPasswordReset } from "@/app/reset/actions";
 import { TuiWindow } from "@/components/tui-frame";
 import { TuiMenu, TuiMenuHint } from "@/components/tui-menu";
 import { clearDrafts } from "@/lib/draft-key";
+import { Flash } from "@/components/flash";
 
 type Line = { text: string; tone?: "error" | "success" };
 
@@ -82,10 +83,11 @@ export function TuiLogin() {
   const idle = params.get("idle") === "1";
   const send = (input: Input) => startTransition(() => dispatch(input));
 
+  // A done-and-dusted step fades; why you were logged out stays, for whoever comes back to it.
   const notice = (joined || reset) ? (
-    <p role="status" className="mb-4 text-green-400">
+    <Flash of={params} tone="success" color="text-green-400" className="mb-4">
       {joined ? "✓ 已加入課程，請用原本的密碼登入。" : "✓ 已設定新密碼，請重新登入。"}
-    </p>
+    </Flash>
   ) : idle ? (
     <p role="status" className="mb-4 text-amber-400">
       已超過 10 分鐘沒有操作，為了安全已自動登出，請重新登入。
@@ -97,9 +99,9 @@ export function TuiLogin() {
       <TuiWindow footer={<TuiMenuHint />}>
         {term.lines.length === 0 && notice}
         {term.lines.map((line, i) => (
-          <p key={i} role="status" className="mb-4 text-green-400">
+          <Flash key={i} of={term} tone="success" color="text-green-400" className="mb-4">
             {line.text}
-          </p>
+          </Flash>
         ))}
         <p className="mb-4 text-zinc-400">尚未登入。</p>
         <TuiMenu

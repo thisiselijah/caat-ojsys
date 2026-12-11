@@ -1,8 +1,9 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import type { CompleteJoinState } from "../../actions";
+import { Flash } from "@/components/flash";
 
 /**
  * register: new student ID → set a password, then the account is created.
@@ -62,9 +63,9 @@ export function CompleteJoinForm({
       )}
 
       {state?.status === "error" && (
-        <p role="alert" className={messageClass("error")}>
+        <Flash of={state} tone="error">
           {state.message}
-        </p>
+        </Flash>
       )}
 
       <button type="submit" disabled={pending} className={primaryButtonClass}>

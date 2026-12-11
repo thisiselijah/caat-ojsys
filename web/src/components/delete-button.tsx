@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { Flash } from "@/components/flash";
 
 export type DeleteResult = { error: string } | undefined;
 type Action = (prev: DeleteResult, formData: FormData) => Promise<DeleteResult>;
@@ -52,9 +53,9 @@ export function ActionButton({
         </button>
       )}
       {state?.error && (
-        <span role="alert" className="text-red-600 dark:text-red-400">
+        <Flash of={state} tone="error" as="span">
           {state.error}
-        </span>
+        </Flash>
       )}
     </form>
   );

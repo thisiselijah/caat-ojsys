@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { saveSettings } from "./actions";
 import { fieldGroups, type FieldDef, type PlainKey } from "./fields";
+import { Flash } from "@/components/flash";
 
 type Values = Partial<Record<PlainKey, string>>;
 
@@ -53,9 +54,9 @@ export function SettingsForm({
           {pending ? "儲存中…" : "儲存設定"}
         </button>
         {state && (
-          <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+          <Flash of={state} tone={state.status}>
             {state.message}
-          </p>
+          </Flash>
         )}
       </div>
     </form>

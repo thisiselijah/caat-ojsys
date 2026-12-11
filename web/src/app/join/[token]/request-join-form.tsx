@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
 import type { RequestJoinState } from "../actions";
+import { Flash } from "@/components/flash";
 
 export function RequestJoinForm({
   action,
@@ -37,9 +38,9 @@ export function RequestJoinForm({
         送出後會寄一封驗證信到你的學校信箱。
       </p>
       {state?.status === "error" && (
-        <p role="alert" className={messageClass("error")}>
+        <Flash of={state} tone="error">
           {state.message}
-        </p>
+        </Flash>
       )}
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending ? "寄送中…" : "寄送驗證信"}

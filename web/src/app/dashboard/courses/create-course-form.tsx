@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { createCourse } from "./actions";
 import { MAX_YEAR, MIN_YEAR } from "./constants";
+import { Flash } from "@/components/flash";
 
 export function CreateCourseForm({
   defaultYear,
@@ -76,9 +77,9 @@ export function CreateCourseForm({
           {pending ? "建立中…" : "建立"}
         </button>
         {state && (
-          <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+          <Flash of={state} tone={state.status}>
             {state.message}
-          </p>
+          </Flash>
         )}
       </div>
     </form>

@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState, useTransition } from "reac
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
 import type { TestcaseFormState } from "./actions";
 import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
+import { Flash } from "@/components/flash";
 
 const fileClass =
   "text-xs file:mr-2 file:rounded-md file:border file:border-zinc-300 file:bg-white file:px-2 file:py-1 file:text-xs " +
@@ -79,9 +80,9 @@ export function TestcaseForm({
           </p>
         ) : (
           state && (
-            <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+            <Flash of={state} tone={state.status}>
               {state.message}
-            </p>
+            </Flash>
           )
         )}
       </div>

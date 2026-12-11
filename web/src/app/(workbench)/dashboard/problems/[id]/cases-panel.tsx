@@ -8,6 +8,7 @@ import type { Workbench } from "./data";
 import { TestcaseEditor } from "./testcase-editor";
 import { TestcaseForm } from "./testcase-form";
 import { formatBytes, linkButtonClass } from "./ui";
+import { Flash } from "@/components/flash";
 
 type Loaded = { id: number } & NonNullable<Awaited<ReturnType<typeof loadTestcase>>>;
 
@@ -42,9 +43,9 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
         <TestcaseForm action={addTestcase.bind(null, problemId)} />
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <Flash of={error} tone="error">
           {error}
-        </p>
+        </Flash>
       )}
       {cases.length === 0 ? (
         <p className="text-sm text-amber-600 dark:text-amber-400">尚無測資，這題還不能 Judge。</p>

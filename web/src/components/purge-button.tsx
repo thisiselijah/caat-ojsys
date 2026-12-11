@@ -3,6 +3,7 @@
 import { useActionState, useId, useRef, useState } from "react";
 import type { DeleteResult } from "@/components/delete-button";
 import { fieldClass } from "@/components/form-styles";
+import { Flash } from "@/components/flash";
 
 type Action = (prev: DeleteResult, formData: FormData) => Promise<DeleteResult>;
 
@@ -86,9 +87,9 @@ export function PurgeButton({
             </label>
           )}
           {state?.error && (
-            <p role="alert" className="text-red-600 dark:text-red-400">
+            <Flash of={state} tone="error">
               {state.error}
-            </p>
+            </Flash>
           )}
           <div className="flex justify-end gap-2">
             <button

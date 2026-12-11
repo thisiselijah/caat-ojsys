@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/app/(app)/submissions/auto-refresh";
 import type { ProblemMode } from "@/db/schema";
 import { PurgeButton } from "@/components/purge-button";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Markdown } from "@/components/markdown";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ProblemStatement } from "@/components/problem-statement";
@@ -25,6 +25,7 @@ import { BackToBank, linkButtonClass, PaneTabs } from "./ui";
 import { useEdits } from "./use-edits";
 import { useUnsavedWarning } from "./use-unsaved-warning";
 
+import { Flash } from "@/components/flash";
 const SourceEditor = dynamic(() => import("@/components/source-editor").then((m) => m.SourceEditor), {
   ssr: false,
   loading: () => <p className="p-3 text-sm text-zinc-500">載入編輯器…</p>,
@@ -189,15 +190,21 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
         </div>
         <p role="status" className="min-w-0 text-xs">
           {result && !result.ok ? (
-            <span className={messageClass("error")}>{result.error}</span>
+            <Flash of={result} tone="error" as="span" small>
+              {result.error}
+            </Flash>
           ) : dirty ? (
             <span className="text-amber-600 dark:text-amber-400">
               尚未儲存：{changed.map((key) => fieldLabels[key]).join("、")}
             </span>
           ) : result?.ok && result.checkError ? (
-            <span className={messageClass("error")}>{result.checkError}</span>
+            <Flash of={result} tone="error" as="span" small>
+              {result.checkError}
+            </Flash>
           ) : result?.ok ? (
-            <span className={messageClass("success")}>已儲存</span>
+            <Flash of={result} tone="success" as="span" small>
+              已儲存
+            </Flash>
           ) : null}
         </p>
         <div className="ml-auto flex flex-wrap items-center gap-2">

@@ -1,9 +1,10 @@
 "use client";
 
 import { useActionState } from "react";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import { PasswordField } from "@/components/password-field";
 import { changePassword } from "./actions";
+import { Flash } from "@/components/flash";
 
 export function ChangePasswordForm({ account }: { account: string }) {
   const [state, formAction, pending] = useActionState(changePassword, undefined);
@@ -16,9 +17,9 @@ export function ChangePasswordForm({ account }: { account: string }) {
       <PasswordField name="password" label="新密碼" />
       <PasswordField name="confirm" label="確認新密碼" />
       {state && (
-        <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+        <Flash of={state} tone={state.status}>
           {state.message}
-        </p>
+        </Flash>
       )}
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending ? "處理中…" : "修改密碼"}

@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState } from "react";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import type { EditAssignmentState } from "../actions";
 import { AssignmentFields, type AssignmentValues } from "../assignment-fields";
 import { useExamConfirm } from "../use-exam-confirm";
+import { Flash } from "@/components/flash";
 
 /** `action` is `updateAssignment` bound to the course and assignment ids. */
 export function EditAssignmentForm({
@@ -53,9 +54,9 @@ export function EditAssignmentForm({
             {pending ? "儲存中…" : confirm.question ? "確定儲存" : "儲存"}
           </button>
           {state && (state.status === "success" || !state.field) && (
-            <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+            <Flash of={state} tone={state.status}>
               {state.message}
-            </p>
+            </Flash>
           )}
         </div>
       </form>

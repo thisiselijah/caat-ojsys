@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
 import { acceptAnswers, loadCheckOutput, type SimpleResult } from "./actions";
 import type { Check } from "./data";
 import { formatBytes, linkButtonClass } from "./ui";
+import { Flash } from "@/components/flash";
 
 type Row = Check["results"][number];
 
@@ -80,9 +81,9 @@ function Finished({ problemId, check }: { problemId: number; check: Check }) {
         </div>
       )}
       {result && (
-        <p role="status" className={`px-3 py-2 ${messageClass("error" in result ? "error" : "success")}`}>
+        <Flash of={result} tone={"error" in result ? "error" : "success"} className="px-3 py-2">
           {"error" in result ? result.error : result.message}
-        </p>
+        </Flash>
       )}
       <ol className="divide-y divide-zinc-100 text-xs dark:divide-zinc-800/60">
         {check.results.map((r) => (

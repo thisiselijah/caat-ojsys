@@ -1,8 +1,9 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass } from "@/components/form-styles";
+import { fieldClass } from "@/components/form-styles";
 import { sendTestMail } from "./actions";
+import { Flash } from "@/components/flash";
 
 export function TestMailForm() {
   const [state, formAction, pending] = useActionState(sendTestMail, undefined);
@@ -34,9 +35,9 @@ export function TestMailForm() {
         </button>
       </div>
       {state && (
-        <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+        <Flash of={state} tone={state.status}>
           {state.message}
-        </p>
+        </Flash>
       )}
     </form>
   );

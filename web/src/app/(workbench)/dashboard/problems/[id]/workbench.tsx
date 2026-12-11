@@ -6,11 +6,12 @@ import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/app/(app)/submissions/auto-refresh";
 import type { ProblemMode } from "@/db/schema";
 import { PurgeButton } from "@/components/purge-button";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Markdown } from "@/components/markdown";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ProblemStatement } from "@/components/problem-statement";
 import { Select } from "@/components/select";
+import { Split } from "@/components/split";
 import { ALL_LANGUAGES, DEFAULT_LANGUAGE, getLanguage, type LanguageId } from "@/lib/languages";
 import { functionLanguages, studentTemplate } from "@/lib/problem-templates";
 import { isFinal } from "@/lib/verdicts";
@@ -24,6 +25,7 @@ import { codeParts, fieldLabels, languageField, parseLanguages, type CodePart, t
 import { BackToBank, linkButtonClass, PaneTabs } from "./ui";
 import { useEdits } from "./use-edits";
 import { useUnsavedWarning } from "./use-unsaved-warning";
+import { Flash } from "@/components/flash";
 
 const SourceEditor = dynamic(() => import("@/components/source-editor").then((m) => m.SourceEditor), {
   ssr: false,
@@ -53,7 +55,7 @@ const driverReach: Record<LanguageId, string> = {
 };
 
 const paneClass =
-  "flex min-w-0 flex-col overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 lg:h-full lg:min-h-0";
+  "flex min-w-0 flex-col overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 @4xl:min-h-0 @4xl:flex-1";
 
 type Readiness = { text: string; tone: "ok" | "warn" | "busy" };
 
@@ -80,9 +82,9 @@ function readiness({ cases, checks }: Data, dirty: boolean): Readiness {
 }
 
 const toneClass = {
-  ok: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
-  warn: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-  busy: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
+  ok: "bg-success-soft text-success-strong",
+  warn: "bg-warning-soft text-warning-strong",
+  busy: "bg-info-soft text-info-strong",
 };
 
 /** `teacher`: may delete it with everything that uses it (the server checks). */
@@ -168,7 +170,7 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
   const shownField = languageField(codePart, codeLanguage);
 
   return (
-    <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1">
+    <div className="flex flex-col gap-3 @4xl:min-h-0 @4xl:flex-1">
       <AutoRefresh active={judging} />
 
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -189,15 +191,21 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
         </div>
         <p role="status" className="min-w-0 text-xs">
           {result && !result.ok ? (
-            <span className={messageClass("error")}>{result.error}</span>
+            <Flash of={result} tone="error" as="span" small>
+              {result.error}
+            </Flash>
           ) : dirty ? (
-            <span className="text-amber-600 dark:text-amber-400">
+            <span className="text-warning">
               尚未儲存：{changed.map((key) => fieldLabels[key]).join("、")}
             </span>
           ) : result?.ok && result.checkError ? (
-            <span className={messageClass("error")}>{result.checkError}</span>
+            <Flash of={result} tone="error" as="span" small>
+              {result.checkError}
+            </Flash>
           ) : result?.ok ? (
-            <span className={messageClass("success")}>已儲存</span>
+            <Flash of={result} tone="success" as="span" small>
+              已儲存
+            </Flash>
           ) : null}
         </p>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -233,290 +241,310 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
       {studentView && <StudentView data={data} values={values} />}
 
       {/* Hidden rather than unmounted, so switching keeps cursors, undo and half-typed test cases. */}
-      <div
-        hidden={studentView}
-        className={
-          studentView ? undefined : "grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]"
-        }
-      >
-        <section aria-label="題目" id="problem-pane" className={paneClass}>
-          <PaneTabs
-            label="題目"
-            active={left}
-            onSelect={setLeft}
-            tabs={[
-              { id: "statement", label: `敘述${mark("title", "description")}` },
-              { id: "cases", label: `測資 ${data.cases.length}` },
-              { id: "settings", label: `設定${mark("timeLimitMs", "memoryLimitMb")}` },
-            ]}
-          />
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            <div hidden={left !== "statement"} className={left === "statement" ? "flex h-full flex-col gap-2" : undefined}>
-              <input
-                aria-label="題目名稱"
-                value={values.title}
-                maxLength={TITLE_MAX}
-                onChange={(e) => change("title", e.target.value)}
-                className={fieldClass}
+      <div hidden={studentView} className={studentView ? undefined : "flex flex-col @4xl:min-h-0 @4xl:flex-1"}>
+        {/* Two handles, as on the student's page: the problem beside the code, the code above the check. */}
+        <Split
+          direction="row"
+          storageKey="oj:split:workbench"
+          defaultSize={50}
+          min={25}
+          max={75}
+          label="調整題目與程式碼的寬度"
+          stackedGap="gap-3"
+          className="@4xl:min-h-0 @4xl:flex-1"
+          first={
+            <section aria-label="題目" id="problem-pane" className={paneClass}>
+              <PaneTabs
+                label="題目"
+                active={left}
+                onSelect={setLeft}
+                tabs={[
+                  { id: "statement", label: `敘述${mark("title", "description")}` },
+                  { id: "cases", label: `測資 ${data.cases.length}` },
+                  { id: "settings", label: `設定${mark("timeLimitMs", "memoryLimitMb")}` },
+                ]}
               />
-              <div className="flex items-center justify-between text-xs text-zinc-500">
-                <span>Markdown；數學式用 $…$。範例測資和函式簽名會自動顯示，不必寫在這裡。</span>
-                <button type="button" onClick={() => setPreview(!preview)} className={`ml-2 shrink-0 ${linkButtonClass}`}>
-                  {preview ? "編輯" : "預覽"}
-                </button>
-              </div>
-              {preview ? (
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                  <Markdown>{values.description}</Markdown>
-                </div>
-              ) : (
-                <textarea
-                  aria-label="題目敘述"
-                  value={values.description}
-                  maxLength={DESCRIPTION_MAX}
-                  onChange={(e) => change("description", e.target.value)}
-                  className={`min-h-80 flex-1 resize-none font-mono ${fieldClass}`}
-                />
-              )}
-            </div>
-
-            <div hidden={left !== "cases"}>
-              <CasesPanel problemId={data.id} cases={data.cases} />
-            </div>
-
-            <div hidden={left !== "settings"} className={left === "settings" ? "flex flex-col gap-5" : undefined}>
-              <div className="grid grid-cols-2 gap-3">
-                {(
-                  [
-                    ["timeLimitMs", "時間限制（ms）", TIME_LIMIT_MS],
-                    ["memoryLimitMb", "記憶體限制（MB）", MEMORY_LIMIT_MB],
-                  ] as const
-                ).map(([key, label, range]) => (
-                  <label key={key} className="flex flex-col gap-1.5 text-sm">
-                    {label}
-                    <input
-                      value={values[key]}
-                      inputMode="numeric"
-                      onChange={(e) => change(key, e.target.value)}
-                      className={`tabular-nums ${fieldClass}`}
-                    />
-                    <span className="text-xs text-zinc-500">
-                      {range.min}–{range.max}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              <div className="flex flex-col gap-1 text-sm">
-                <h3 className="font-medium">使用這題的作業</h3>
-                {data.usages.length === 0 ? (
-                  <p className="text-zinc-500">沒有。</p>
-                ) : (
-                  <ul className="list-inside list-disc text-zinc-600 dark:text-zinc-300">
-                    {data.usages.map((u) => (
-                      <li key={u.id}>
-                        {u.course}「{u.title}」{u.status === "open" && "（進行中）"}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <Link href={`/problems/${data.id}`} className="mt-1 self-start underline underline-offset-4">
-                  開啟題目頁（可練習提交）
-                </Link>
-              </div>
-              <div className="flex flex-col gap-1 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
-                {/* One line saying what deleting takes, then the button: no heading repeating it. */}
-                {!teacher && data.submissionCount > 0 ? (
-                  <p className="text-zinc-500">刪除題目：已有 {data.submissionCount} 筆學生提交，只有老師可以刪除。</p>
-                ) : !teacher && data.usages.length > 0 ? (
-                  <p className="text-zinc-500">刪除題目：需先從上面的作業中移除才能刪除。</p>
-                ) : (
-                  <div className="flex flex-col items-start gap-1">
-                    <p className="text-zinc-500">
-                      {data.usages.length > 0 || data.submissionCount > 0
-                        ? "連同使用它的作業關聯與學生提交一併刪除，無法復原。"
-                        : "刪除後無法復原。"}
-                    </p>
-                    <PurgeButton
-                      action={deleteProblem.bind(null, data.id)}
-                      label="刪除題目"
-                      title={`刪除 #${data.id}「${data.fields.title}」？`}
-                      consequences={[
-                        ...(data.usages.length > 0
-                          ? [`從 ${data.usages.length} 份作業／考試移除：${data.usages.map((u) => `${u.course}「${u.title}」`).join("、")}（各作業總分會變）`]
-                          : []),
-                        ...(data.submissionCount > 0 ? [`${data.submissionCount} 筆學生提交紀錄與成績`] : []),
-                        `題目本身、${data.cases.length} 筆測資、程式碼與驗證紀錄`,
-                      ]}
-                      confirmName={data.submissionCount > 0 || data.usages.length > 0 ? `#${data.id}` : undefined}
-                    />
+              <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                <div hidden={left !== "statement"} className={left === "statement" ? "flex h-full flex-col gap-2" : undefined}>
+                  <input
+                    aria-label="題目名稱"
+                    value={values.title}
+                    maxLength={TITLE_MAX}
+                    onChange={(e) => change("title", e.target.value)}
+                    className={fieldClass}
+                  />
+                  <div className="flex items-center justify-between text-xs text-zinc-500">
+                    <span>Markdown；數學式用 $…$。範例測資和函式簽名會自動顯示，不必寫在這裡。</span>
+                    <button type="button" onClick={() => setPreview(!preview)} className={`ml-2 shrink-0 ${linkButtonClass}`}>
+                      {preview ? "編輯" : "預覽"}
+                    </button>
                   </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <div className="grid min-w-0 gap-3 lg:h-full lg:min-h-0 lg:grid-rows-[minmax(0,3fr)_minmax(0,2fr)]">
-          <section aria-label="程式碼" id="code-pane" className={paneClass}>
-            <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs">
-              <label className="flex items-center gap-2 text-zinc-500">
-                題型
-                <Select size="sm" options={MODE_OPTIONS} value={mode} onValueChange={switchMode} />
-              </label>
-              {mode === "program" ? (
-                <span className="text-zinc-500">參考解用 {getLanguage(DEFAULT_LANGUAGE).label}</span>
-              ) : (
-                <div role="group" aria-label="函式題語言" className="flex flex-wrap items-center gap-1">
-                  {languages.map((l) => (
-                    <span
-                      key={l}
-                      className={
-                        "inline-flex items-center rounded-md border " +
-                        (l === codeLanguage
-                          ? "border-zinc-900 dark:border-zinc-100"
-                          : "border-zinc-300 text-zinc-500 dark:border-zinc-700")
-                      }
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={l === codeLanguage}
-                        onClick={() => setCodeLanguage(l)}
-                        className="px-2 py-1 font-medium"
-                      >
-                        {getLanguage(l).label}
-                        {mark(...parts(l))}
-                      </button>
-                      {languages.length > 1 && (
-                        <button
-                          type="button"
-                          aria-label={`移除 ${getLanguage(l).label}`}
-                          title="移除這個語言（儲存後刪除它的程式碼）"
-                          onClick={() => removeLanguage(l)}
-                          className="border-l border-inherit px-1.5 py-1 text-zinc-400 hover:text-red-600"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  {missing.length > 0 && (
-                    <Select
-                      size="sm"
-                      aria-label="新增語言"
-                      placeholder="＋ 語言"
-                      value=""
-                      options={missing.map((l) => ({ value: l, label: getLanguage(l).label }))}
-                      onValueChange={(l) => {
-                        if (l) addLanguage(l);
-                      }}
+                  {preview ? (
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                      <Markdown>{values.description}</Markdown>
+                    </div>
+                  ) : (
+                    <textarea
+                      aria-label="題目敘述"
+                      value={values.description}
+                      maxLength={DESCRIPTION_MAX}
+                      onChange={(e) => change("description", e.target.value)}
+                      className={`min-h-80 flex-1 resize-none font-mono ${fieldClass}`}
                     />
                   )}
                 </div>
-              )}
-            </div>
-            {mode === "program" ? (
-              <PaneTabs
-                label="程式碼"
-                active={programTab}
-                onSelect={setProgramTab}
-                tabs={[
-                  { id: "template", label: "學生起始碼" },
-                  { id: "referenceCode", label: fieldLabels.referenceCode + mark("referenceCode") },
-                ]}
-              />
-            ) : (
-              <PaneTabs
-                label="程式碼"
-                active={codePart}
-                onSelect={setCodePart}
-                tabs={(Object.keys(codeParts) as CodePart[]).map((part) => ({
-                  id: part,
-                  label: codeParts[part] + mark(languageField(part, codeLanguage)),
-                }))}
-              />
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs text-zinc-500">
-              <span>
-                {mode === "program"
-                  ? programTab === "template"
-                    ? "完整程式題：學生拿到系統預設範本（唯讀）。要給函式簽名，請把題型改成函式題。"
-                    : codeHints.reference
-                  : codePart === "driver"
-                    ? `${codeHints.driver}${driverReach[codeLanguage]}要有一行 ${functionLanguages[codeLanguage].includeLine}。`
-                    : codeHints[codePart]}
-                {mode === "function" && ` ${functionLanguages[codeLanguage].prelude}`}
-              </span>
-              {mode === "program" && programTab === "referenceCode" && !values.referenceCode && (
-                <button
-                  type="button"
-                  onClick={() => change("referenceCode", studentTemplate("program", null))}
-                  className={linkButtonClass}
-                >
-                  從學生起始碼開始寫
-                </button>
-              )}
-              {mode === "function" && codePart === "reference" && !values[shownField] && (
-                <button
-                  type="button"
-                  onClick={() => change(shownField, values[languageField("starter", codeLanguage)])}
-                  className={linkButtonClass}
-                >
-                  從學生起始碼開始寫
-                </button>
-              )}
-            </div>
-            <div className="h-80 overflow-hidden text-sm lg:h-auto lg:min-h-0 lg:flex-1">
-              {mode === "program" ? (
-                <>
-                  <div hidden={programTab !== "template"} data-code="template" className="h-full">
-                    <SourceEditor language={DEFAULT_LANGUAGE} value={studentTemplate("program", null)} readOnly onChange={() => {}} />
-                  </div>
-                  <div hidden={programTab !== "referenceCode"} data-code="referenceCode" className="h-full">
-                    <SourceEditor
-                      language={DEFAULT_LANGUAGE}
-                      value={values.referenceCode}
-                      onChange={(value) => change("referenceCode", value)}
-                    />
-                  </div>
-                </>
-              ) : (
-                // One editor per language and part, hidden rather than unmounted: each keeps its cursor and undo.
-                languages.flatMap((l) =>
-                  (Object.keys(codeParts) as CodePart[]).map((part) => {
-                    const key = languageField(part, l);
-                    return (
-                      <div key={key} hidden={key !== shownField} data-code={key} className="h-full">
-                        <SourceEditor language={l} value={values[key]} onChange={(value) => change(key, value)} />
-                      </div>
-                    );
-                  }),
-                )
-              )}
-            </div>
-          </section>
 
-          <section aria-label="驗證結果" id="check-pane" className={paneClass}>
-            {data.checks.length > 1 && shownCheck.language ? (
-              <PaneTabs
-                label="參考解驗證結果"
-                active={shownCheck.language}
-                onSelect={setCheckLanguage}
-                tabs={data.checks.flatMap((c) =>
-                  c.language
-                    ? [{ id: c.language, label: `${getLanguage(c.language).label} ${checkMark(c.check, data.cases.length)}` }]
-                    : [],
-                )}
-              />
-            ) : (
-              <h3 className="shrink-0 border-b border-zinc-200 px-3 py-2 text-sm font-medium dark:border-zinc-800">
-                參考解驗證結果{shownCheck.language && mode === "function" ? `（${getLanguage(shownCheck.language).label}）` : ""}
-              </h3>
-            )}
-            <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto">
-              <CheckPanel key={shownCheck.language ?? ""} problemId={data.id} check={shownCheck.check} />
-            </div>
-          </section>
-        </div>
+                <div hidden={left !== "cases"}>
+                  <CasesPanel problemId={data.id} cases={data.cases} />
+                </div>
+
+                <div hidden={left !== "settings"} className={left === "settings" ? "flex flex-col gap-5" : undefined}>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(
+                      [
+                        ["timeLimitMs", "時間限制（ms）", TIME_LIMIT_MS],
+                        ["memoryLimitMb", "記憶體限制（MB）", MEMORY_LIMIT_MB],
+                      ] as const
+                    ).map(([key, label, range]) => (
+                      <label key={key} className="flex flex-col gap-1.5 text-sm">
+                        {label}
+                        <input
+                          value={values[key]}
+                          inputMode="numeric"
+                          onChange={(e) => change(key, e.target.value)}
+                          className={`tabular-nums ${fieldClass}`}
+                        />
+                        <span className="text-xs text-zinc-500">
+                          {range.min}–{range.max}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex flex-col gap-1 text-sm">
+                    <h3 className="font-medium">使用這題的作業</h3>
+                    {data.usages.length === 0 ? (
+                      <p className="text-zinc-500">沒有。</p>
+                    ) : (
+                      <ul className="list-inside list-disc text-zinc-600 dark:text-zinc-300">
+                        {data.usages.map((u) => (
+                          <li key={u.id}>
+                            {u.course}「{u.title}」{u.status === "open" && "（進行中）"}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <Link href={`/problems/${data.id}`} className="mt-1 self-start underline underline-offset-4">
+                      開啟題目頁（可練習提交）
+                    </Link>
+                  </div>
+                  <div className="flex flex-col gap-1 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
+                    {/* One line saying what deleting takes, then the button: no heading repeating it. */}
+                    {!teacher && data.submissionCount > 0 ? (
+                      <p className="text-zinc-500">刪除題目：已有 {data.submissionCount} 筆學生提交，只有老師可以刪除。</p>
+                    ) : !teacher && data.usages.length > 0 ? (
+                      <p className="text-zinc-500">刪除題目：需先從上面的作業中移除才能刪除。</p>
+                    ) : (
+                      <div className="flex flex-col items-start gap-1">
+                        <p className="text-zinc-500">
+                          {data.usages.length > 0 || data.submissionCount > 0
+                            ? "連同使用它的作業關聯與學生提交一併刪除，無法復原。"
+                            : "刪除後無法復原。"}
+                        </p>
+                        <PurgeButton
+                          action={deleteProblem.bind(null, data.id)}
+                          label="刪除題目"
+                          title={`刪除 #${data.id}「${data.fields.title}」？`}
+                          consequences={[
+                            ...(data.usages.length > 0
+                              ? [`從 ${data.usages.length} 份作業／考試移除：${data.usages.map((u) => `${u.course}「${u.title}」`).join("、")}（各作業總分會變）`]
+                              : []),
+                            ...(data.submissionCount > 0 ? [`${data.submissionCount} 筆學生提交紀錄與成績`] : []),
+                            `題目本身、${data.cases.length} 筆測資、程式碼與驗證紀錄`,
+                          ]}
+                          confirmName={data.submissionCount > 0 || data.usages.length > 0 ? `#${data.id}` : undefined}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+          }
+          second={
+            <Split
+              direction="column"
+              storageKey="oj:split:workbench-check"
+              defaultSize={60}
+              min={25}
+              max={85}
+              label="調整程式碼與驗證結果的高度"
+              stackedGap="gap-3"
+              className="@4xl:min-h-0 @4xl:flex-1"
+              first={
+                <section aria-label="程式碼" id="code-pane" className={paneClass}>
+                  <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs">
+                    <label className="flex items-center gap-2 text-zinc-500">
+                      題型
+                      <Select size="sm" options={MODE_OPTIONS} value={mode} onValueChange={switchMode} />
+                    </label>
+                    {mode === "program" ? (
+                      <span className="text-zinc-500">參考解用 {getLanguage(DEFAULT_LANGUAGE).label}</span>
+                    ) : (
+                      <div role="group" aria-label="函式題語言" className="flex flex-wrap items-center gap-1">
+                        {languages.map((l) => (
+                          <span
+                            key={l}
+                            className={
+                              "inline-flex items-center rounded-md border " +
+                              (l === codeLanguage
+                                ? "border-zinc-900 dark:border-zinc-100"
+                                : "border-zinc-300 text-zinc-500 dark:border-zinc-700")
+                            }
+                          >
+                            <button
+                              type="button"
+                              aria-pressed={l === codeLanguage}
+                              onClick={() => setCodeLanguage(l)}
+                              className="px-2 py-1 font-medium"
+                            >
+                              {getLanguage(l).label}
+                              {mark(...parts(l))}
+                            </button>
+                            {languages.length > 1 && (
+                              <button
+                                type="button"
+                                aria-label={`移除 ${getLanguage(l).label}`}
+                                title="移除這個語言（儲存後刪除它的程式碼）"
+                                onClick={() => removeLanguage(l)}
+                                className="border-l border-inherit px-1.5 py-1 text-zinc-400 hover:text-danger"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                        {missing.length > 0 && (
+                          <Select
+                            size="sm"
+                            aria-label="新增語言"
+                            placeholder="＋ 語言"
+                            value=""
+                            options={missing.map((l) => ({ value: l, label: getLanguage(l).label }))}
+                            onValueChange={(l) => {
+                              if (l) addLanguage(l);
+                            }}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {mode === "program" ? (
+                    <PaneTabs
+                      label="程式碼"
+                      active={programTab}
+                      onSelect={setProgramTab}
+                      tabs={[
+                        { id: "template", label: "學生起始碼" },
+                        { id: "referenceCode", label: fieldLabels.referenceCode + mark("referenceCode") },
+                      ]}
+                    />
+                  ) : (
+                    <PaneTabs
+                      label="程式碼"
+                      active={codePart}
+                      onSelect={setCodePart}
+                      tabs={(Object.keys(codeParts) as CodePart[]).map((part) => ({
+                        id: part,
+                        label: codeParts[part] + mark(languageField(part, codeLanguage)),
+                      }))}
+                    />
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs text-zinc-500">
+                    <span>
+                      {mode === "program"
+                        ? programTab === "template"
+                          ? "完整程式題：學生拿到系統預設範本（唯讀）。要給函式簽名，請把題型改成函式題。"
+                          : codeHints.reference
+                        : codePart === "driver"
+                          ? `${codeHints.driver}${driverReach[codeLanguage]}要有一行 ${functionLanguages[codeLanguage].includeLine}。`
+                          : codeHints[codePart]}
+                      {mode === "function" && ` ${functionLanguages[codeLanguage].prelude}`}
+                    </span>
+                    {mode === "program" && programTab === "referenceCode" && !values.referenceCode && (
+                      <button
+                        type="button"
+                        onClick={() => change("referenceCode", studentTemplate("program", null))}
+                        className={linkButtonClass}
+                      >
+                        從學生起始碼開始寫
+                      </button>
+                    )}
+                    {mode === "function" && codePart === "reference" && !values[shownField] && (
+                      <button
+                        type="button"
+                        onClick={() => change(shownField, values[languageField("starter", codeLanguage)])}
+                        className={linkButtonClass}
+                      >
+                        從學生起始碼開始寫
+                      </button>
+                    )}
+                  </div>
+                  <div className="h-80 overflow-hidden text-sm @4xl:h-auto @4xl:min-h-0 @4xl:flex-1">
+                    {mode === "program" ? (
+                      <>
+                        <div hidden={programTab !== "template"} data-code="template" className="h-full">
+                          <SourceEditor language={DEFAULT_LANGUAGE} value={studentTemplate("program", null)} readOnly onChange={() => {}} />
+                        </div>
+                        <div hidden={programTab !== "referenceCode"} data-code="referenceCode" className="h-full">
+                          <SourceEditor
+                            language={DEFAULT_LANGUAGE}
+                            value={values.referenceCode}
+                            onChange={(value) => change("referenceCode", value)}
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      // One editor per language and part, hidden rather than unmounted: each keeps its cursor and undo.
+                      languages.flatMap((l) =>
+                        (Object.keys(codeParts) as CodePart[]).map((part) => {
+                          const key = languageField(part, l);
+                          return (
+                            <div key={key} hidden={key !== shownField} data-code={key} className="h-full">
+                              <SourceEditor language={l} value={values[key]} onChange={(value) => change(key, value)} />
+                            </div>
+                          );
+                        }),
+                      )
+                    )}
+                  </div>
+                </section>
+              }
+              second={
+                <section aria-label="驗證結果" id="check-pane" className={paneClass}>
+                  {data.checks.length > 1 && shownCheck.language ? (
+                    <PaneTabs
+                      label="參考解驗證結果"
+                      active={shownCheck.language}
+                      onSelect={setCheckLanguage}
+                      tabs={data.checks.flatMap((c) =>
+                        c.language
+                          ? [{ id: c.language, label: `${getLanguage(c.language).label} ${checkMark(c.check, data.cases.length)}` }]
+                          : [],
+                      )}
+                    />
+                  ) : (
+                    <h3 className="shrink-0 border-b border-zinc-200 px-3 py-2 text-sm font-medium dark:border-zinc-800">
+                      參考解驗證結果{shownCheck.language && mode === "function" ? `（${getLanguage(shownCheck.language).label}）` : ""}
+                    </h3>
+                  )}
+                  <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto">
+                    <CheckPanel key={shownCheck.language ?? ""} problemId={data.id} check={shownCheck.check} />
+                  </div>
+                </section>
+              }
+            />
+          }
+        />
       </div>
     </div>
   );
@@ -535,44 +563,59 @@ function StudentView({ data, values }: { data: Data; values: Fields }) {
   const [picked, setPicked] = useState<LanguageId>(languages[0] ?? DEFAULT_LANGUAGE);
   const shown = languages.includes(picked) ? picked : (languages[0] ?? DEFAULT_LANGUAGE);
   return (
-    <div id="student-view" className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
-      <article className="flex min-w-0 flex-col gap-6 lg:overflow-y-auto lg:pr-3">
-        <ProblemStatement
-          problem={{
-            id: data.id,
-            title: values.title,
-            description: values.description,
-            timeLimitMs: values.timeLimitMs,
-            memoryLimitMb: values.memoryLimitMb,
-            mode,
-            starters: languages.map((l) => ({ language: l, code: values[languageField("starter", l)] })),
-            samples: data.samples,
-          }}
-        />
-      </article>
-      <div className="flex min-w-0 flex-col gap-2 lg:min-h-0">
-        <div className="flex items-center gap-2 text-xs text-zinc-500">
-          <p>學生第一次打開編輯器時看到的內容（含尚未儲存的修改）</p>
-          {languages.length > 1 && (
-            <Select
-              size="sm"
-              aria-label="語言"
-              value={shown}
-              options={languages.map((l) => ({ value: l, label: getLanguage(l).label }))}
-              onValueChange={setPicked}
+    <div id="student-view" className="flex flex-col @4xl:min-h-0 @4xl:flex-1">
+      {/* The editing view's width, so switching to this keeps the columns where they were. */}
+      <Split
+        direction="row"
+        storageKey="oj:split:workbench"
+        defaultSize={50}
+        min={25}
+        max={75}
+        label="調整題目與程式碼的寬度"
+        stackedGap="gap-6"
+        className="@4xl:min-h-0 @4xl:flex-1"
+        first={
+          <article className="flex min-w-0 flex-col gap-6 @4xl:h-full @4xl:overflow-y-auto @4xl:pr-3">
+            <ProblemStatement
+              problem={{
+                id: data.id,
+                title: values.title,
+                description: values.description,
+                timeLimitMs: values.timeLimitMs,
+                memoryLimitMb: values.memoryLimitMb,
+                mode,
+                starters: languages.map((l) => ({ language: l, code: values[languageField("starter", l)] })),
+                samples: data.samples,
+              }}
             />
-          )}
-        </div>
-        <div className="h-80 overflow-hidden rounded-lg border border-zinc-300 text-sm lg:h-auto lg:min-h-0 lg:flex-1 dark:border-zinc-700">
-          <SourceEditor
-            key={shown}
-            language={shown}
-            value={studentTemplate(mode, mode === "function" ? values[languageField("starter", shown)] : null, shown)}
-            readOnly
-            onChange={() => {}}
-          />
-        </div>
-      </div>
+          </article>
+        }
+        second={
+          <div className="flex min-w-0 flex-col gap-2 @4xl:min-h-0 @4xl:flex-1">
+            <div className="flex items-center gap-2 text-xs text-zinc-500">
+              <p>學生第一次打開編輯器時看到的內容（含尚未儲存的修改）</p>
+              {languages.length > 1 && (
+                <Select
+                  size="sm"
+                  aria-label="語言"
+                  value={shown}
+                  options={languages.map((l) => ({ value: l, label: getLanguage(l).label }))}
+                  onValueChange={setPicked}
+                />
+              )}
+            </div>
+            <div className="h-80 overflow-hidden rounded-lg border border-zinc-300 text-sm @4xl:h-auto @4xl:min-h-0 @4xl:flex-1 dark:border-zinc-700">
+              <SourceEditor
+                key={shown}
+                language={shown}
+                value={studentTemplate(mode, mode === "function" ? values[languageField("starter", shown)] : null, shown)}
+                readOnly
+                onChange={() => {}}
+              />
+            </div>
+          </div>
+        }
+      />
     </div>
   );
 }

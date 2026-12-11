@@ -3,8 +3,9 @@ import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { requireTeacher } from "@/lib/auth";
 import { verdictInfo } from "@/lib/verdicts";
-import { getMonitor, type Monitor } from "./data";
+import { getMonitor, type HealthState, type Monitor, TIMELINE_MINUTES } from "./data";
 import { MonitorRefresh } from "./monitor-refresh";
+import { UsageChart } from "./usage-chart";
 import { formatRef } from "@/lib/submission-ref";
 
 export const metadata: Metadata = { title: "系統監控 | CAAT OJ" };
@@ -17,7 +18,6 @@ export default function MonitorPage() {
   );
 }
 
-const clock = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Taipei" });
 const dateTime = new Intl.DateTimeFormat("zh-TW", {
   dateStyle: "short",
   timeStyle: "short",
@@ -35,15 +35,34 @@ function duration(seconds: number | null): string {
 
 async function MonitorView() {
   await requireTeacher();
-  const { worker, sandbox, health, queue, day, verdicts, active, errors, hasMore } = await getMonitor();
+  const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams } =
+    await getMonitor();
 
   return (
     <div className="flex flex-col gap-6">
-      <MonitorRefresh />
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="font-medium">系統監控</h2>
-        <p className="text-xs tabular-nums text-zinc-500">更新於 {clock.format(new Date(queue.now))}，每 5 秒更新</p>
+        <MonitorRefresh serverNow={queue.now} />
       </div>
+
+      <p
+        role={overall.state === "ok" ? "status" : "alert"}
+        data-overall={overall.state}
+        className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 font-medium ${stateStyles[overall.state].banner}`}
+      >
+        <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${stateStyles[overall.state].dot}`} />
+        {overall.text}
+      </p>
+
+      {exams.length > 0 && (
+        <Section title="考試" note="進行中，以及 1 小時內開始的">
+          <div className="grid gap-3 md:grid-cols-2">
+            {exams.map((e) => (
+              <ExamCard key={e.id} exam={e} />
+            ))}
+          </div>
+        </Section>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3">
         <StatusCard title="Judge worker" health={worker} />
@@ -57,6 +76,12 @@ async function MonitorView() {
         <Stat label="Waiting for restart" value={queue.retrying} />
         <Stat label="Longest wait" value={queue.waiting ? duration(queue.oldestWait) : "—"} />
       </StatGroup>
+
+      <Section title={`最近 ${TIMELINE_MINUTES} 分鐘`} note="不含參考解驗證">
+        <div className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+          <UsageChart minutes={perMinute} />
+        </div>
+      </Section>
 
       <StatGroup title="過去 24 小時" note="不含參考解驗證">
         <Stat label="完成 Judge" value={day.total} detail={`最近 1 小時 ${day.lastHour}`} />
@@ -143,10 +168,28 @@ function RunLink({ run }: { run: Run }) {
   );
 }
 
-const stateStyles = {
-  ok: { dot: "bg-green-500", border: "border-zinc-200 dark:border-zinc-800" },
-  down: { dot: "bg-red-500", border: "border-red-300 dark:border-red-900" },
-  unknown: { dot: "bg-amber-500", border: "border-amber-300 dark:border-amber-900" },
+/** Red: nothing gets judged. Amber: slow. Grey: can't tell from here. Each with its words, never color alone. */
+const stateStyles: Record<HealthState, { dot: string; border: string; banner: string }> = {
+  ok: {
+    dot: "bg-success-solid",
+    border: "border-zinc-200 dark:border-zinc-800",
+    banner: "border-success-line bg-success-soft text-success-strong",
+  },
+  warn: {
+    dot: "bg-warning-solid",
+    border: "border-warning-line",
+    banner: "border-warning-line bg-warning-soft text-warning-strong",
+  },
+  down: {
+    dot: "bg-danger-solid",
+    border: "border-danger-line",
+    banner: "border-danger-line bg-danger-soft text-danger-strong",
+  },
+  unknown: {
+    dot: "bg-zinc-400",
+    border: "border-zinc-300 dark:border-zinc-700",
+    banner: "border-zinc-300 bg-zinc-50 text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200",
+  },
 };
 
 function StatusCard({ title, health }: { title: string; health: Monitor["worker"] }) {
@@ -159,6 +202,81 @@ function StatusCard({ title, health }: { title: string; health: Monitor["worker"
         {health.text}
       </p>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{health.detail}</p>
+      {health.fix && (
+        <ol className="mt-2 flex flex-col gap-2 border-t border-zinc-200 pt-2 text-xs dark:border-zinc-800">
+          {health.fix.map((step) => (
+            <li key={step.say} className="flex flex-col gap-1">
+              <span className="text-zinc-700 dark:text-zinc-300">{step.say}</span>
+              {step.run && (
+                <code className="rounded bg-zinc-100 px-1.5 py-1 font-mono break-words select-all dark:bg-zinc-800">
+                  {step.run}
+                </code>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+const minutes = (s: number) => `${Math.max(1, Math.ceil(s / 60))} 分`;
+
+function ExamCard({ exam: e }: { exam: Monitor["exams"][number] }) {
+  const started = e.startsIn <= 0;
+  const slow = e.waiting > 0 && e.oldestWait > 120;
+  const share = e.students > 0 ? Math.min(e.submitters / e.students, 1) : 0;
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <Link
+          href={`/dashboard/courses/${e.courseId}/assignments/${e.id}/submissions`}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          {e.courseName} · {e.title}
+        </Link>
+        <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+          {started ? `進行中，剩 ${minutes(e.endsIn)}` : `${minutes(e.startsIn)}後開始`}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+          <span>交過程式的學生</span>
+          <span className="tabular-nums">
+            {e.submitters}／{e.students} 人
+          </span>
+        </div>
+        {/* A meter: the track a lighter step of the fill's own hue. */}
+        <div
+          role="meter"
+          aria-label="交過程式的學生"
+          aria-valuemin={0}
+          aria-valuemax={e.students}
+          aria-valuenow={e.submitters}
+          className="h-2 overflow-hidden rounded-full bg-sky-100 dark:bg-sky-950"
+        >
+          <div className="h-full rounded-full bg-sky-600 dark:bg-sky-400" style={{ width: `${share * 100}%` }} />
+        </div>
+      </div>
+      <dl className="grid grid-cols-3 gap-2 text-xs">
+        <div>
+          <dt className="text-zinc-500 dark:text-zinc-400">提交</dt>
+          <dd className="text-base font-semibold">{e.submissions}</dd>
+        </div>
+        <div>
+          <dt className="text-zinc-500 dark:text-zinc-400">等待／Judge 中</dt>
+          <dd className="text-base font-semibold">
+            {e.waiting}／{e.judging}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-zinc-500 dark:text-zinc-400">最久等待</dt>
+          <dd className={`text-base font-semibold ${slow ? "text-warning" : ""}`}>
+            {e.waiting ? duration(e.oldestWait) : "—"}
+            {slow && <span className="ml-1 text-xs font-normal">偏慢</span>}
+          </dd>
+        </div>
+      </dl>
     </div>
   );
 }
@@ -175,9 +293,9 @@ function StatGroup({ title, note, children }: { title: string; note?: string; ch
 
 function Stat({ label, value, detail, alert }: { label: string; value: ReactNode; detail?: string; alert?: boolean }) {
   return (
-    <div className="flex flex-col gap-1 bg-white p-4 dark:bg-zinc-950">
+    <div className="flex flex-col gap-1 bg-background p-4 dark:bg-zinc-950">
       <dt className="text-xs text-zinc-500 dark:text-zinc-400">{label}</dt>
-      <dd className={`text-xl font-semibold tabular-nums ${alert ? "text-red-600 dark:text-red-400" : ""}`}>{value}</dd>
+      <dd className={`text-xl font-semibold tabular-nums ${alert ? "text-danger" : ""}`}>{value}</dd>
       {detail && <dd className="text-xs tabular-nums text-zinc-500">{detail}</dd>}
     </div>
   );

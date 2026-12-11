@@ -1,0 +1,13 @@
+# Production override: the privileged sandbox can't reach the database, and
+# container logs are capped. Copied to the checkout by scripts/install.sh
+# (COMPOSE_FILE=compose.yaml:compose.prod.yaml in .env).
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+services:
+  db: { networks: [data], logging: *logging }
+  go-judge: { networks: [sandbox], logging: *logging }
+  worker: { networks: [data, sandbox], logging: *logging }
+networks:
+  data:
+  sandbox:

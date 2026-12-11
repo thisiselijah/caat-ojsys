@@ -1,0 +1,16 @@
+# systemd unit of the web app. scripts/install.sh fills in the node path, the
+# app user and the checkout (/usr/bin/node, oj, /opt/caat-oj here).
+[Unit]
+Description=CAAT OJ web
+Wants=docker.service
+After=network.target docker.service
+
+[Service]
+User=oj
+WorkingDirectory=/opt/caat-oj/web
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

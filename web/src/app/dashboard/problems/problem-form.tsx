@@ -2,10 +2,11 @@
 
 import { useActionState, useRef, useState } from "react";
 import { useFieldErrors } from "@/components/field-errors";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import { Markdown } from "@/components/markdown";
 import type { ProblemField, ProblemFormState } from "./actions";
 import { DESCRIPTION_MAX, MEMORY_LIMIT_MB, TIME_LIMIT_MS, TITLE_MAX } from "./constants";
+import { Flash } from "@/components/flash";
 
 // What 「插入範本」 puts in an empty statement.
 const TEMPLATE = "輸入兩個整數 a、b，輸出 a + b。\n\n## 輸入\n一行，兩個整數 a、b（$|a|, |b| \\le 10^9$）。\n\n## 輸出\n一個整數。\n";
@@ -132,9 +133,9 @@ export function ProblemForm({
           {pending ? "儲存中…" : submitLabel}
         </button>
         {state && !state.field && (
-          <p role="alert" className={messageClass(state.status)}>
+          <Flash of={state} tone={state.status}>
             {state.message}
-          </p>
+          </Flash>
         )}
       </div>
     </form>

@@ -1,9 +1,10 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { createAccount } from "./actions";
+import { Flash } from "@/components/flash";
 
 export function CreateAccountForm() {
   const [state, formAction, pending] = useActionState(createAccount, undefined);
@@ -62,12 +63,9 @@ export function CreateAccountForm() {
         助教不是一種身分：先建立帳號，再到「課程管理 → 管理成員」指派。在這裡建立的帳號要忘記密碼時，由教師提供重設連結。
       </p>
       {state && (
-        <p
-          role={state.status === "error" ? "alert" : "status"}
-          className={messageClass(state.status)}
-        >
+        <Flash of={state} tone={state.status}>
           {state.message}
-        </p>
+        </Flash>
       )}
     </form>
   );

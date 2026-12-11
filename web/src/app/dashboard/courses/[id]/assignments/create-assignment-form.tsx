@@ -1,11 +1,12 @@
 "use client";
 
 import { useActionState, useState, type ReactNode } from "react";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import type { AssignmentKind } from "@/db/schema";
 import type { CreateAssignmentState } from "./actions";
 import { AssignmentFields, type Schedule } from "./assignment-fields";
 import { useExamConfirm } from "./use-exam-confirm";
+import { Flash } from "@/components/flash";
 
 const secondaryButtonClass =
   "rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900";
@@ -78,7 +79,7 @@ export function CreateAssignmentForm({
             }
           />
           {confirm.question && (
-            <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <p role="alert" className="rounded-md border border-warning-line bg-warning-soft p-3 text-sm text-warning-strong">
               {confirm.question}確定要建立嗎？記得在開始前加好題目。
             </p>
           )}
@@ -90,9 +91,9 @@ export function CreateAssignmentForm({
               取消
             </button>
             {state && !state.field && (
-              <p role="alert" className={messageClass("error")}>
+              <Flash of={state} tone="error">
                 {state.message}
-              </p>
+              </Flash>
             )}
           </div>
         </form>

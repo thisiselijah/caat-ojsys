@@ -224,7 +224,7 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
                     </td>
                     <td className="px-4 py-3 tabular-nums whitespace-nowrap">
                       {p.testcaseCount === 0 ? (
-                        <span className="text-amber-600 dark:text-amber-400">尚無</span>
+                        <span className="text-warning">尚無</span>
                       ) : (
                         <>
                           {p.testcaseCount} 筆
@@ -277,7 +277,7 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
                             </ul>
                           </HoverHint>
                           {examNow.length > 0 && (
-                            <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300">
+                            <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger-strong">
                               考試進行中
                             </span>
                           )}

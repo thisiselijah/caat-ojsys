@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { fieldClass } from "@/components/form-styles";
 import type { DeleteResult } from "@/components/delete-button";
 import { SCORE_MAX } from "@/lib/assignments";
+import { Flash } from "@/components/flash";
 
 /** A score that can be edited in place. Render with key={score}. */
 export function ScoreInput({
@@ -46,9 +47,9 @@ export function ScoreInput({
         className={`w-20 text-right tabular-nums ${fieldClass}`}
       />
       {error && (
-        <span role="alert" className="w-full text-red-600 dark:text-red-400">
+        <Flash of={error} tone="error" as="span" className="w-full">
           {error}
-        </span>
+        </Flash>
       )}
     </form>
   );

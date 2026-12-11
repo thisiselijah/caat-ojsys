@@ -14,8 +14,10 @@ export const metadata: Metadata = {
 // dashboard's layout (title, tabs, narrow column). The URL is the same.
 export default function ProblemWorkbenchPage(props: PageProps<"/dashboard/problems/[id]">) {
   return (
-    // One screen tall on desktop: the panes scroll, not the page.
-    <main className="flex w-full flex-1 flex-col p-3 lg:h-dvh lg:min-h-[36rem] lg:flex-none">
+    // One screen tall when the panes sit side by side: they scroll, not the page. A container,
+    // so the panes and their handles (Split, @4xl = 56rem of content) switch at its width;
+    // 57.5rem is that plus the padding, for its own height.
+    <main className="@container flex w-full flex-1 flex-col p-3 min-[57.5rem]:h-dvh min-[57.5rem]:min-h-[36rem] min-[57.5rem]:flex-none">
       {/* params and the session are request-time data, so they stream in. */}
       <Suspense fallback={<Loading />}>
         <Editor params={props.params} />

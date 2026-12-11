@@ -70,7 +70,7 @@ async function Overview() {
                 >
                   <span className="font-medium">
                     {c.nameZh}
-                    {c.role && c.role !== "student" && <span className="ml-2 text-xs text-amber-600">{roleLabels[c.role]}</span>}
+                    {c.role && c.role !== "student" && <span className="ml-2 text-xs text-warning">{roleLabels[c.role]}</span>}
                   </span>
                   <span className="text-sm text-zinc-500">{c.nameEn}</span>
                   <span className="mt-1 text-xs text-zinc-400">

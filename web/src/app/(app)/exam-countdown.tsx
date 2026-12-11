@@ -38,7 +38,7 @@ export function ExamCountdown({ msLeft }: { msLeft: number }) {
     <span
       role="timer"
       aria-label="考試剩餘時間"
-      className={"font-mono text-base font-semibold tabular-nums " + (urgent ? "text-red-600 dark:text-red-400" : "")}
+      className={"font-mono text-base font-semibold tabular-nums " + (urgent ? "text-danger" : "")}
     >
       {left > 0 ? format(left) : "時間到"}
     </span>

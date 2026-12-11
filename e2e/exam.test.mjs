@@ -144,27 +144,28 @@ describe("locked into the exam", () => {
 });
 
 describe("results wait for the release", () => {
-  test("a judged submission shows only that it was judged; a compile error still shows", async () => {
+  test("a judged submission shows its verdict, nothing that adds up to a score; a compile error shows in full", async () => {
     const wa = await judged(w.student, w.inExam, w.exam, "WA", ["AC", "WA"]);
     const ce = await judged(w.student, w.inExam, w.exam, "CE", []);
     const api = await (await fetch(`${web.url}/api/submissions?problemId=${w.inExam}`, { headers: { Cookie: w.student.cookie } })).json();
     assert.deepEqual(api.map((s) => [s.ref, s.verdict, s.passed, s.total, s.timeMs, s.memoryKb]), [
       [ce, "CE", 0, 0, null, null],
-      [wa, "HIDDEN", 0, 0, null, null],
+      [wa, "WA", 0, 0, null, null],
     ]);
+    assert.ok(api.every((s) => s.maxPoints === null && s.scoring === null), "no points either");
 
     const detail = (await get(w.student, `/submissions/${wa}`)).html;
-    assert.ok(detail.includes("已 Judge（結果於公布後顯示）"));
+    assert.ok(detail.includes("Wrong Answer：答案錯誤") && detail.includes("分數與每筆測資的結果於成績公布後顯示"));
     // Time and memory as the page writes them (7 ms, 777 KB; per case 5 ms, 555 KB): bare digits
     // turn up in the hashes of script names.
-    for (const leak of ["WA 答案錯誤", "測資結果", "7 ms", "0.8 MB", "0.5 MB", "通過 1"]) assert.ok(!detail.includes(leak), leak);
+    for (const leak of ["測資結果", "7 ms", "0.8 MB", "0.5 MB", "通過 1", "／100 分"]) assert.ok(!detail.includes(leak), leak);
     assert.ok((await get(w.student, `/submissions/${ce}`)).html.includes("COMPILER_SAYS"));
 
     const page = (await get(w.student, w.examPage)).html;
     assert.ok(page.includes("成績將於公布後顯示"));
     assert.ok(!page.includes("我的得分"));
     // The staff see everything.
-    assert.ok((await get(w.ta, `/submissions/${wa}`)).html.includes("WA 答案錯誤"));
+    assert.ok((await get(w.ta, `/submissions/${wa}`)).html.includes("Wrong Answer：答案錯誤"));
   });
 
   test("released by the staff, the student sees it all, even during the exam", async () => {
@@ -175,19 +176,19 @@ describe("results wait for the release", () => {
     await act(w.ta, grades, "setResultsReleased", [w.exam, true]);
     assert.ok((await get(w.teacher, grades)).html.includes("已公布成績"));
     const detail = (await get(w.student, `/submissions/${wa}`)).html;
-    assert.ok(detail.includes("WA 答案錯誤") && detail.includes("50／100 分"));
+    assert.ok(detail.includes("Wrong Answer：答案錯誤") && detail.includes("50／100 分"));
     // What the hidden page is checked for, so that check can't pass by looking for the wrong text.
     for (const shown of ["測資結果", "7 ms", "0.8 MB", "0.5 MB"]) assert.ok(detail.includes(shown), shown);
     assert.match((await get(w.student, w.examPage)).html, /我的得分/);
 
     await act(w.teacher, grades, "setResultsReleased", [w.exam, false]);
-    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("已 Judge（結果於公布後顯示）"));
+    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("分數與每筆測資的結果於成績公布後顯示"));
   });
 
   test("homework is never hidden", async () => {
     await db.rows("update assignments set ends_at = now() - interval '1 second' where id = $1", [w.exam]); // out of the lock
     const wa = await judged(w.student, w.elsewhere, w.hw, "WA", ["AC", "WA"]);
-    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("WA 答案錯誤"));
+    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("Wrong Answer：答案錯誤"));
   });
 });
 

@@ -2,6 +2,8 @@
 
 ## 網站
 
+需要 Node.js 22.18 以上（`web/package.json` 的 `engines`；開發與測試用 26）。指令都在 `web/` 執行：
+
 ```bash
 npm install
 # 先建立 .env.local，內容見下方「環境變數」
@@ -13,6 +15,13 @@ npm run start                # 執行正式建置結果
 
 技術棧：Next.js 16（App Router + Turbopack）、React 19、TypeScript、Tailwind CSS v4、PostgreSQL + Drizzle ORM。
 
+**字型**（`src/fonts/`）：英文 New Computer Modern 與等寬的 JetBrains Mono 放在 repo 裡；中文的 Noto Serif TC 由 `next/font/google`
+在 `npm run dev`／`npm run build` 時從 Google Fonts 下載，切成上百個 unicode-range 檔案由本站提供，頁面只下載用到的字。
+所以**第一次啟動或建置時要能連上 Google Fonts**。
+
+> 切換分支、`git pull` 之後，執行中的 `next dev` 偶爾會沿用舊的編譯結果（例如字型或樣式像是沒改）。重新啟動 `npm run dev`；
+> 還是一樣就刪掉 `web/.next/dev` 再啟動。
+
 ## 環境變數
 
 **環境變數**：放在 `web/.env.local`（已被 git 忽略）。
@@ -20,7 +29,7 @@ npm run start                # 執行正式建置結果
 ```bash
 DATABASE_URL=postgres://oj:oj@localhost:5432/oj
 GO_JUDGE_URL=http://localhost:5050
-SESSION_SECRET=...              # 登入 cookie 的簽章金鑰，用 `openssl rand -base64 32` 產生
+SESSION_SECRET=...              # 登入 cookie 的簽章金鑰，用 `openssl rand -hex 32` 產生（至少 32 字元）
 APP_URL=http://localhost:3000   # 信件中連結的網址前綴（正式環境填對外網址）
 SMTP_URL=smtp://localhost:1025  # 寄信伺服器；開發時指向 Mailpit
 MAIL_FROM="CAAT OJ <no-reply@caat-oj.local>"

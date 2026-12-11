@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { saveSettings } from "./actions";
 import { fieldGroups, type FieldDef, type PlainKey } from "./fields";
+import { Flash } from "@/components/flash";
 
 type Values = Partial<Record<PlainKey, string>>;
 
@@ -53,9 +54,9 @@ export function SettingsForm({
           {pending ? "儲存中…" : "儲存設定"}
         </button>
         {state && (
-          <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+          <Flash of={state} tone={state.status}>
             {state.message}
-          </p>
+          </Flash>
         )}
       </div>
     </form>
@@ -67,7 +68,7 @@ function SourceBadge({ overridden, envValue }: { overridden: boolean; envValue?:
     ? ["此頁設定", "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"]
     : envValue
       ? ["環境變數", "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"]
-      : ["未設定", "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"];
+      : ["未設定", "bg-warning-soft text-warning-strong"];
   return <span className={`rounded-full px-2 py-0.5 text-xs font-normal ${cls}`}>{text}</span>;
 }
 

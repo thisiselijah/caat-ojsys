@@ -12,18 +12,18 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
   if (test.status === "idle") {
     return <p className="px-3 py-2 text-zinc-500">按「測試」檢查範例的答案對不對。不看時間，也不算提交。</p>;
   }
-  if (test.status === "running") return <p className="px-3 py-2 text-sky-600 dark:text-sky-400">測試中…</p>;
-  if (test.status === "failed") return <p className="px-3 py-2 text-red-600 dark:text-red-400">{test.message}</p>;
+  if (test.status === "running") return <p className="px-3 py-2 text-info">測試中…</p>;
+  if (test.status === "failed") return <p className="px-3 py-2 text-danger">{test.message}</p>;
 
   const { result } = test;
-  const stale = test.code !== code && <span className="text-amber-600 dark:text-amber-400">程式已修改，請重新測試</span>;
+  const stale = test.code !== code && <span className="text-warning">程式已修改，請重新測試</span>;
 
   if (result.status !== "done") {
     const broken = result.status === "compile_error";
     return (
       <div className="flex flex-col gap-2 px-3 py-2">
         <p className="flex flex-wrap gap-x-3 gap-y-1">
-          <span className={`font-medium ${broken ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400"}`}>
+          <span className={`font-medium ${broken ? "text-danger" : "text-warning"}`}>
             {broken ? "編譯錯誤" : "無法測試"}
           </span>
           {stale}
@@ -38,7 +38,7 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
   return (
     <div className="flex flex-col gap-2 px-3 py-2">
       <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className={`font-medium ${all ? "text-green-700 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
+        <span className={`font-medium ${all ? "text-success" : "text-danger"}`}>
           {all ? "範例全部正確" : "範例未全部正確"}（{passed}／{result.samples.length}）
         </span>
         <span className="text-zinc-500">只看範例、不看時間，不算提交</span>

@@ -3,6 +3,7 @@
 import { useActionState, useId, useRef, useState } from "react";
 import type { DeleteResult } from "@/components/delete-button";
 import { fieldClass } from "@/components/form-styles";
+import { Flash } from "@/components/flash";
 
 type Action = (prev: DeleteResult, formData: FormData) => Promise<DeleteResult>;
 
@@ -50,20 +51,20 @@ export function PurgeButton({
           setTyped("");
           dialog.current?.showModal();
         }}
-        className="text-sm font-medium text-red-600 hover:underline dark:text-red-400"
+        className="text-sm font-medium text-danger hover:underline"
       >
         {label}
       </button>
       <dialog
         ref={dialog}
         aria-labelledby={heading}
-        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl text-left font-normal border border-zinc-200 bg-white p-0 text-zinc-900 shadow-xl backdrop:bg-black/40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl text-left font-normal border border-zinc-200 bg-background p-0 text-zinc-900 shadow-xl backdrop:bg-black/40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
       >
         <form action={formAction} className="flex flex-col gap-4 p-5 text-sm whitespace-normal">
           <h2 id={heading} className="text-base font-semibold">
             {title}
           </h2>
-          <div className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <div className="flex flex-col gap-2 rounded-md border border-danger-line bg-danger-soft p-3 text-danger-strong">
             <p className="font-medium">以下會永久刪除，無法復原：</p>
             <ul className="list-inside list-disc">
               {consequences.map((c) => (
@@ -86,9 +87,9 @@ export function PurgeButton({
             </label>
           )}
           {state?.error && (
-            <p role="alert" className="text-red-600 dark:text-red-400">
+            <Flash of={state} tone="error">
               {state.error}
-            </p>
+            </Flash>
           )}
           <div className="flex justify-end gap-2">
             <button
@@ -102,7 +103,7 @@ export function PurgeButton({
             <button
               type="submit"
               disabled={!ready || pending}
-              className="rounded-md bg-red-600 px-3 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-40"
+              className="rounded-md bg-danger-button px-3 py-2 font-medium text-white hover:bg-danger-button-hover disabled:opacity-40"
             >
               {pending ? "刪除中…" : "永久刪除"}
             </button>

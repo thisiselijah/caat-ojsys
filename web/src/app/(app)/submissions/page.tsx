@@ -44,7 +44,7 @@ async function SubmissionList() {
   if (list.length === 0) {
     return (
       <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700">
-        還沒有提交。到作業的題目頁撰寫程式並提交後，結果會出現在這裡。
+        目前還沒有提交。
       </p>
     );
   }

@@ -6,6 +6,7 @@ import { cpp } from "@codemirror/lang-cpp";
 import { indentUnit } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { EditorView } from "@codemirror/view";
 import { getLanguage, type LanguageId } from "@/lib/languages";
 import { useIsDark } from "@/components/theme-toggle";
 
@@ -13,6 +14,19 @@ import { useIsDark } from "@/components/theme-toggle";
 // highlighting yet: @codemirror/lang-python isn't installed, so it's plain text.
 const languageExtensions: Record<LanguageId, () => Extension> = { cpp, c: cpp, python: () => [] };
 const languageExtension = (lang: LanguageId) => languageExtensions[lang]();
+
+/** The light theme on the page's ground and greys (globals.css), not CodeMirror's pure white. */
+const lightTheme = EditorView.theme(
+  {
+    "&": { backgroundColor: "var(--background)", color: "var(--foreground)" },
+    ".cm-gutters": {
+      backgroundColor: "var(--color-zinc-50)",
+      color: "var(--color-zinc-500)",
+      borderRight: "1px solid var(--color-zinc-200)",
+    },
+  },
+  { dark: false },
+);
 
 
 /**
@@ -44,7 +58,7 @@ export function SourceEditor({
       onChange={onChange}
       readOnly={readOnly}
       extensions={extensions}
-      theme={dark ? oneDark : "light"}
+      theme={dark ? oneDark : lightTheme}
       height={height}
       className={className}
       basicSetup={{ tabSize: 4 }}

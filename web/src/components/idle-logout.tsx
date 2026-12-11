@@ -85,13 +85,13 @@ export function IdleLogout() {
         role="alertdialog"
         aria-labelledby="idle-title"
         aria-describedby="idle-text"
-        className="w-full max-w-sm rounded-lg border border-zinc-200 bg-white p-6 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+        className="w-full max-w-sm rounded-lg border border-zinc-200 bg-background p-6 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
       >
         <h2 id="idle-title" className="text-lg font-semibold">
           即將自動登出
         </h2>
         <p id="idle-text" className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
-          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-red-600 dark:text-red-400">{secondsLeft}</span>{" "}
+          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-danger">{secondsLeft}</span>{" "}
           秒後會自動登出。
         </p>
         <button

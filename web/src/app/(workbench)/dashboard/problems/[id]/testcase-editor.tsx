@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
 import { updateTestcase, type SimpleResult } from "./actions";
 import { linkButtonClass } from "./ui";
+import { Flash } from "@/components/flash";
 
 /** Edits one test case in place. */
 export function TestcaseEditor({
@@ -69,9 +70,9 @@ export function TestcaseEditor({
           取消編輯
         </button>
         {result && "error" in result && (
-          <p role="alert" className={messageClass("error")}>
+          <Flash of={result} tone="error">
             {result.error}
-          </p>
+          </Flash>
         )}
       </div>
     </div>

@@ -1,9 +1,10 @@
 "use client";
 
 import { useActionState } from "react";
-import { messageClass, primaryButtonClass } from "@/components/form-styles";
+import { primaryButtonClass } from "@/components/form-styles";
 import { PasswordField } from "@/components/password-field";
 import type { CompleteResetState } from "../actions";
+import { Flash } from "@/components/flash";
 
 export function ResetForm({
   action,
@@ -21,9 +22,9 @@ export function ResetForm({
       <PasswordField name="password" label="新密碼" />
       <PasswordField name="confirm" label="確認新密碼" />
       {state && (
-        <p role="alert" className={messageClass("error")}>
+        <Flash of={state} tone="error">
           {state.message}
-        </p>
+        </Flash>
       )}
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending ? "處理中…" : "設定新密碼"}

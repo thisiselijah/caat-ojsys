@@ -16,8 +16,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           <ExamBanner />
         </Suspense>
         <main className="w-full flex-1 px-6 pt-16 pb-10 md:pt-10">{children}</main>
-        {/* The 外觀 toggle is in the sidebar here. */}
-        <Footer toggle={false} />
+        <Footer />
       </div>
     </div>
   );

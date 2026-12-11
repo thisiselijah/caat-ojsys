@@ -8,6 +8,7 @@ import type { Workbench } from "./data";
 import { TestcaseEditor } from "./testcase-editor";
 import { TestcaseForm } from "./testcase-form";
 import { formatBytes, linkButtonClass } from "./ui";
+import { Flash } from "@/components/flash";
 
 type Loaded = { id: number } & NonNullable<Awaited<ReturnType<typeof loadTestcase>>>;
 
@@ -42,12 +43,12 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
         <TestcaseForm action={addTestcase.bind(null, problemId)} />
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <Flash of={error} tone="error">
           {error}
-        </p>
+        </Flash>
       )}
       {cases.length === 0 ? (
-        <p className="text-sm text-amber-600 dark:text-amber-400">尚無測資，這題還不能 Judge。</p>
+        <p className="text-sm text-warning">尚無測資，這題還不能 Judge。</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -73,7 +74,7 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
                     ).map(([preview, bytes], j) => (
                       <td key={j} className="max-w-48 py-2 pr-2">
                         {preview === null ? (
-                          <span className="text-xs text-amber-600 dark:text-amber-400">尚無答案</span>
+                          <span className="text-xs text-warning">尚無答案</span>
                         ) : (
                           <>
                             <pre className="max-h-16 overflow-hidden rounded bg-zinc-50 px-2 py-1 font-mono text-xs whitespace-pre-wrap break-all dark:bg-zinc-900">
@@ -86,7 +87,7 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
                     ))}
                     <td className="py-2 pr-2 whitespace-nowrap">
                       {c.isSample && (
-                        <span className="mr-1 rounded bg-sky-100 px-1.5 py-0.5 text-xs text-sky-800 dark:bg-sky-950 dark:text-sky-300">
+                        <span className="mr-1 rounded bg-info-soft px-1.5 py-0.5 text-xs text-info-strong">
                           範例
                         </span>
                       )}

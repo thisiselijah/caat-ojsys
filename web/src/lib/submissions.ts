@@ -15,7 +15,6 @@ import {
 } from "@/db/schema";
 import { canManageCourse, isStaff, isTeacher, type CurrentUser } from "@/lib/auth";
 import { assignmentStatusSql, resultsHiddenSql } from "@/lib/assignment-status";
-import type { ShownVerdict } from "@/lib/verdicts";
 import type { AssignmentStatus } from "@/lib/assignments";
 import { sortLanguages, type LanguageId } from "@/lib/languages";
 
@@ -94,24 +93,16 @@ const listColumns = {
   resultsHidden: resultsHiddenSql,
 };
 
-// Shown during an unreleased exam: they say nothing about the test data.
-const ALWAYS_SHOWN: ShownVerdict[] = ["PENDING", "JUDGING", "CE", "SE"];
-
 /**
- * What the viewer may see of a submission: an exam's results stay hidden from its
- * students until the staff release them, so a judged one says only that it was
- * judged — no verdict, cases, time, memory or points. A compile or system error
- * is still shown (it is about the code or the judge, not the test data).
- * Done here, on the server: what isn't shown isn't sent either.
+ * What the viewer may see of a submission. Until the staff release an exam's results,
+ * its students see the verdict (AC, WA, TLE…) but nothing that adds up to a score:
+ * no cases passed, per-case results, time, memory or points. Done here, on the server:
+ * what isn't shown isn't sent either. `hidden` lets the page say the rest comes later.
  */
-function shown<T extends { verdict: ShownVerdict; resultsHidden: boolean; courseId: number | null }>(
-  viewer: Viewer,
-  row: T,
-): T & { hidden: boolean } {
+function shown<T extends { resultsHidden: boolean; courseId: number | null }>(viewer: Viewer, row: T): T & { hidden: boolean } {
   const hidden = row.resultsHidden && !(row.courseId !== null && canManageCourse(viewer, row.courseId));
   if (!hidden) return { ...row, hidden: false };
-  const masked = { ...row, passed: 0, total: 0, timeMs: null, memoryKb: null };
-  return ALWAYS_SHOWN.includes(row.verdict) ? { ...masked, hidden: false } : { ...masked, hidden: true, verdict: "HIDDEN" };
+  return { ...row, passed: 0, total: 0, timeMs: null, memoryKb: null, maxPoints: null, scoring: null, hidden: true };
 }
 
 /**
@@ -141,7 +132,7 @@ export async function listMySubmissions(
     )
     .orderBy(desc(submissions.id))
     .limit(opts.limit ?? 50);
-  return rows.map((row) => shown(viewer, row as typeof row & { verdict: ShownVerdict }));
+  return rows.map((row) => shown(viewer, row));
 }
 
 export type SubmissionListItem = Awaited<ReturnType<typeof listMySubmissions>>[number];
@@ -179,7 +170,7 @@ export async function getSubmissionForViewer(viewer: Viewer, ref: string) {
   // Practice has no course: only its author and teachers see it.
   const manages = row.courseId === null ? isTeacher(viewer) : canManageCourse(viewer, row.courseId);
   if (row.userId !== viewer.id && !manages) return null;
-  const visible = shown(viewer, row as typeof row & { verdict: ShownVerdict });
+  const visible = shown(viewer, row);
   if (visible.hidden) return { ...visible, results: [] };
 
   const results = await db

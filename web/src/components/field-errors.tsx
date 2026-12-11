@@ -32,7 +32,7 @@ export function useFieldErrors<F extends string>(error: { field?: F; message: st
     /** Put under the field. */
     message: (field: F) =>
       invalid(field) && (
-        <p id={errorId(field)} className="text-xs text-red-600 dark:text-red-400">
+        <p id={errorId(field)} className="text-xs text-danger">
           {error?.message}
         </p>
       ),

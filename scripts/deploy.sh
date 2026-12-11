@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
-# Deploys CAAT OJ on this host from the current checkout, or updates it to it
-# (git pull first). The first install (.env, web/.env.local, compose.prod.yaml,
-# the systemd unit and Nginx) is described in README.md「部署」.
+# Deploys CAAT OJ on this host from the current checkout: the first time once
+# the setup in docs/deploy/install.md is done (.env, web/.env.local,
+# compose.prod.yaml, the systemd unit), and after every update
+# (sudo -u <app user> git pull first).
 #
 # Usage: scripts/deploy.sh [--dry-run] [--no-backup] [--yes]
 #   --dry-run    check the setup and print the steps, change nothing
 #   --no-backup  skip the backup before migrating
 #   --yes        don't ask before stopping the site
 #
-# Steps: check the setup → back up the database (scripts/export.sh) → start the
-# database and the sandbox (rebuilt if changed) → stop the web app and the worker
-# → npm ci, build, migrate → rebuild and start the worker → start the web app →
-# check that it answers. The site is down from "stop" to "start", a few minutes.
+# Steps: check the setup → start the database and the sandbox (rebuilt if
+# changed) → back up the database (scripts/export.sh) → stop the web app and the
+# worker → npm ci, build, migrate → rebuild and start the worker → start the web
+# app → check that it answers. The site is down from "stop" to "start", a few
+# minutes; if a step fails there, it stays down and the script says how to go on.
 # Mailpit is never started, and no volume is ever removed.
 #
-# Run it as the user that owns the checkout (not root: npm builds there).
-#   DOCKER       how to call docker (default: docker; "sudo docker" if needed)
-#   SUDO         how to call systemctl (default: sudo)
+# Run it as an administrator who can sudo, not as root: git and npm run as the
+# owner of the checkout (the app user), docker and systemctl through sudo.
+#   DOCKER       how to call docker (default: docker if allowed, else "sudo docker")
+#   SUDO         how to call sudo (default: sudo)
+#   APP_USER     the app user (default: the owner of the checkout)
 #   WEB_SERVICE  systemd unit of the web app (default: caat-oj)
 #   WEB_URL      where the web app answers locally (default: http://127.0.0.1:3000)
+#   BACKUP_DIR   where backups go (default: ~/caat-oj-backups)
 source "$(dirname "$0")/common.sh"
 
 dry=0
@@ -29,13 +34,14 @@ while [ $# -gt 0 ]; do
     --dry-run) dry=1 ;;
     --no-backup) backup=0 ;;
     --yes) yes=1 ;;
-    -h | --help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
     *) die "不認得的參數：$1（見 --help）" ;;
   esac
   shift
 done
 WEB_SERVICE="${WEB_SERVICE:-caat-oj}"
 WEB_URL="${WEB_URL:-http://127.0.0.1:3000}"
+GUIDE="docs/deploy/install.md"
 
 run() {
   if [ "$dry" -eq 1 ]; then
@@ -45,84 +51,147 @@ run() {
   fi
 }
 
-env_value() { # env_value FILE KEY → the value (quotes stripped), empty if unset
-  sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
-}
+# KEY's value in the env file on stdin (quotes stripped), empty if unset.
+env_value() { sed -n "s/^$1=//p" | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"; }
+# The env files are the app user's, readable by them alone.
+read_app_file() { as_app cat "$1" 2>/dev/null; }
 
 # ── Check the setup ───────────────────────────────────────────────────────────
-info "檢查設定（$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo 'not a git checkout')）"
+commit="$(repo_git rev-parse --short HEAD 2>/dev/null || echo '?')"
+info "檢查設定（版本 ${commit}，以 ${APP_USER} 執行 git 與 npm）"
 need git
 need node
 need npm
 need curl
+[ "$(id -u)" -ne 0 ] || die "請用可以 sudo 的管理員帳號執行，不要用 root（git 與 npm 會以 ${APP_USER} 執行）"
+[ "$APP_USER" != root ] || die "程式目錄屬於 root：應該屬於跑網站的帳號（見 ${GUIDE}）"
 $DOCKER compose version >/dev/null 2>&1 || die "需要 Docker Compose v2（$DOCKER compose）"
-[ "$(id -u)" -ne 0 ] || die "請用擁有這個目錄的一般帳號執行，不要用 root"
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$node_major" -ge 20 ] || die "Node.js 太舊（$(node -v)），至少要 20"
 
-[ -f .env ] || die "找不到 .env（見 README「部署」第 2 步）"
-pg_password="$(env_value .env POSTGRES_PASSWORD)"
+# The Node.js the code needs: web/package.json "engines" (Map.groupBy, and the
+# user:create / user:password scripts are TypeScript run by node itself).
+node_min="$(node -e '
+  const want = require("./web/package.json").engines.node.replace(/^>=\s*/, "").split(".").map(Number);
+  const have = process.versions.node.split(".").map(Number);
+  for (let i = 0; i < want.length; i++) {
+    if ((have[i] ?? 0) !== want[i]) {
+      if ((have[i] ?? 0) < want[i]) { console.log(want.join(".")); process.exit(1); }
+      break;
+    }
+  }')" || die "Node.js 太舊（$(node -v)），至少要 ${node_min}"
+
+# Nothing changed by hand: what gets built (and run by docker as root) is what was pulled.
+dirty="$(repo_git --no-optional-locks status --porcelain --untracked-files=no)"
+[ -z "$dirty" ] || die "程式目錄有沒 commit 的修改，不部署（看清楚是誰改的，再 git checkout -- 或 git stash）：
+$dirty"
+
+env_file="$(read_app_file .env)" || die "找不到 .env（見 ${GUIDE}「設定」）"
+pg_password="$(env_value POSTGRES_PASSWORD <<<"$env_file")"
 [ -n "$pg_password" ] && [ "$pg_password" != "oj" ] || die ".env 要設定 POSTGRES_PASSWORD，不能用預設值"
-case "$(env_value .env COMPOSE_FILE)" in
+case "$(env_value COMPOSE_FILE <<<"$env_file")" in
   *compose.prod.yaml*) [ -f compose.prod.yaml ] || die ".env 的 COMPOSE_FILE 用了 compose.prod.yaml，但檔案不存在" ;;
   *) warn ".env 的 COMPOSE_FILE 沒有 compose.prod.yaml：沙箱與資料庫不會分開網路，log 也不限大小" ;;
 esac
 
 local_env=web/.env.local
-[ -f "$local_env" ] || die "找不到 ${local_env}（見 README「部署」第 2 步）"
+local_file="$(read_app_file "$local_env")" || die "找不到 ${local_env}（見 ${GUIDE}「設定」）"
 for key in DATABASE_URL SESSION_SECRET APP_URL GO_JUDGE_URL; do
-  [ -n "$(env_value "$local_env" "$key")" ] || die "$local_env 缺少 $key"
+  [ -n "$(env_value "$key" <<<"$local_file")" ] || die "$local_env 缺少 $key"
 done
-secret="$(env_value "$local_env" SESSION_SECRET)"
+secret="$(env_value SESSION_SECRET <<<"$local_file")"
 [ "${#secret}" -ge 32 ] || die "SESSION_SECRET 太短（至少 32 字元，用 openssl rand -hex 32 產生）"
-case "$(env_value "$local_env" APP_URL)" in
+case "$(env_value APP_URL <<<"$local_file")" in
   https://*) ;;
   *) warn "APP_URL 不是 https：正式環境的登入 cookie 只會在 HTTPS 下送出" ;;
 esac
-grep -q '\$' "$local_env" && warn "$local_env 裡有「\$」：Next.js 會把它當變數展開，密碼可能被改掉"
-[ "$(stat -c %a "$local_env" 2>/dev/null || stat -f %Lp "$local_env")" = "600" ] || warn "$local_env 應該只有自己能讀（chmod 600）"
+grep -q '\$' <<<"$local_file" && warn "$local_env 裡有「\$」：Next.js 會把它當變數展開，密碼可能被改掉"
+[ "$(as_app stat -c %a "$local_env" 2>/dev/null || as_app stat -f %Lp "$local_env")" = "600" ] ||
+  warn "$local_env 應該只有 ${APP_USER} 能讀（chmod 600）"
+# The web app's password must be the database's, or the migration fails with the site already down.
+url_password="$(node -e 'try { console.log(decodeURIComponent(new URL(process.argv[1]).password)) } catch { }' \
+  "$(env_value DATABASE_URL <<<"$local_file")")"
+[ "$url_password" = "$pg_password" ] ||
+  die "$local_env 的 DATABASE_URL 密碼和 .env 的 POSTGRES_PASSWORD 不同（資料庫用的是第一次建立時 .env 的值）"
+
+# The build downloads Noto Serif TC from Google Fonts (src/fonts/index.ts).
+curl -fsS -o /dev/null --max-time 15 "https://fonts.googleapis.com/css2?family=Noto+Serif+TC" &&
+  curl -sS -o /dev/null --max-time 15 https://fonts.gstatic.com/ ||
+  die "連不到 Google Fonts（fonts.googleapis.com、fonts.gstatic.com）：build 要下載中文字型，請開放對外 HTTPS"
 
 has_unit=0
 if command -v systemctl >/dev/null 2>&1 &&
   systemctl list-unit-files "$WEB_SERVICE.service" 2>/dev/null | grep -q "^$WEB_SERVICE.service"; then
   has_unit=1
 else
-  warn "找不到 systemd 服務 ${WEB_SERVICE}：網站要自己停止與啟動（README「部署」第 3 步）"
+  warn "找不到 systemd 服務 ${WEB_SERVICE}：網站要自己停止與啟動（${GUIDE}「啟動」）"
 fi
 
 if [ "$dry" -eq 0 ] && [ "$yes" -ne 1 ]; then
-  read -r -p "部署會讓網站停機幾分鐘，繼續？[y/N] " answer
+  read -r -p "部署 ${commit} 會讓網站停機幾分鐘，繼續？[y/N] " answer
   [ "$answer" = "y" ] || [ "$answer" = "Y" ] || die "沒有部署"
 fi
 
-# ── Back up ───────────────────────────────────────────────────────────────────
-if [ "$backup" -eq 1 ] && db_running && db_has_schema; then
-  info "備份資料庫"
-  run "$ROOT/scripts/export.sh"
-else
-  info "略過備份（$([ "$backup" -eq 0 ] && echo '--no-backup' || echo '資料庫還沒有資料')）"
-fi
-
 # ── Database and sandbox ──────────────────────────────────────────────────────
+# First, so that the backup sees the database even if it had been stopped.
 info "啟動資料庫與沙箱（有改動才重建）"
 run compose up -d --build --wait db go-judge
 
+# ── Back up ───────────────────────────────────────────────────────────────────
+backup_file=""
+if [ "$backup" -eq 0 ]; then
+  info "略過備份（--no-backup）"
+elif [ "$dry" -eq 1 ]; then
+  info "備份資料庫"
+  run "$ROOT/scripts/export.sh"
+elif db_has_schema; then
+  info "備份資料庫"
+  dir="${BACKUP_DIR:-$HOME/caat-oj-backups}"
+  (umask 077 && mkdir -p "$dir")
+  backup_file="$dir/oj-$(date +%Y%m%d-%H%M%S)-before-${commit}.dump"
+  "$ROOT/scripts/export.sh" -o "$backup_file"
+else
+  info "略過備份（資料庫還沒有 schema：第一次部署）"
+fi
+
 # ── Web app and worker ────────────────────────────────────────────────────────
+# From here the site is down. If a step fails, say where things stand.
+deployed_file="$ROOT/.git/caat-oj-deployed"
+previous="$(as_app cat "$deployed_file" 2>/dev/null || true)"
+step=""
+on_exit() {
+  local code=$?
+  [ "$code" -ne 0 ] && [ -n "$step" ] || return 0
+  printf '\n\033[31m部署在「%s」失敗：網站和 worker 目前都停著。\033[0m\n' "$step" >&2
+  {
+    echo "- 修好原因後重新執行 scripts/deploy.sh（會再備份一次；不想要就加 --no-backup）。"
+    if [ -n "$previous" ]; then
+      echo "- 或回到上一次部署成功的版本 ${previous:0:7}："
+      echo "    sudo -u $APP_USER git -C $ROOT checkout $previous && scripts/deploy.sh --no-backup"
+      echo "  這次的 migration 若已套用，先還原備份${backup_file:+ $backup_file}（docs/deploy/operations.md「備份與還原」）。"
+    fi
+  } >&2
+}
+trap on_exit EXIT
+[ "$dry" -eq 1 ] && trap - EXIT
+
 info "停止網站與 worker"
+step="停止網站與 worker"
 if [ "$has_unit" -eq 1 ]; then
   run $SUDO systemctl stop "$WEB_SERVICE"
 fi
 run compose stop worker
 
-info "安裝套件、建置網站、套用 migration"
-# devDependencies too: the build and drizzle-kit need them.
-run sh -c 'cd web && npm ci && npm run build && npm run db:migrate'
+info "安裝套件、建置網站、套用 migration（以 ${APP_USER} 執行）"
+step="npm ci、build、migration"
+# devDependencies too, even if NODE_ENV=production is set: the build and drizzle-kit need them.
+run as_app sh -c 'cd web && npm ci --include=dev && npm run build && npm run db:migrate'
 
 info "重建並啟動 worker"
+step="重建並啟動 worker"
 run compose up -d --build --wait worker
 
 if [ "$has_unit" -eq 1 ]; then
   info "啟動網站"
+  step="啟動網站"
   run $SUDO systemctl start "$WEB_SERVICE"
 fi
 
@@ -133,13 +202,19 @@ if [ "$dry" -eq 1 ]; then
 fi
 if [ "$has_unit" -eq 1 ]; then
   info "確認網站有回應（${WEB_URL}）"
+  step="確認網站有回應（sudo journalctl -u $WEB_SERVICE -n 50）"
+  ok=0
   for _ in $(seq 1 30); do
-    if curl -fsS -o /dev/null "$WEB_URL/"; then
-      info "部署完成：$(git describe --always --dirty 2>/dev/null)。請到「系統監控」確認三張卡都是綠的"
-      exit 0
-    fi
+    if curl -fs -o /dev/null "$WEB_URL/"; then ok=1; break; fi # quiet: refused until it's up
     sleep 2
   done
-  die "網站 60 秒內沒有回應：sudo journalctl -u $WEB_SERVICE -n 50"
+  [ "$ok" -eq 1 ] || die "網站 60 秒內沒有回應：sudo journalctl -u $WEB_SERVICE -n 50"
 fi
-info "部署完成，但網站要自己啟動（找不到 systemd 服務 ${WEB_SERVICE}）"
+step=""
+as_app sh -c 'git -C "$1" rev-parse HEAD > "$2"' sh "$ROOT" "$deployed_file" ||
+  warn "記不下這次部署的版本（${deployed_file}）"
+if [ "$has_unit" -eq 1 ]; then
+  info "部署完成：${commit}。請到「系統監控」確認三張卡都是綠的"
+else
+  info "部署完成：${commit}，但網站要自己啟動（找不到 systemd 服務 ${WEB_SERVICE}）"
+fi

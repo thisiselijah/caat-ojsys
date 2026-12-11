@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
+import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import type { AddProblemState } from "../actions";
 import { SCORE_MAX } from "@/lib/assignments";
+import { Flash } from "@/components/flash";
 
 /** `action` is `addAssignmentProblem` bound to an assignment id. */
 export function AddProblemForm({
@@ -77,9 +78,9 @@ export function AddProblemForm({
         </button>
       </div>
       {state && (
-        <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+        <Flash of={state} tone={state.status}>
           {state.message}
-        </p>
+        </Flash>
       )}
     </form>
   );

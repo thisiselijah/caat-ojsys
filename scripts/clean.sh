@@ -10,7 +10,7 @@
 #   --yes             don't ask (for scripts); otherwise type the database name
 #
 # Afterwards nobody can log in: create the first teacher with
-#   cd web && npm run user:create -- <帳號> teacher
+#   cd web && sudo -u <app user> -H npm run user:create -- <帳號> teacher
 source "$(dirname "$0")/common.sh"
 
 keep_settings=0
@@ -76,4 +76,4 @@ left="$(db_sh 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
 [ "$left" = "0" ] || die "清除後還剩 $left 筆資料"
 
 info "完成：資料已清空，資料表與 migration 紀錄都在"
-echo "建立第一個教師帳號：cd web && npm run user:create -- <帳號> teacher"
+echo "建立第一個教師帳號：cd web && sudo -u ${APP_USER} -H npm run user:create -- <帳號> teacher"

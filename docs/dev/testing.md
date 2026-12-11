@@ -13,6 +13,7 @@ cd web && npm run test:e2e   # 約 10 分鐘
   也因此，跑測試時不要修改 `web/`：之後開始的測試檔會用到改到一半的程式。
 - `E2E_GO_JUDGE_URL` 可指定要測的 go-judge。
 - 改了 schema、升級套件、go-judge 或 g++ 之後都要跑；worker 的單元測試另外是 `cd worker && cargo test`。
+- e2e 不涵蓋部署（systemd、Nginx、`scripts/`）：改了那些，到[虛擬機](./vm)裡實際裝一次。
 
 ## Z3 檢查
 

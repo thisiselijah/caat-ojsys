@@ -80,7 +80,7 @@ export const statusLabels: Record<AssignmentStatus, { label: string; className: 
   },
   open: {
     label: "進行中",
-    className: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
+    className: "bg-success-soft text-success-strong",
   },
   ended: {
     label: "已結束",

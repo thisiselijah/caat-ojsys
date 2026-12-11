@@ -13,7 +13,7 @@ const sizes = {
   md: { field: `${fieldClass} pr-8 leading-5`, arrow: "mr-[9px] translate-y-[2px]" },
   /** In toolbars. */
   sm: {
-    field: "rounded-md border border-zinc-300 bg-white py-1 pr-6 pl-2 text-xs leading-5 dark:border-zinc-700 dark:bg-zinc-900",
+    field: "rounded-md border border-zinc-300 bg-background py-1 pr-6 pl-2 text-xs leading-5 dark:border-zinc-700 dark:bg-zinc-900",
     arrow: "mr-[5px] translate-y-[1.5px]",
   },
 };

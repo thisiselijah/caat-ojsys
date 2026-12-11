@@ -147,6 +147,7 @@ const ACTIONS = {
   deleteCourse: { who: "teacher", url: () => "/dashboard/courses", args: (w) => [w.a] },
   assignTa: { who: "teacher", url: (w) => `${A(w)}/members`, args: (w) => [w.a, undefined, form({ account: w.outsider.account })] },
   setMemberRole: { who: "teacher", url: (w) => `${A(w)}/members`, args: (w) => [w.a, w.student.id, "ta"] },
+  createListedAccounts: { who: "teacher", url: (w) => `${A(w)}/members`, args: (w) => [w.a] },
   saveSettings: { who: "teacher", url: () => "/dashboard/settings", args: () => [undefined, form({ student_email_domain: "school.test" })] },
   sendTestMail: { who: "teacher", url: () => "/dashboard/settings", args: () => [undefined, form({ to: "x@example.test" })], reads: /寄送失敗/ },
 
@@ -155,7 +156,6 @@ const ACTIONS = {
   updateAssignment: { who: "course", url: HW, args: async (w) => [w.a, w.hw, undefined, await assignmentForm(w)] },
   deleteAssignment: { who: "course", url: (w) => `${A(w)}/assignments`, args: (w) => [w.a, w.empty] },
   deleteAssignmentAndLeave: { who: "course", url: (w) => `${A(w)}/assignments/${w.empty}`, args: (w) => [w.a, w.empty] },
-  deleteStudent: { who: "course", url: (w) => `${A(w)}/members`, args: (w) => [w.a, w.student.id] },
   addAssignmentProblem: { who: "course", url: HW, args: (w) => [w.hw, undefined, form({ problemId: String(w.free), score: "10" })] },
   removeAssignmentProblem: { who: "course", url: HW, args: (w) => [w.hw, w.p] },
   updateProblemScore: { who: "course", url: HW, args: (w) => [w.hw, w.p, 100, 55] },
@@ -227,7 +227,6 @@ describe("actions", () => {
     await act(w.taB, url, "updateAssignment", [w.b, w.hw, undefined, data]);
     await act(w.taB, url, "deleteAssignment", [w.b, w.empty]);
     await act(w.taB, url, "deleteAssignmentAndLeave", [w.b, w.empty]);
-    await act(w.taB, url, "deleteStudent", [w.b, w.student.id]);
     await act(w.taB, url, "removeMember", [w.b, w.student.id]);
     await act(w.taB, url, "cancelInvitation", [w.b, `INV${w.n}`]);
     for (const bad of [String(w.hw), [w.hw], null, 1.5, 999999999]) {

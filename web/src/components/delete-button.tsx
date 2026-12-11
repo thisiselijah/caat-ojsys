@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { Flash } from "@/components/flash";
 
 export type DeleteResult = { error: string } | undefined;
 type Action = (prev: DeleteResult, formData: FormData) => Promise<DeleteResult>;
@@ -26,7 +27,7 @@ export function ActionButton({
 
   const main =
     tone === "danger"
-      ? "font-medium text-red-600 hover:underline disabled:opacity-60 dark:text-red-400"
+      ? "font-medium text-danger hover:underline disabled:opacity-60"
       : "font-medium text-zinc-900 underline-offset-4 hover:underline disabled:opacity-60 dark:text-zinc-100";
   const muted = "text-zinc-500 hover:underline dark:text-zinc-400";
 
@@ -52,9 +53,9 @@ export function ActionButton({
         </button>
       )}
       {state?.error && (
-        <span role="alert" className="text-red-600 dark:text-red-400">
+        <Flash of={state} tone="error" as="span">
           {state.error}
-        </span>
+        </Flash>
       )}
     </form>
   );

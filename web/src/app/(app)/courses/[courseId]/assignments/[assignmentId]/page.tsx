@@ -78,7 +78,7 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
 
       <section className="flex flex-col gap-3">
         {ipBlocked ? (
-          <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-6 text-center text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft p-6 text-center text-sm text-danger-strong">
             這場考試只能在指定的考場電腦作答。你目前的 IP：<span className="font-mono">{lock?.ip ?? "無法判斷"}</span>
             。請在考場作答，或告知監考人員。
           </p>
@@ -101,8 +101,8 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
             {problems.length > 0 && (
               <p className="-mt-2 text-sm text-zinc-500 dark:text-zinc-400">
                 {countedRule(assignment.kind) === "last"
-                  ? "每題以最後一次提交計分，之後再交會取代先前的分數，即使比較低。"
-                  : "每題取得分最高的那次提交，之後再交不會讓分數變低。"}
+                  ? "每題以最後一次提交計分。"
+                  : "每題取得分最高的那次提交計分。"}
               </p>
             )}
             {problems.length === 0 ? (
@@ -138,7 +138,7 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
                           {scoresHidden ? (
                             <span className="text-zinc-400">—</span>
                           ) : tried.has(p.problemId) ? (
-                            <span className={p.score > 0 && earned(p) >= p.score ? "font-semibold text-green-700 dark:text-green-400" : ""}>
+                            <span className={p.score > 0 && earned(p) >= p.score ? "font-semibold text-success" : ""}>
                               {formatPoints(earned(p))}
                             </span>
                           ) : (

@@ -87,7 +87,7 @@ async function Assignment({
       {created && items.length === 0 && (
         <p
           role="status"
-          className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-900 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200"
+          className="rounded-md border border-success-line bg-success-soft p-3 text-sm text-success-strong"
         >
           已建立{kindLabels[a.kind]}。下一步：在下方「題目」加入題目
           {a.kind === "exam" ? "，並在考試開始前確認每一題都有可 Judge 的測資" : ""}。
@@ -154,13 +154,13 @@ async function Assignment({
                       {p.judgeable === 0 && (
                         <Link
                           href={`/dashboard/problems/${p.problemId}`}
-                          className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 hover:underline dark:bg-amber-950 dark:text-amber-300"
+                          className="ml-2 rounded-full bg-warning-soft px-2 py-0.5 text-xs text-warning-strong hover:underline"
                         >
                           沒有可 Judge 的測資，提交都會是 0 分
                         </Link>
                       )}
                       {!usable(p.can) && (
-                        <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-800 dark:bg-red-950 dark:text-red-300">
+                        <span className="ml-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger-strong">
                           只能用 {languageNames(p.can)}，不在本作業的可用語言中：學生無法提交
                         </span>
                       )}
@@ -216,7 +216,7 @@ async function Assignment({
         </div>
       </section>
 
-      <section className="flex flex-col gap-2 rounded-xl border border-red-200 p-5 dark:border-red-900/60">
+      <section className="flex flex-col gap-2 rounded-xl border border-danger-line p-5">
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           {teacher
             ? `刪除這份${kindLabels[a.kind]}會連同所有提交紀錄與成績一併刪除，無法復原。`

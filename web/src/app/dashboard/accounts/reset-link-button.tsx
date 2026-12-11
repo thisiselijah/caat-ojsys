@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { CopyField } from "@/components/copy-field";
 import { createResetLink, type ResetLinkState } from "./actions";
+import { Flash } from "@/components/flash";
 
 export function ResetLinkButton({ userId }: { userId: number }) {
   const [result, setResult] = useState<ResetLinkState>();
@@ -33,9 +34,9 @@ export function ResetLinkButton({ userId }: { userId: number }) {
         {pending ? "產生中…" : "重設密碼連結"}
       </button>
       {result?.status === "error" && (
-        <span role="alert" className="text-red-600 dark:text-red-400">
+        <Flash of={result} tone="error" as="span">
           {result.message}
-        </span>
+        </Flash>
       )}
     </>
   );

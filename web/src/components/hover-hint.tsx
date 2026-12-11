@@ -40,7 +40,7 @@ export function HoverHint({
           (align === "end" ? "right-0" : "left-0")
         }
       >
-        <span className="block rounded-md border border-zinc-200 bg-white p-2.5 text-left text-xs font-normal whitespace-normal text-zinc-700 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+        <span className="block rounded-md border border-zinc-200 bg-background p-2.5 text-left text-xs font-normal whitespace-normal text-zinc-700 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
           {children}
         </span>
       </span>
@@ -53,7 +53,7 @@ export function WarningIcon() {
   return (
     <span
       aria-hidden
-      className="inline-flex size-4 items-center justify-center rounded-full bg-amber-500 text-[11px] leading-none font-bold text-white dark:bg-amber-400 dark:text-zinc-900"
+      className="inline-flex size-4 items-center justify-center rounded-full bg-warning-solid text-[11px] leading-none font-bold text-zinc-900 dark:text-white"
     >
       !
     </span>

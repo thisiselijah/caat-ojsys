@@ -1,111 +1,37 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
+import { Flash } from "@/components/flash";
 import { Select, type SelectOption } from "@/components/select";
-import { Split } from "@/components/split";
 import { SourceEditor } from "@/components/source-editor";
-import type { ProblemMode, ScoringMode } from "@/db/schema";
+import { Split } from "@/components/split";
+import type { ProblemMode } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
-import type { TestResult } from "@/lib/test-run";
-import { LEGACY_DRAFT_PREFIX, draftKey } from "@/lib/draft-key";
-import { casesLabel, pointsLabel } from "@/lib/scoring";
+import { draftKey } from "@/lib/draft-key";
+import { DEFAULT_LANGUAGE, MAX_SOURCE_BYTES, getLanguage, languageNames, type LanguageId } from "@/lib/languages";
 import { formatRef } from "@/lib/submission-ref";
-import { isFinal, SUBMIT_COOLDOWN_SECONDS, verdictInfo, verdictText, type ShownVerdict } from "@/lib/verdicts";
+import type { TestResult } from "@/lib/test-run";
+import { SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
 import { submitSolution } from "./actions";
+import { LANG_KEY, load, remove, removeLegacyDrafts, save } from "./draft-storage";
+import { RecentSubmissionsTable, useRecentSubmissions } from "./recent-submissions";
 import { TestPanel, type TestState } from "./test-panel";
-import {
-  DEFAULT_LANGUAGE,
-  MAX_SOURCE_BYTES,
-  getLanguage,
-  languageNames,
-  type LanguageId,
-} from "@/lib/languages";
-
-// Drafts live in this browser only (per account, problem, kind of problem and language:
-// src/lib/draft-key.ts), so a refresh or switching languages doesn't lose work. Storage
-// can be unavailable (private mode, blocked site data), so every access is guarded.
-const LANG_KEY = "oj:lang";
-
-function load(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function save(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Not fatal: the draft just won't survive a reload.
-  }
-}
-
-function remove(key: string) {
-  try {
-    localStorage.removeItem(key);
-  } catch {}
-}
-
-/** Drafts saved before they were per account could be anyone's: drop them. */
-function removeLegacyDrafts() {
-  try {
-    const legacy: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(LEGACY_DRAFT_PREFIX)) legacy.push(key);
-    }
-    for (const key of legacy) localStorage.removeItem(key);
-  } catch {}
-}
-
-const utf8 = new TextEncoder();
 
 type Target = { assignmentId: number; label: string; status: AssignmentStatus; asStudent: boolean; languages: LanguageId[] };
-type RecentSubmission = {
-  ref: string;
-  verdict: ShownVerdict;
-  passed: number;
-  total: number;
-  maxPoints: number | null;
-  scoring: ScoringMode | null;
-  timeMs: number | null;
-  memoryKb: number | null;
-  assignmentTitle: string | null;
-  createdAt: string;
-};
 
+/** The submit target is an assignment's id, practice, or nothing open. */
 const PRACTICE = "practice";
+const NO_TARGET = "";
 
-async function fetchRecent(problemId: number): Promise<RecentSubmission[] | null> {
-  try {
-    const res = await fetch(`/api/submissions?problemId=${problemId}`, { cache: "no-store" });
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null; // offline for a moment: keep showing what we have
-  }
-}
-async function runTest(body: { problemId: number; language: LanguageId; code: string }): Promise<TestState> {
-  try {
-    const res = await fetch("/api/test", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const answer = (await res.json().catch(() => null)) as TestResult | { error: string } | null;
-    if (!answer || "error" in answer) {
-      return { status: "failed", message: answer?.error ?? "測試失敗，請稍後再試" };
-    }
-    return { status: "finished", result: answer, code: body.code };
-  } catch {
-    return { status: "failed", message: "連不上伺服器，請檢查網路後再試" };
-  }
-}
+/** The answer to the last submit. `stay`: unsure it went through, the student has to look. */
+type Outcome = { ok: boolean; text: string; stay?: boolean };
 
 const statusNote: Record<AssignmentStatus, string> = { open: "", upcoming: "（未開始）", ended: "（已截止）" };
-const timeFormat = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Taipei" });
+
+const secondaryButton =
+  "rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900";
+const primaryButton =
+  "rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white tabular-nums hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300";
 
 /**
  * Code editor + test + submit for one problem. Client-only (loaded with ssr: false),
@@ -138,86 +64,64 @@ export function EditorPanel({
   practice: boolean;
   defaultAssignmentId: number | null;
 }) {
-  // Submit target: the assignment from the URL if it's open, else the first open one they
-  // take as a student, else practice (a TA's submission to their own course is on purpose).
-  const openTargets = targets.filter((t) => t.status === "open");
-  const [target, setTarget] = useState<string>(() => {
-    const preferred =
-      openTargets.find((t) => t.assignmentId === defaultAssignmentId) ??
-      openTargets.find((t) => t.asStudent || !practice);
-    return preferred ? String(preferred.assignmentId) : practice ? PRACTICE : "";
-  });
-  // The languages on offer: the problem's, within what the chosen assignment accepts.
+  // ── Where to submit, and in which language ────────────────────────────────
+  const [target, setTarget] = useState(() => initialTarget(targets, defaultAssignmentId, practice));
+  const isPractice = target === PRACTICE;
+
+  /** The problem's languages, within what the assignment `t` accepts. */
   const languagesAt = (t: string) => {
-    const accepted = targets.find((x) => String(x.assignmentId) === t)?.languages;
+    const accepted = findTarget(targets, t)?.languages;
     return problemLanguages.filter((l) => !accepted || accepted.includes(l));
   };
   const offered = languagesAt(target);
-  // The language last used if offered here, else C++ if it is, else the first.
-  const pick = (choices: LanguageId[], current?: LanguageId): LanguageId => {
-    const saved = current ?? load(LANG_KEY);
-    return (
-      choices.find((l) => l === saved) ??
-      (choices.includes(DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : (choices[0] ?? problemLanguages[0] ?? DEFAULT_LANGUAGE))
-    );
+
+  /** The language last used if among `choices`, else C++ if it is, else the first. */
+  const pick = (choices: LanguageId[]): LanguageId => {
+    const saved = load(LANG_KEY);
+    const fallback = choices.includes(DEFAULT_LANGUAGE) ? DEFAULT_LANGUAGE : (choices[0] ?? problemLanguages[0] ?? DEFAULT_LANGUAGE);
+    return choices.find((l) => l === saved) ?? fallback;
   };
   const [lang, setLang] = useState<LanguageId>(() => pick(offered));
-  // A function problem starts from its signature; a whole program from the language's template.
-  const templateFor = (l: LanguageId) => (mode === "function" ? (starters[l] ?? "") : getLanguage(l).template);
+
+  // ── The code: this language's draft, else where the problem starts from ───
   const keyOf = (l: LanguageId) => draftKey(owner, problemId, l, mode === "function");
+  const templateFor = (l: LanguageId) => (mode === "function" ? (starters[l] ?? "") : getLanguage(l).template);
   const [code, setCode] = useState(() => {
     removeLegacyDrafts();
     return load(keyOf(lang)) ?? templateFor(lang);
   });
-  const [confirmReset, setConfirmReset] = useState(false);
   const bytes = utf8.encode(code).length;
-  const lines = code.split("\n").length;
-  const tooLarge = bytes > MAX_SOURCE_BYTES;
-  // The assignment's languages and the problem's have nothing in common (a setup mistake).
-  const noLanguage = offered.length === 0;
+
+  // ── Submitting, testing, and what came back ───────────────────────────────
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const clearOutcome = useCallback(() => setOutcome(null), []);
   const [submitting, startSubmit] = useTransition();
-  // The outcome of the last submit, until the code or the target changes.
-  const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
-  // The server refuses another graded submission this soon (SUBMIT_COOLDOWN_SECONDS): count it down.
-  const [cooldownUntil, setCooldownUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  const cooldown = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
-  useEffect(() => {
-    if (cooldownUntil <= Date.now()) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [cooldownUntil]);
-
-  // Recent submissions for this problem: loaded on mount and after each submit
-  // (`reload` bumps), then polled every 1.5 s while any is still being judged.
-  const [recent, setRecent] = useState<RecentSubmission[] | null>(null);
-  const [reload, setReload] = useState(0);
-  const judging = recent?.some((s) => !isFinal(s.verdict)) ?? false;
-  useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      fetchRecent(problemId).then((data) => {
-        if (!cancelled && data) setRecent(data);
-      });
-    void load();
-    const timer = judging ? setInterval(load, 1500) : undefined;
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [problemId, judging, reload]);
-
+  const [cooldown, startCooldown] = useCooldown();
+  const coolingDown = cooldown > 0 && !isPractice; // practice isn't held back, as on the server
+  const { recent, judging, reload } = useRecentSubmissions(problemId);
   const [test, setTest] = useState<TestState>({ status: "idle" });
-  const [panel, setPanel] = useState<"test" | "submissions">("submissions");
   const testing = test.status === "running";
-  // Independent of where it may be submitted: testing works after the deadline, too.
-  const cantTest =
-    sampleCount === 0 ? "這題沒有範例測資" : tooLarge ? "程式碼太大" : code.trim() === "" ? "程式碼是空的" : null;
+  const [panel, setPanel] = useState<"test" | "submissions">("submissions");
 
-  const runSampleTest = async () => {
-    setPanel("test");
-    setTest({ status: "running" });
-    setTest(await runTest({ problemId, language: lang, code }));
+  // ── Why the buttons may be off ────────────────────────────────────────────
+  const tooLarge = bytes > MAX_SOURCE_BYTES;
+  const empty = code.trim() === "";
+  const cantTest = whyNoTest({ sampleCount, tooLarge, empty });
+  const cantSubmit = whyNoSubmit({
+    offered,
+    accepted: findTarget(targets, target)?.languages ?? [],
+    problemLanguages,
+    tooLarge,
+    noTarget: target === NO_TARGET,
+    hasTargets: targets.length > 0,
+    empty,
+  });
+
+  // ── Actions ───────────────────────────────────────────────────────────────
+  const editCode = (value: string) => {
+    setCode(value);
+    save(keyOf(lang), value);
+    setOutcome(null);
   };
 
   /** `remember`: the student chose it (not a switch forced by another assignment). */
@@ -225,28 +129,39 @@ export function EditorPanel({
     setOutcome(null);
     setLang(next);
     setCode(load(keyOf(next)) ?? templateFor(next));
-    setConfirmReset(false);
     if (remember) save(LANG_KEY, next);
+  };
+
+  const switchTarget = (next: string) => {
+    setTarget(next);
+    setOutcome(null);
+    // Not accepted there: the nearest that is, with its draft or template.
+    const choices = languagesAt(next);
+    if (choices.length > 0 && !choices.includes(lang)) switchLanguage(pick(choices), false);
   };
 
   const resetToTemplate = () => {
     remove(keyOf(lang));
     setCode(templateFor(lang));
-    setConfirmReset(false);
+  };
+
+  const runSampleTest = async () => {
+    setPanel("test");
+    setTest({ status: "running" });
+    setTest(await runTest({ problemId, language: lang, code }));
   };
 
   const submit = () =>
     startSubmit(async () => {
-      const graded = target !== PRACTICE;
       let result: Awaited<ReturnType<typeof submitSolution>>;
       try {
-        result = await submitSolution({ problemId, assignmentId: graded ? Number(target) : null, language: lang, code });
+        result = await submitSolution({ problemId, assignmentId: isPractice ? null : Number(target), language: lang, code });
       } catch {
         // No answer (offline, server restarting): say so here rather than throw, which
         // would replace the whole page with the error page. It may have arrived: look.
-        setOutcome({ ok: false, text: "連不上伺服器，不確定是否已送出：請看下方的提交紀錄，沒有的話再按一次提交。" });
+        setOutcome({ ok: false, text: "連不上伺服器，不確定是否已送出：請看下方的提交紀錄，沒有的話再按一次提交。", stay: true });
         setPanel("submissions");
-        setReload((n) => n + 1);
+        reload();
         return;
       }
       if (!result.ok) {
@@ -254,41 +169,12 @@ export function EditorPanel({
         return;
       }
       setOutcome({ ok: true, text: `已提交 ${formatRef(result.ref)}，Judge 完成後會顯示在下方。` });
-      if (graded) {
-        setNow(Date.now());
-        setCooldownUntil(Date.now() + SUBMIT_COOLDOWN_SECONDS * 1000);
-      }
+      if (!isPractice) startCooldown();
       setPanel("submissions");
-      setReload((n) => n + 1);
+      reload();
     });
 
-  const noTarget = target === "";
-  const targetOptions: SelectOption<string>[] = [
-    ...(noTarget ? [{ value: "", label: "—" }] : []),
-    ...targets.map((t) => ({
-      value: String(t.assignmentId),
-      label: t.label + statusNote[t.status],
-      disabled: t.status !== "open",
-    })),
-    ...(practice ? [{ value: PRACTICE, label: "練習（不計分）" }] : []),
-  ];
-  const accepted = targets.find((t) => String(t.assignmentId) === target)?.languages ?? [];
-  const disabledReason = noLanguage
-    ? `這份作業開放 ${languageNames(accepted)}，這題只能用 ${languageNames(problemLanguages)}，請告知助教`
-    : tooLarge
-    ? `超過 ${MAX_SOURCE_BYTES / 1024} KB 上限`
-    : noTarget
-      ? targets.length === 0
-        ? "這題不在你可以提交的作業中"
-        : "作業不在開放期間"
-      : code.trim() === ""
-        ? "程式碼是空的"
-        : null;
-  // Why a button can't be pressed: shown under them (a tooltip alone misses touch and keyboard).
-  const reasons = [cantTest && `不能測試：${cantTest}`, disabledReason && `不能提交：${disabledReason}`].filter(Boolean);
-  // Same reason on both: say it once.
-  const why = cantTest !== null && cantTest === disabledReason ? [`不能測試或提交：${cantTest}`] : reasons;
-
+  // ── Layout: the editor above; buttons, then test results or submissions below ──
   return (
     <Split
       direction="column"
@@ -315,41 +201,18 @@ export function EditorPanel({
                 <span className="font-medium">{getLanguage(lang).label}</span>
               )}
             </label>
-            <span className="ml-auto flex items-center gap-3 text-xs text-zinc-500">
-              {confirmReset ? (
-                <>
-                  <span>清除草稿並還原範本？</span>
-                  <button type="button" onClick={resetToTemplate} className="font-medium text-red-600 hover:underline dark:text-red-400">
-                    確定
-                  </button>
-                  <button type="button" onClick={() => setConfirmReset(false)} className="hover:underline">
-                    取消
-                  </button>
-                </>
-              ) : (
-                <button type="button" onClick={() => setConfirmReset(true)} className="hover:underline">
-                  還原範本
-                </button>
-              )}
-            </span>
+            {/* Keyed: switching language closes a half-asked confirm. */}
+            <ResetTemplateButton key={lang} onReset={resetToTemplate} />
           </div>
 
           {/* Fixed height when stacked; fills its pane when the panes are side by side. */}
-          <div className="h-[420px] overflow-hidden rounded-lg border border-zinc-300 text-sm @4xl:h-auto @4xl:min-h-0 @4xl:flex-1 dark:border-zinc-700">
-            <SourceEditor
-              language={lang}
-              value={code}
-              onChange={(value) => {
-                setCode(value);
-                save(keyOf(lang), value);
-                setOutcome(null);
-              }}
-            />
+          <div className="h-105 overflow-hidden rounded-lg border border-zinc-300 text-sm @4xl:h-auto @4xl:min-h-0 @4xl:flex-1 dark:border-zinc-700">
+            <SourceEditor language={lang} value={code} onChange={editCode} />
           </div>
 
           <p className="flex flex-wrap gap-x-3 text-xs text-zinc-500">
             <span className="tabular-nums">
-              {lines} 行 · {(bytes / 1024).toFixed(1)} KB
+              {code.split("\n").length} 行 · {(bytes / 1024).toFixed(1)} KB
             </span>
             <span>草稿自動儲存在這個瀏覽器，登出時清除</span>
           </p>
@@ -365,15 +228,9 @@ export function EditorPanel({
                   <Select
                     size="sm"
                     className="max-w-56"
-                    options={targetOptions}
+                    options={targetOptions(targets, target, practice)}
                     value={target}
-                    onValueChange={(next) => {
-                      setTarget(next);
-                      setOutcome(null);
-                      // Not accepted there: the nearest that is, with its draft or template.
-                      const choices = languagesAt(next);
-                      if (choices.length > 0 && !choices.includes(lang)) switchLanguage(pick(choices), false);
-                    }}
+                    onValueChange={switchTarget}
                   />
                 </label>
               )}
@@ -382,92 +239,43 @@ export function EditorPanel({
                 onClick={runSampleTest}
                 disabled={testing || cantTest !== null}
                 title={cantTest ?? "檢查範例的答案對不對：不看時間，不算提交"}
-                className="rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+                className={secondaryButton}
               >
                 {testing ? "測試中…" : "測試"}
               </button>
               <button
                 type="button"
                 onClick={submit}
-                // The cooldown only holds graded submissions back, as on the server.
-                disabled={submitting || disabledReason !== null || (cooldown > 0 && target !== PRACTICE)}
-                title={disabledReason ?? (cooldown > 0 && target !== PRACTICE ? `${cooldown} 秒後可以再提交` : undefined)}
-                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white tabular-nums hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+                disabled={submitting || cantSubmit !== null || coolingDown}
+                title={cantSubmit ?? (coolingDown ? `${cooldown} 秒後可以再提交` : undefined)}
+                className={primaryButton}
               >
-                {submitting ? "提交中…" : cooldown > 0 && target !== PRACTICE ? `提交（${cooldown}）` : "提交"}
+                {submitting ? "提交中…" : coolingDown ? `提交（${cooldown}）` : "提交"}
               </button>
             </span>
-            {outcome ? (
-              <p
-                role={outcome.ok ? "status" : "alert"}
-                className={`w-full text-right ${outcome.ok ? "text-green-700 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}
-              >
-                {outcome.text}
-              </p>
-            ) : (
-              why.length > 0 && <p className="w-full text-right">{why.join("　")}</p>
-            )}
+            <SubmitNote outcome={outcome} onGone={clearOutcome} blocked={blockedNotes(cantTest, cantSubmit)} />
           </div>
 
-          <section aria-label="測試與提交紀錄" className="flex h-44 shrink-0 flex-col rounded-lg border border-zinc-200 @4xl:h-auto @4xl:min-h-0 @4xl:flex-1 dark:border-zinc-800">
+          <section
+            aria-label="測試與提交紀錄"
+            className="flex h-44 shrink-0 flex-col rounded-lg border border-zinc-200 @4xl:h-auto @4xl:min-h-0 @4xl:flex-1 dark:border-zinc-800"
+          >
             <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-1.5 text-xs dark:border-zinc-800">
               <div className="flex gap-4">
-                {(
-                  [
-                    ["submissions", "提交紀錄"],
-                    ["test", "測試結果"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={panel === id}
-                    onClick={() => setPanel(id)}
-                    className={panel === id ? "font-bold" : "text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <PanelTab active={panel === "submissions"} onClick={() => setPanel("submissions")}>
+                  提交紀錄
+                </PanelTab>
+                <PanelTab active={panel === "test"} onClick={() => setPanel("test")}>
+                  測試結果
+                </PanelTab>
               </div>
-              {judging && <span className="text-sky-600 dark:text-sky-400">Judge 中，自動更新…</span>}
+              {judging && <span className="text-info">Judge 中，自動更新…</span>}
             </div>
             <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto text-xs">
               {panel === "test" ? (
                 <TestPanel test={test} code={code} sampleCount={sampleCount} />
-              ) : recent === null ? (
-                <p className="px-3 py-2 text-zinc-500">載入中…</p>
-              ) : recent.length === 0 ? (
-                <p className="px-3 py-2 text-zinc-500">還沒有提交。</p>
               ) : (
-                <table className="w-full">
-                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
-                    {recent.map((s) => (
-                      <tr key={s.ref}>
-                        <td className="px-3 py-1.5">
-                          <Link href={`/submissions/${s.ref}`} className="font-mono text-zinc-500 hover:underline">
-                            {formatRef(s.ref)}
-                          </Link>
-                        </td>
-                        <td className="py-1.5">
-                          <span className={`rounded px-1.5 py-0.5 font-medium ${verdictInfo[s.verdict].className}`}>
-                            {verdictText(s.verdict)}
-                          </span>
-                        </td>
-                        <td className="py-1.5 tabular-nums" title={casesLabel(s) ?? undefined}>
-                          {pointsLabel(s) ?? casesLabel(s) ?? ""}
-                        </td>
-                        <td className="py-1.5 tabular-nums text-zinc-500">
-                          {s.timeMs !== null && `${s.timeMs} ms`}
-                          {s.memoryKb !== null && ` · ${(s.memoryKb / 1024).toFixed(1)} MB`}
-                        </td>
-                        <td className="max-w-28 truncate py-1.5 text-zinc-500">{s.assignmentTitle ?? "練習"}</td>
-                        <td className="px-3 py-1.5 text-right tabular-nums text-zinc-400">
-                          {timeFormat.format(new Date(s.createdAt))}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <RecentSubmissionsTable recent={recent} />
               )}
             </div>
           </section>
@@ -475,4 +283,172 @@ export function EditorPanel({
       }
     />
   );
+}
+
+// ── Targets ─────────────────────────────────────────────────────────────────
+
+function findTarget(targets: Target[], value: string): Target | undefined {
+  return targets.find((t) => String(t.assignmentId) === value);
+}
+
+/**
+ * The assignment from the URL if it's open, else the first open one they take as a
+ * student, else practice (a TA's submission to their own course is on purpose).
+ */
+function initialTarget(targets: Target[], defaultAssignmentId: number | null, practice: boolean): string {
+  const open = targets.filter((t) => t.status === "open");
+  const preferred =
+    open.find((t) => t.assignmentId === defaultAssignmentId) ?? open.find((t) => t.asStudent || !practice);
+  if (preferred) return String(preferred.assignmentId);
+  return practice ? PRACTICE : NO_TARGET;
+}
+
+function targetOptions(targets: Target[], target: string, practice: boolean): SelectOption<string>[] {
+  return [
+    ...(target === NO_TARGET ? [{ value: NO_TARGET, label: "—" }] : []),
+    ...targets.map((t) => ({
+      value: String(t.assignmentId),
+      label: t.label + statusNote[t.status],
+      disabled: t.status !== "open",
+    })),
+    ...(practice ? [{ value: PRACTICE, label: "練習（不計分）" }] : []),
+  ];
+}
+
+// ── Why a button is off ─────────────────────────────────────────────────────
+// Testing doesn't depend on where it would be submitted: it works after the deadline, too.
+
+function whyNoTest({ sampleCount, tooLarge, empty }: { sampleCount: number; tooLarge: boolean; empty: boolean }) {
+  if (sampleCount === 0) return "這題沒有範例測資";
+  if (tooLarge) return "程式碼太大";
+  if (empty) return "程式碼是空的";
+  return null;
+}
+
+function whyNoSubmit(c: {
+  offered: LanguageId[];
+  accepted: LanguageId[];
+  problemLanguages: LanguageId[];
+  tooLarge: boolean;
+  noTarget: boolean;
+  hasTargets: boolean;
+  empty: boolean;
+}) {
+  // The assignment's languages and the problem's have nothing in common (a setup mistake).
+  if (c.offered.length === 0) {
+    return `這份作業開放 ${languageNames(c.accepted)}，這題只能用 ${languageNames(c.problemLanguages)}，請告知助教`;
+  }
+  if (c.tooLarge) return `超過 ${MAX_SOURCE_BYTES / 1024} KB 上限`;
+  if (c.noTarget) return c.hasTargets ? "作業不在開放期間" : "這題不在你可以提交的作業中";
+  if (c.empty) return "程式碼是空的";
+  return null;
+}
+
+/** Shown under the buttons (a tooltip alone misses touch and keyboard); a shared reason once. */
+function blockedNotes(cantTest: string | null, cantSubmit: string | null): string[] {
+  if (cantTest !== null && cantTest === cantSubmit) return [`不能測試或提交：${cantTest}`];
+  const notes: string[] = [];
+  if (cantTest) notes.push(`不能測試：${cantTest}`);
+  if (cantSubmit) notes.push(`不能提交：${cantSubmit}`);
+  return notes;
+}
+
+// ── Small parts ─────────────────────────────────────────────────────────────
+
+/** The last submit's answer (fading, unless it must stay), else why the buttons are off. */
+function SubmitNote({ outcome, onGone, blocked }: { outcome: Outcome | null; onGone: () => void; blocked: string[] }) {
+  if (outcome?.stay) {
+    return (
+      <p role="alert" className="w-full text-right text-danger">
+        {outcome.text}
+      </p>
+    );
+  }
+  if (outcome) {
+    return (
+      <Flash of={outcome} tone={outcome.ok ? "success" : "error"} small className="w-full text-right" onGone={onGone}>
+        {outcome.text}
+      </Flash>
+    );
+  }
+  if (blocked.length === 0) return null;
+  return <p className="w-full text-right">{blocked.join("　")}</p>;
+}
+
+function ResetTemplateButton({ onReset }: { onReset: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <span className="ml-auto flex items-center gap-3 text-xs text-zinc-500">
+      {confirming ? (
+        <>
+          <span>清除草稿並還原範本？</span>
+          <button
+            type="button"
+            onClick={() => {
+              onReset();
+              setConfirming(false);
+            }}
+            className="font-medium text-danger hover:underline"
+          >
+            確定
+          </button>
+          <button type="button" onClick={() => setConfirming(false)} className="hover:underline">
+            取消
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => setConfirming(true)} className="hover:underline">
+          還原範本
+        </button>
+      )}
+    </span>
+  );
+}
+
+function PanelTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={active ? "font-bold" : "text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"}
+    >
+      {children}
+    </button>
+  );
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+const utf8 = new TextEncoder();
+
+/** Seconds until the server takes another graded submission (SUBMIT_COOLDOWN_SECONDS), ticking down. */
+function useCooldown(): [seconds: number, start: () => void] {
+  const [until, setUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (until <= Date.now()) return;
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [until]);
+  const start = () => {
+    setNow(Date.now());
+    setUntil(Date.now() + SUBMIT_COOLDOWN_SECONDS * 1000);
+  };
+  return [Math.max(0, Math.ceil((until - now) / 1000)), start];
+}
+
+async function runTest(body: { problemId: number; language: LanguageId; code: string }): Promise<TestState> {
+  try {
+    const res = await fetch("/api/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const answer = (await res.json().catch(() => null)) as TestResult | { error: string } | null;
+    if (!answer || "error" in answer) return { status: "failed", message: answer?.error ?? "測試失敗，請稍後再試" };
+    return { status: "finished", result: answer, code: body.code };
+  } catch {
+    return { status: "failed", message: "連不上伺服器，請檢查網路後再試" };
+  }
 }

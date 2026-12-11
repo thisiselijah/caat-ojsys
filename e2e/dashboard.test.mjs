@@ -204,7 +204,6 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
     await onlyTeachers(f.url, "deleteAssignment", [f.course, f.assignment]);
     await onlyTeachers(`${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", [f.course, f.assignment]);
     await onlyTeachers(`/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem]);
-    await onlyTeachers(`/dashboard/courses/${f.course}/members`, "deleteStudent", [f.course, f.student.id]);
     // Courses and the account list are teachers' alone.
     assert.equal((await act(ta.cookie, "/dashboard/courses", "deleteCourse", [f.course])).location, "/");
     assert.equal((await act(ta.cookie, "/dashboard/accounts", "deleteAccount", [f.student.id])).location, "/");
@@ -216,7 +215,7 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
 
     assert.match(await page(ta.cookie, f.url), /有 1 筆提交，只有老師可以刪除/);
     assert.match(await page(ta.cookie, `/dashboard/problems/${f.problem}`), /已有 1 筆學生提交，只有老師可以刪除/);
-    assert.match(await page(ta.cookie, `/dashboard/courses/${f.course}/members`), /有提交，只有老師能刪帳號/);
+    assert.doesNotMatch(await page(teacher.cookie, `/dashboard/courses/${f.course}/members`), /刪除帳號/, "accounts are deleted in 帳號管理, not here");
     assert.match(await page(ta.cookie, `${f.url}/${f.assignment}`), /1 筆提交，只有老師可以移除/);
     // A teacher gets the button, and a warning that says what goes.
     const list = await page(teacher.cookie, f.url);
@@ -225,7 +224,7 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
     assert.match(await page(teacher.cookie, "/dashboard/courses"), /1 筆提交紀錄與它們的成績/);
   });
 
-  test("without submissions a TA can delete the assignment, the problem and the student", async () => {
+  test("without submissions a TA can delete the assignment and the problem", async () => {
     const f = await fixture();
     const ta = await taUser(f.course);
     // Still in an assignment: take it out first.
@@ -236,16 +235,7 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
       (await act(ta.cookie, `${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", [f.course, f.assignment])).location,
       f.url,
     );
-    // A student who also takes a course the TA doesn't assist: not theirs to delete.
-    const other = await id("insert into courses (name_zh, name_en, year, semester) values ('別的課', 'O', 115, 1)");
-    await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [other, f.student.id]);
-    const members = `/dashboard/courses/${f.course}/members`;
-    assert.match((await act(ta.cookie, members, "deleteStudent", [f.course, f.student.id])).value.error, /沒有擔任助教的課程/);
-    await db.rows("delete from course_members where course_id = $1", [other]);
-    // Nor a TA, nor someone of another course.
-    assert.match((await act(ta.cookie, members, "deleteStudent", [f.course, ta.id])).value.error, /只能在這裡刪除學生/);
-    assert.equal((await act(ta.cookie, members, "deleteStudent", [f.course, f.student.id])).value, undefined);
-    for (const [table, value] of [["assignments", f.assignment], ["users", f.student.id], ["problems", f.problem]]) {
+    for (const [table, value] of [["assignments", f.assignment], ["problems", f.problem]]) {
       assert.equal(await n(`${table} where id = $1`, [value]), 0, table);
     }
   });
@@ -255,7 +245,6 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
     ["an exam, from its page", (f) => `${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", (f) => [f.course, f.assignment], (f) => ["assignments", f.assignment]],
     ["a course", () => "/dashboard/courses", "deleteCourse", (f) => [f.course], (f) => ["courses", f.course]],
     ["an account", () => "/dashboard/accounts", "deleteAccount", (f) => [f.student.id], (f) => ["users", f.student.id]],
-    ["a student, from the member list", (f) => `/dashboard/courses/${f.course}/members`, "deleteStudent", (f) => [f.course, f.student.id], (f) => ["users", f.student.id]],
     ["a problem", (f) => `/dashboard/problems/${f.problem}`, "deleteProblem", (f) => [f.problem], (f) => ["problems", f.problem]],
   ]) {
     test(`a teacher deleting ${what} takes the submissions with it`, async () => {
@@ -318,7 +307,6 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
   // TA's is refused and a teacher's takes it too. Never a submission left behind half-deleted.
   for (const [what, name, args, where] of [
     ["an assignment", "deleteAssignment", (f) => [f.course, f.assignment], (f) => f.url],
-    ["a student", "deleteStudent", (f) => [f.course, f.student.id], (f) => `/dashboard/courses/${f.course}/members`],
     ["a problem in an assignment", "removeAssignmentProblem", (f) => [f.assignment, f.problem], (f) => `${f.url}/${f.assignment}`],
   ]) {
     for (const who of ["ta", "teacher"]) {
@@ -570,6 +558,81 @@ describe("accounts and passwords", () => {
     assert.equal((await login("mixed_case1", PASSWORD)).location, "/");
   });
 
+  test("the invite list template, with English headers, imports as it is", async () => {
+    const f = await fixture();
+    const file = new File([fs.readFileSync(path.join(WEB, "public/templates/invite-list.csv"))], "invite-list.csv", { type: "text/csv" });
+    const res = (await act(teacher.cookie, `/dashboard/courses/${f.course}/members`, "importInviteCsv", [f.course, undefined, form({ file })])).value;
+    assert.equal(res.status, "success", res.message);
+    const rows = await db.rows("select account, role from course_invitations where course_id = $1 order by account", [f.course]);
+    assert.deepEqual(rows.map((r) => `${r.account} ${r.role}`), ["E24101234 student", "E24101235 student", "P76101234 ta"]);
+  });
+
+  test("accounts straight from the invite list: default password, no email, existing ones untouched", async () => {
+    const f = await fixture();
+    const url = `/dashboard/courses/${f.course}/members`;
+    const fresh = `N${80000 + serial++}`;
+    const old = await account("student"); // has its own password
+    const staff = await user("teacher");
+    const invite = (account, role = "student") =>
+      db.rows("insert into course_invitations (course_id, account, role) values ($1, $2, $3)", [f.course, account, role]);
+    await invite(fresh);
+    await invite(old.account.toUpperCase());
+    await invite(staff.account.toUpperCase());
+    await invite(`TA${80000 + serial++}`, "ta");
+    const mails = smtp.mails.length;
+
+    assert.equal((await act(ta.cookie, url, "createListedAccounts", [f.course])).location, "/", "TAs can't");
+    const made = (await act(teacher.cookie, url, "createListedAccounts", [f.course])).value;
+    assert.equal(made.status, "success", made.message);
+    const password = createHash("sha256").update(fresh).digest("hex").slice(0, 8);
+    assert.deepEqual(made.created, [{ account: fresh, password }]);
+    assert.match(made.message, /新建 1 個帳號/);
+    assert.match(made.message, /1 個已有帳號直接加入/);
+    assert.match(made.message, new RegExp(`略過 ${staff.account.toUpperCase()}`));
+    assert.equal(smtp.mails.length, mails, "no email");
+
+    const created = await db.one("select id, identity, email_verified from users where account = $1", [fresh]);
+    assert.deepEqual([created.identity, created.email_verified], ["student", false]);
+    for (const who of [created.id, old.id]) {
+      assert.equal(await n("course_members where course_id = $1 and user_id = $2 and role = 'student'", [f.course, who]), 1);
+    }
+    assert.equal((await login(fresh.toLowerCase(), password)).location, "/courses");
+    assert.equal((await login(old.account, PASSWORD)).location, "/courses", "its password is unchanged");
+    assert.equal(await n("course_members where course_id = $1 and user_id = $2", [f.course, staff.id]), 0);
+    // Left on the list: the teacher and the TA.
+    const left = (await db.rows("select role from course_invitations where course_id = $1 order by role", [f.course])).map((r) => r.role);
+    assert.deepEqual(left, ["student", "ta"]);
+
+    assert.equal((await act(teacher.cookie, url, "createListedAccounts", [f.course])).value.created.length, 0, "again: nothing new");
+  });
+
+  test("accounts straight from the invite list: one registered meanwhile joins, the rest are still made", async () => {
+    const f = await fixture();
+    const url = `/dashboard/courses/${f.course}/members`;
+    const [racing, other] = [`N${80000 + serial++}`, `N${80000 + serial++}`];
+    for (const account of [racing, other]) {
+      await db.rows("insert into course_invitations (course_id, account) values ($1, $2)", [f.course, account]);
+    }
+    const client = new Client({ connectionString: db.url });
+    await client.connect();
+    try {
+      // Another transaction registers one of them and commits only after the action has tried.
+      await client.query("begin");
+      await client.query("insert into users (account, password, identity) values ($1, 'x', 'student')", [racing]);
+      const making = act(teacher.cookie, url, "createListedAccounts", [f.course]);
+      await sleep(1500);
+      await client.query("commit");
+      const made = (await making).value;
+      assert.equal(made.status, "success", made.message);
+      assert.deepEqual(made.created.map((c) => c.account), [other]);
+      assert.match(made.message, /1 個已有帳號直接加入/);
+    } finally {
+      await client.end();
+    }
+    assert.equal(await n("course_members m join users u on u.id = m.user_id where m.course_id = $1 and u.account in ($2, $3)", [f.course, racing, other]), 2);
+    assert.equal((await db.one("select password from users where account = $1", [racing])).password, "x", "the other registration stands");
+  });
+
   test("an invitation in capitals finds the account in lower case", async () => {
     const f = await fixture();
     const old = await user("student", "x99990001");
@@ -777,24 +840,82 @@ describe("monitor", () => {
 
   const states = async () => [...(await page(teacher.cookie, "/dashboard/monitor")).matchAll(/data-state="(\w+)"/g)].map((m) => m[1]).slice(0, 3);
 
-  test("no worker, a stuck queue, a retry and a lost lease show", async () => {
-    assert.deepEqual(await states(), ["down", "ok", "ok"]);
-    const f = await fixture();
-    const queued = await submission(f);
-    await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '45 seconds' where id = $1", [queued]);
-    assert.deepEqual(await states(), ["down", "ok", "down"]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /沒有在處理/);
+  const overall = async () => (await page(teacher.cookie, "/dashboard/monitor")).match(/data-overall="(\w+)"/)?.[1];
 
-    await db.rows("update submissions set next_attempt_at = now() + interval '20 seconds' where id = $1", [queued]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /秒後重試/);
-    await db.rows("update submissions set verdict = 'JUDGING', next_attempt_at = null, lease_expires_at = now() - interval '1 second' where id = $1", [queued]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /Judge 中斷/);
-
-    await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
+  test("no worker: everything says nothing gets judged, and what to run", async () => {
+    assert.deepEqual(await states(), ["down", "ok", "down"], "an empty queue isn't fine without a worker");
     const html = await page(teacher.cookie, "/dashboard/monitor");
-    assert.match(html, /INJECTED_REASON/);
-    assert.ok(html.includes(`/submissions/${(await db.one("select ref from submissions where id = $1", [queued])).ref}`));
-    assert.doesNotMatch(await page(ta.cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/, "teachers only");
+    assert.equal(await overall(), "down");
+    assert.match(html, /目前無法 Judge：Judge worker 未連線/);
+    assert.doesNotMatch(html, /Judge queue 停擺/, "the queue only follows from the worker");
+    assert.match(html, /sudo docker compose up -d worker/);
+  });
+
+  test("a stuck queue, a retry, a lost lease, a slow queue and a system error show", async () => {
+    // What the monitor takes for a worker: a connection whose last statement is this.
+    const worker = new Client({ connectionString: db.url });
+    await worker.connect();
+    await worker.query('LISTEN "submissions"');
+    try {
+      assert.deepEqual(await states(), ["ok", "ok", "ok"]);
+      assert.equal(await overall(), "ok");
+      const f = await fixture();
+      const queued = await submission(f);
+      await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '45 seconds' where id = $1", [queued]);
+      assert.deepEqual(await states(), ["ok", "ok", "down"]);
+      assert.match(await page(teacher.cookie, "/dashboard/monitor"), /沒有在處理/);
+
+      await db.rows("update submissions set next_attempt_at = now() + interval '20 seconds' where id = $1", [queued]);
+      assert.match(await page(teacher.cookie, "/dashboard/monitor"), /秒後重試/);
+      await db.rows("update submissions set verdict = 'JUDGING', next_attempt_at = null, lease_expires_at = now() - interval '1 second' where id = $1", [queued]);
+      assert.match(await page(teacher.cookie, "/dashboard/monitor"), /Judge 中斷/);
+
+      // Slow but moving: amber, not red.
+      const slow = await submission(f);
+      await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '3 minutes' where id = $1", [slow]);
+      await db.rows("update submissions set lease_expires_at = now() + interval '1 minute' where id = $1", [queued]);
+      assert.deepEqual(await states(), ["ok", "ok", "warn"]);
+      assert.equal(await overall(), "warn");
+      await db.rows("delete from submissions where id = $1", [slow]);
+
+      await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
+      const html = await page(teacher.cookie, "/dashboard/monitor");
+      assert.match(html, /INJECTED_REASON/);
+      assert.ok(html.includes(`/submissions/${(await db.one("select ref from submissions where id = $1", [queued])).ref}`));
+      assert.doesNotMatch(await page(ta.cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/, "teachers only");
+    } finally {
+      await worker.end();
+    }
+  });
+
+  test("exams on now or within the hour, with who has sent something and what waits", async () => {
+    const f = await fixture();
+    await db.rows("update assignments set kind = 'exam', title = 'MONITORED_EXAM' where id = $1", [f.assignment]);
+    const other = await user("student");
+    await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [f.course, other.id]);
+    const sent = await submission(f);
+    await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null where id = $1", [sent]);
+    let html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.match(html, /MONITORED_EXAM/);
+    assert.match(html, /進行中，剩/);
+    assert.match(html, /1<!-- -->／<!-- -->2<!-- --> 人|1／2 人/, "one of two students");
+    assert.ok(html.includes(`/dashboard/courses/${f.course}/assignments/${f.assignment}/submissions`));
+
+    await db.rows("update assignments set starts_at = now() + interval '30 minutes', ends_at = now() + interval '2 hours' where id = $1", [f.assignment]);
+    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /30 分<!-- -->後開始|30 分後開始/);
+    await db.rows("update assignments set starts_at = now() + interval '3 hours', ends_at = now() + interval '4 hours' where id = $1", [f.assignment]);
+    assert.doesNotMatch(await page(teacher.cookie, "/dashboard/monitor"), /MONITORED_EXAM/, "not yet");
+    await db.rows("delete from submissions where id = $1", [sent]);
+  });
+
+  test("the last hour, minute by minute: submissions counted, checks left out", async () => {
+    await db.rows("delete from submissions");
+    const f = await fixture();
+    await submission(f);
+    await submission(f);
+    await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, judged_at) values ($1, $2, 'cpp', 'x', 1, 'AC', now())", [teacher.id, f.problem]);
+    const html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.match(html, /這 <!-- -->60<!-- --> 分鐘共 <!-- -->2<!-- --> 筆提交|這 60 分鐘共 2 筆提交/);
   });
 
   test("a check links to the workbench, not to a submission", async () => {
@@ -907,14 +1028,17 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
 });
 
 describe("appearance", () => {
-  test("every kind of page has the toggle, and the theme is set before the page is painted", async () => {
+  test("the toggle is on every page but the home page and the password forms, and the theme is set before the page is painted", async () => {
     const teacher = await user("teacher");
     const f = await fixture();
     const problem = await id("insert into problems (title) values ('theme')");
     for (const url of ["/", "/password", "/dashboard/problems", `/dashboard/problems/${problem}`, `/courses/${f.course}`]) {
       const html = await page(teacher.cookie, url);
-      // Once: on the student pages in the sidebar, not in the footer as well.
-      assert.equal(html.match(/role="group" aria-label="外觀"/g)?.length, 1, url);
+      // Once: on the student pages in the sidebar, not in the footer as well. None on the
+      // home page (the login screen, and the menu once signed in) or the password form:
+      // they follow the last choice.
+      const none = url === "/" || url === "/password";
+      assert.equal(html.match(/role="group" aria-label="外觀"/g)?.length ?? 0, none ? 0 : 1, url);
       // In <head>, ahead of the styles' use: no white flash on a dark page.
       const head = html.slice(0, html.indexOf("</head>"));
       assert.match(head, /<script>[^<]*__setTheme/, url);

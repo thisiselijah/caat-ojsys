@@ -6,10 +6,11 @@ import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
 import { isTeacher, requireCourseManager, requireTeacher } from "@/lib/auth";
-import { deleteUser, HAS_SUBMISSIONS } from "@/lib/deletion";
 import { sameAccount } from "@/lib/accounts";
 import type { DeleteResult } from "@/components/delete-button";
 import { decodeCsv, parseCsv } from "@/lib/csv";
+import { defaultPassword } from "@/lib/default-password";
+import { hashPassword } from "@/lib/password";
 import { normalizeStudentId } from "@/lib/students";
 import { generateToken } from "@/lib/tokens";
 
@@ -183,6 +184,129 @@ export async function importInviteCsv(
   return { status: "success", message: parts.join("，") };
 }
 
+// ── Accounts straight from the invite list: teachers only ─────────────────
+
+export type CreateListedState =
+  | { status: "error"; message: string }
+  | { status: "success"; message: string; created: { account: string; password: string }[] }
+  | undefined;
+
+/**
+ * scrypt takes tens of milliseconds and 32 MB each, on libuv's thread pool (4 threads
+ * by default), which logins (verifyPassword) need too: leave them half of it.
+ */
+const HASH_CONCURRENCY = 2;
+
+/**
+ * Every student ID on the invite list (role student) becomes a member now, without
+ * the verification email: for an exam on a server that is up only that day. IDs
+ * with no account get one, with defaultPassword() and the mailbox not proven (so
+ * proving it later lets them set their own password, as for any account someone
+ * else made). Existing accounts keep their password. Teachers' accounts and the
+ * TAs on the list are left as they are. Bound with the course id.
+ */
+export async function createListedAccounts(courseId: number): Promise<CreateListedState> {
+  await requireTeacher();
+  const fail = (message: string) => ({ status: "error" as const, message });
+  if (!Number.isInteger(courseId)) return fail("參數錯誤");
+
+  const listedStudents = and(eq(courseInvitations.courseId, courseId), eq(courseInvitations.role, "student"));
+  const listed = (await db.select({ account: courseInvitations.account }).from(courseInvitations).where(listedStudents)).map(
+    (r) => r.account,
+  );
+  if (listed.length === 0) return fail("邀請名單上沒有學生");
+
+  // Hashed before the transaction, which would otherwise hold its locks for the whole time.
+  const taken = new Set(
+    (await db.select({ account: users.account }).from(users).where(inArray(sql`upper(${users.account})`, listed))).map((u) =>
+      u.account.toUpperCase(),
+    ),
+  );
+  const hashes = new Map<string, string>();
+  const toCreate = listed.filter((a) => !taken.has(a));
+  for (let i = 0; i < toCreate.length; i += HASH_CONCURRENCY) {
+    const batch = toCreate.slice(i, i + HASH_CONCURRENCY);
+    const hashed = await Promise.all(batch.map((a) => hashPassword(defaultPassword(a))));
+    batch.forEach((a, j) => hashes.set(a, hashed[j]));
+  }
+
+  let result: { created: string[]; joined: number; skipped: string[] };
+  try {
+    result = await db.transaction(async (tx) => {
+      // Invitation first, then user: the order of completeJoin, which this replaces.
+      const claimed = await tx
+        .select({ account: courseInvitations.account })
+        .from(courseInvitations)
+        .where(listedStudents)
+        .orderBy(courseInvitations.account)
+        .for("update");
+      const created: string[] = [];
+      const skipped: string[] = [];
+      let joined = 0;
+      for (const { account } of claimed) {
+        const find = async () =>
+          (
+            await tx
+              .select({ id: users.id, identity: users.identity })
+              .from(users)
+              .where(sameAccount(account))
+              .for("no key update")
+          )[0];
+        let user = await find();
+        let userId: number | undefined;
+        if (!user) {
+          const hash = hashes.get(account);
+          // Put on the list, or its account deleted, after the passwords were made: next time.
+          if (!hash) {
+            skipped.push(account);
+            continue;
+          }
+          // Registered meanwhile (a join, or this for another course): that one stands, and
+          // it joins like any existing account, instead of failing the whole batch.
+          const [made] = await tx
+            .insert(users)
+            .values({ account, password: hash, identity: "student" })
+            .onConflictDoNothing()
+            .returning({ id: users.id });
+          if (made) {
+            userId = made.id;
+            created.push(account);
+          } else user = await find();
+        }
+        if (user) {
+          // A teacher manages every course already; listing one as a student is a mistake.
+          if (user.identity === "teacher") {
+            skipped.push(account);
+            continue;
+          }
+          userId = user.id;
+          joined++;
+        }
+        if (userId === undefined) {
+          skipped.push(account); // made and deleted again in the meantime
+          continue;
+        }
+        await tx.insert(courseMembers).values({ courseId, userId, role: "student" }).onConflictDoNothing();
+        await tx.delete(courseInvitations).where(and(eq(courseInvitations.courseId, courseId), eq(courseInvitations.account, account)));
+      }
+      return { created, joined, skipped };
+    });
+  } catch (err) {
+    if (isForeignKeyViolation(err)) return fail("課程不存在，可能已被刪除");
+    throw err;
+  }
+
+  const parts = [`新建 ${result.created.length} 個帳號並加入課程${result.created.length ? "（帳號密碼 CSV 已開始下載）" : ""}`];
+  if (result.joined) parts.push(`${result.joined} 個已有帳號直接加入（密碼不變）`);
+  if (result.skipped.length) parts.push(`略過 ${result.skipped.join("、")}（教師帳號，或剛加入名單、剛被刪除：請再按一次）`);
+  refresh();
+  return {
+    status: "success",
+    message: parts.join("，"),
+    created: result.created.map((account) => ({ account, password: defaultPassword(account) })),
+  };
+}
+
 /** Bound with both ids: `removeMember.bind(null, courseId, userId)`. */
 export async function removeMember(
   courseId: number,
@@ -204,44 +328,6 @@ export async function removeMember(
     )
     .returning({ userId: courseMembers.userId });
   if (!teacher && removed.length === 0) return { error: `找不到這位學生（${TA_BY_TEACHER}）` };
-
-  refresh();
-  return undefined;
-}
-
-/**
- * Bound: `deleteStudent.bind(null, courseId, userId)`: the account itself, not only
- * the membership. Only a student of this course. A teacher's takes every submission
- * with it; a TA's only an account that has none and is in none of the courses they
- * don't assist (it would be gone from those too).
- */
-export async function deleteStudent(courseId: number, userId: number): Promise<DeleteResult> {
-  const me = await requireCourseManager(courseId);
-  if (!Number.isInteger(courseId) || !Number.isInteger(userId)) return { error: "參數錯誤" };
-  const teacher = isTeacher(me);
-
-  try {
-    const refused = await db.transaction(async (tx): Promise<string | null> => {
-      // The account first, FOR UPDATE: joining a course meanwhile (its foreign key) waits
-      // for this, so the memberships read below are all there are.
-      const [target] = await tx.select({ identity: users.identity }).from(users).where(eq(users.id, userId)).for("update");
-      const memberships = await tx
-        .select({ courseId: courseMembers.courseId, role: courseMembers.role })
-        .from(courseMembers)
-        .where(eq(courseMembers.userId, userId));
-      const here = memberships.find((m) => m.courseId === courseId);
-      if (!target || !here) return "找不到這位學生，可能已被移除";
-      if (here.role !== "student" || target.identity !== "student") return "只能在這裡刪除學生的帳號";
-      if (!teacher && memberships.some((m) => !me.taCourseIds.includes(m.courseId))) {
-        return "這位學生也在你沒有擔任助教的課程，只有老師可以刪除";
-      }
-      return deleteUser(tx, userId, teacher);
-    });
-    if (refused) return { error: refused };
-  } catch (err) {
-    if (isForeignKeyViolation(err)) return { error: `此帳號${HAS_SUBMISSIONS}` };
-    throw err;
-  }
 
   refresh();
   return undefined;

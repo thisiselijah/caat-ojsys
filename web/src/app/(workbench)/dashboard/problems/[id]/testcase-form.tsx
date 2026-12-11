@@ -4,9 +4,10 @@ import { useActionState, useEffect, useRef, useState, useTransition } from "reac
 import { fieldClass, messageClass, primaryButtonClass } from "@/components/form-styles";
 import type { TestcaseFormState } from "./actions";
 import { TESTCASE_MAX_BYTES } from "@/app/dashboard/problems/constants";
+import { Flash } from "@/components/flash";
 
 const fileClass =
-  "text-xs file:mr-2 file:rounded-md file:border file:border-zinc-300 file:bg-white file:px-2 file:py-1 file:text-xs " +
+  "text-xs file:mr-2 file:rounded-md file:border file:border-zinc-300 file:bg-background file:px-2 file:py-1 file:text-xs " +
   "dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-100";
 
 /** Add one test case: paste text or upload .in / .out files (a file wins over the textarea). */
@@ -79,9 +80,9 @@ export function TestcaseForm({
           </p>
         ) : (
           state && (
-            <p role={state.status === "error" ? "alert" : "status"} className={messageClass(state.status)}>
+            <Flash of={state} tone={state.status}>
               {state.message}
-            </p>
+            </Flash>
           )
         )}
       </div>

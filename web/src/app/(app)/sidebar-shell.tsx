@@ -19,7 +19,7 @@ type SidebarCourse = {
 };
 
 const statusDot: Record<AssignmentStatus, { className: string; label: string }> = {
-  open: { className: "bg-green-500", label: "進行中" },
+  open: { className: "bg-success-solid", label: "進行中" },
   upcoming: { className: "border border-zinc-400 bg-transparent", label: "未開始" },
   ended: { className: "bg-zinc-300 dark:bg-zinc-600", label: "已結束" },
 };
@@ -98,7 +98,7 @@ export function SidebarShell({
     <>
       {/* Mobile: floating menu button while the sidebar is hidden. */}
       {!mobileOpen && (
-        <div className="fixed top-3 left-3 z-30 rounded-md border border-zinc-200 bg-white shadow-sm md:hidden dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="fixed top-3 left-3 z-30 rounded-md border border-zinc-200 bg-background shadow-sm md:hidden dark:border-zinc-800 dark:bg-zinc-950">
           {toggleButton}
         </div>
       )}
@@ -158,7 +158,7 @@ export function SidebarShell({
                       </svg>
                       <span className="min-w-0 flex-1 truncate">{c.name}</span>
                       {c.role && roleBadge[c.role] && (
-                        <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                        <span className="shrink-0 rounded bg-warning-soft px-1 text-[10px] text-warning-strong">
                           {roleBadge[c.role]}
                         </span>
                       )}
@@ -177,7 +177,7 @@ export function SidebarShell({
                               <span className="sr-only">{statusDot[a.status].label}</span>
                               <span className="min-w-0 flex-1 truncate">{a.title}</span>
                               {a.kind === "exam" && (
-                                <span className="shrink-0 text-[10px] text-amber-600 dark:text-amber-400">考試</span>
+                                <span className="shrink-0 text-[10px] text-warning">考試</span>
                               )}
                             </>,
                           )}

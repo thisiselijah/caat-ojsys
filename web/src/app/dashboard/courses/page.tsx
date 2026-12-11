@@ -166,21 +166,22 @@ function CourseItem({
           </dd>
         </dl>
 
-        <div className="flex items-baseline justify-between gap-4">
-          <h3 className="font-medium">作業與考試（{assignmentCount}）</h3>
+        {/* One grid for both rows: the counts line up in their own column. */}
+        <div className="grid grid-cols-[auto_auto_1fr] items-baseline gap-x-1 gap-y-4">
+          <h3 className="font-medium">作業與考試</h3>
+          <span className="text-sm tabular-nums text-zinc-500">（{assignmentCount}）</span>
           <Link
             href={`/dashboard/courses/${course.id}/assignments`}
-            className="font-medium underline underline-offset-4"
+            className="justify-self-end font-medium underline underline-offset-4"
           >
             管理作業與考試 →
           </Link>
-        </div>
 
-        <div className="flex items-baseline justify-between gap-4">
-          <h3 className="font-medium">修課名單 ({memberCount}) </h3>
+          <h3 className="font-medium">修課名單</h3>
+          <span className="text-sm tabular-nums text-zinc-500">（{memberCount}）</span>
           <Link
             href={`/dashboard/courses/${course.id}/members`}
-            className="font-medium underline underline-offset-4"
+            className="justify-self-end font-medium underline underline-offset-4"
           >
             管理成員 →
           </Link>

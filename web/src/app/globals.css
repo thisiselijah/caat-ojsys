@@ -40,8 +40,16 @@
   --color-zinc-800: oklch(30.5% 0.004 286);
   --color-zinc-700: oklch(38.5% 0.006 286);
   --color-zinc-500: oklch(60% 0.012 286);
+  /*
+   * The lightest steps are toned down the same way: on a dark ground near-white glares
+   * (primary buttons are dark:bg-zinc-100, headings dark:text-zinc-100). Still in order.
+   */
+  --color-zinc-50: oklch(91% 0.003 286);
+  --color-zinc-100: oklch(88% 0.004 286);
+  --color-zinc-200: oklch(85% 0.004 286);
+  --color-zinc-300: oklch(81% 0.005 286);
   --background: var(--color-zinc-950);
-  --foreground: #ededed;
+  --foreground: oklch(87% 0.004 286);
   /* Scrollbars, date pickers and other parts the browser draws. */
   color-scheme: dark;
 }
@@ -55,4 +63,11 @@ body {
 /* CodeMirror's own theme says plain `monospace`; the repeated class outweighs it. */
 .cm-editor .cm-scroller.cm-scroller {
   font-family: var(--code-fonts);
+}
+
+/* Markdown (src/components/markdown.tsx) in the dark: its headings and bold are pure white otherwise. */
+:root.dark .prose {
+  --tw-prose-invert-headings: var(--color-zinc-100);
+  --tw-prose-invert-bold: var(--color-zinc-100);
+  --tw-prose-invert-links: var(--color-zinc-100);
 }

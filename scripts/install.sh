@@ -49,7 +49,7 @@ ui_msg() { # ui_msg TEXT
     whiptail --title "$TITLE" --msgbox "$1" $(($(lines_of "$1") + 8)) $W
   else
     printf '\n%s\n' "$1"
-    read -r -p "（按 Enter 繼續）" _ || cancelled
+    read -r -p "（按 Enter 繼續）" _ || echo # end of input: a message needs no answer
   fi
 }
 
@@ -174,7 +174,9 @@ installed=0
 [ -d "$TARGET/.git" ] && installed=1
 if [ -n "$SUDO" ]; then
   info "安裝需要 sudo 權限"
-  $SUDO -v || die "這個帳號不能 sudo"
+  # Not sudo -v: it asks for a password even with NOPASSWD (cloud images' default
+  # admin has no password at all). Running a command caches the credentials the same.
+  $SUDO true || die "這個帳號不能 sudo"
 fi
 
 ui_msg "這個工具會在這台主機安裝 CAAT OJ（分支 ${branch}，版本 ${commit}）：
@@ -465,7 +467,14 @@ else
       # Validated through /var/www/html on port 80: Ubuntu's default site serves it,
       # and so does ours afterwards (renewals).
       run $SUDO install -d /var/www/html
+      # Ubuntu's default site serves it; an earlier install (destroy.sh doesn't put it
+      # back) or an admin may have removed it: enable it again until ours replaces it.
+      if [ ! -e /etc/nginx/sites-enabled/default ] && [ ! -e /etc/nginx/sites-enabled/caat-oj ] &&
+        [ -e /etc/nginx/sites-available/default ]; then
+        run $SUDO ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
+      fi
       run $SUDO systemctl start nginx
+      run $SUDO systemctl reload nginx
       run $SUDO certbot certonly --webroot -w /var/www/html -d "$domain" --non-interactive --agree-tos \
         $([ -n "$le_email" ] && echo "-m $le_email" || echo "--register-unsafely-without-email")
     fi
@@ -496,11 +505,20 @@ else
 fi
 
 # ── Done ──────────────────────────────────────────────────────────────────────
-[ "$dry" -eq 0 ] || { stage=""; info "dry-run 完成：以上步驟都沒有執行"; exit 0; }
+stage=""
+[ "$dry" -eq 0 ] || { info "dry-run 完成：以上步驟都沒有執行"; exit 0; }
 check="（略過 Nginx，沒有檢查）"
 if [ "$tls" != skip ]; then
-  code="$(curl -s -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" "https://$domain/" || true)"
-  [ "$code" = 200 ] && check="https://${domain} 回應正常" || check="https://${domain} 回應 ${code:-（連不上）}：檢查 Nginx 與憑證（sudo nginx -t、sudo journalctl -u caat-oj）"
+  # Through Nginx on this host; -k: a certificate browsers don't trust yet (self-signed,
+  # a school CA) is reported separately from Nginx not answering.
+  code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" "https://$domain/" || true)"
+  if [ "$code" != 200 ]; then
+    check="https://${domain} 回應 ${code:-（連不上）}：檢查 Nginx 與網站（sudo nginx -t、sudo journalctl -u caat-oj）"
+  elif curl -s -o /dev/null --resolve "$domain:443:127.0.0.1" "https://$domain/"; then
+    check="https://${domain} 回應正常"
+  else
+    check="https://${domain} 回應正常，但這台主機不信任它的憑證（自簽或學校的 CA？）：學生的瀏覽器也可能會警告"
+  fi
 fi
 ui_msg "安裝完成。${check}
 
@@ -512,5 +530,4 @@ ui_msg "安裝完成。${check}
   5. 設定每天備份（docs/deploy/operations.md「每天備份」）
 
 之後更新：sudo -u ${OJ} git -C ${TARGET} pull，再 ${TARGET}/scripts/deploy.sh"
-stage=""
 info "完成"

@@ -205,7 +205,7 @@ if [ "$has_unit" -eq 1 ]; then
   step="確認網站有回應（sudo journalctl -u $WEB_SERVICE -n 50）"
   ok=0
   for _ in $(seq 1 30); do
-    if curl -fsS -o /dev/null "$WEB_URL/"; then ok=1; break; fi
+    if curl -fs -o /dev/null "$WEB_URL/"; then ok=1; break; fi # quiet: refused until it's up
     sleep 2
   done
   [ "$ok" -eq 1 ] || die "網站 60 秒內沒有回應：sudo journalctl -u $WEB_SERVICE -n 50"

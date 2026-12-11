@@ -204,7 +204,6 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
     await onlyTeachers(f.url, "deleteAssignment", [f.course, f.assignment]);
     await onlyTeachers(`${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", [f.course, f.assignment]);
     await onlyTeachers(`/dashboard/problems/${f.problem}`, "deleteProblem", [f.problem]);
-    await onlyTeachers(`/dashboard/courses/${f.course}/members`, "deleteStudent", [f.course, f.student.id]);
     // Courses and the account list are teachers' alone.
     assert.equal((await act(ta.cookie, "/dashboard/courses", "deleteCourse", [f.course])).location, "/");
     assert.equal((await act(ta.cookie, "/dashboard/accounts", "deleteAccount", [f.student.id])).location, "/");
@@ -216,7 +215,7 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
 
     assert.match(await page(ta.cookie, f.url), /有 1 筆提交，只有老師可以刪除/);
     assert.match(await page(ta.cookie, `/dashboard/problems/${f.problem}`), /已有 1 筆學生提交，只有老師可以刪除/);
-    assert.match(await page(ta.cookie, `/dashboard/courses/${f.course}/members`), /有提交，只有老師能刪帳號/);
+    assert.doesNotMatch(await page(teacher.cookie, `/dashboard/courses/${f.course}/members`), /刪除帳號/, "accounts are deleted in 帳號管理, not here");
     assert.match(await page(ta.cookie, `${f.url}/${f.assignment}`), /1 筆提交，只有老師可以移除/);
     // A teacher gets the button, and a warning that says what goes.
     const list = await page(teacher.cookie, f.url);
@@ -225,7 +224,7 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
     assert.match(await page(teacher.cookie, "/dashboard/courses"), /1 筆提交紀錄與它們的成績/);
   });
 
-  test("without submissions a TA can delete the assignment, the problem and the student", async () => {
+  test("without submissions a TA can delete the assignment and the problem", async () => {
     const f = await fixture();
     const ta = await taUser(f.course);
     // Still in an assignment: take it out first.
@@ -236,16 +235,7 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
       (await act(ta.cookie, `${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", [f.course, f.assignment])).location,
       f.url,
     );
-    // A student who also takes a course the TA doesn't assist: not theirs to delete.
-    const other = await id("insert into courses (name_zh, name_en, year, semester) values ('別的課', 'O', 115, 1)");
-    await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [other, f.student.id]);
-    const members = `/dashboard/courses/${f.course}/members`;
-    assert.match((await act(ta.cookie, members, "deleteStudent", [f.course, f.student.id])).value.error, /沒有擔任助教的課程/);
-    await db.rows("delete from course_members where course_id = $1", [other]);
-    // Nor a TA, nor someone of another course.
-    assert.match((await act(ta.cookie, members, "deleteStudent", [f.course, ta.id])).value.error, /只能在這裡刪除學生/);
-    assert.equal((await act(ta.cookie, members, "deleteStudent", [f.course, f.student.id])).value, undefined);
-    for (const [table, value] of [["assignments", f.assignment], ["users", f.student.id], ["problems", f.problem]]) {
+    for (const [table, value] of [["assignments", f.assignment], ["problems", f.problem]]) {
       assert.equal(await n(`${table} where id = $1`, [value]), 0, table);
     }
   });
@@ -255,7 +245,6 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
     ["an exam, from its page", (f) => `${f.url}/${f.assignment}`, "deleteAssignmentAndLeave", (f) => [f.course, f.assignment], (f) => ["assignments", f.assignment]],
     ["a course", () => "/dashboard/courses", "deleteCourse", (f) => [f.course], (f) => ["courses", f.course]],
     ["an account", () => "/dashboard/accounts", "deleteAccount", (f) => [f.student.id], (f) => ["users", f.student.id]],
-    ["a student, from the member list", (f) => `/dashboard/courses/${f.course}/members`, "deleteStudent", (f) => [f.course, f.student.id], (f) => ["users", f.student.id]],
     ["a problem", (f) => `/dashboard/problems/${f.problem}`, "deleteProblem", (f) => [f.problem], (f) => ["problems", f.problem]],
   ]) {
     test(`a teacher deleting ${what} takes the submissions with it`, async () => {
@@ -318,7 +307,6 @@ describe("deleting: teachers take everything, TAs only what nobody submitted to"
   // TA's is refused and a teacher's takes it too. Never a submission left behind half-deleted.
   for (const [what, name, args, where] of [
     ["an assignment", "deleteAssignment", (f) => [f.course, f.assignment], (f) => f.url],
-    ["a student", "deleteStudent", (f) => [f.course, f.student.id], (f) => `/dashboard/courses/${f.course}/members`],
     ["a problem in an assignment", "removeAssignmentProblem", (f) => [f.assignment, f.problem], (f) => `${f.url}/${f.assignment}`],
   ]) {
     for (const who of ["ta", "teacher"]) {
@@ -568,6 +556,81 @@ describe("accounts and passwords", () => {
     const staff = await account("ta", "Mixed_Case1");
     assert.equal(staff.account, "Mixed_Case1");
     assert.equal((await login("mixed_case1", PASSWORD)).location, "/");
+  });
+
+  test("the invite list template, with English headers, imports as it is", async () => {
+    const f = await fixture();
+    const file = new File([fs.readFileSync(path.join(WEB, "public/templates/invite-list.csv"))], "invite-list.csv", { type: "text/csv" });
+    const res = (await act(teacher.cookie, `/dashboard/courses/${f.course}/members`, "importInviteCsv", [f.course, undefined, form({ file })])).value;
+    assert.equal(res.status, "success", res.message);
+    const rows = await db.rows("select account, role from course_invitations where course_id = $1 order by account", [f.course]);
+    assert.deepEqual(rows.map((r) => `${r.account} ${r.role}`), ["E24101234 student", "E24101235 student", "P76101234 ta"]);
+  });
+
+  test("accounts straight from the invite list: default password, no email, existing ones untouched", async () => {
+    const f = await fixture();
+    const url = `/dashboard/courses/${f.course}/members`;
+    const fresh = `N${80000 + serial++}`;
+    const old = await account("student"); // has its own password
+    const staff = await user("teacher");
+    const invite = (account, role = "student") =>
+      db.rows("insert into course_invitations (course_id, account, role) values ($1, $2, $3)", [f.course, account, role]);
+    await invite(fresh);
+    await invite(old.account.toUpperCase());
+    await invite(staff.account.toUpperCase());
+    await invite(`TA${80000 + serial++}`, "ta");
+    const mails = smtp.mails.length;
+
+    assert.equal((await act(ta.cookie, url, "createListedAccounts", [f.course])).location, "/", "TAs can't");
+    const made = (await act(teacher.cookie, url, "createListedAccounts", [f.course])).value;
+    assert.equal(made.status, "success", made.message);
+    const password = createHash("sha256").update(fresh).digest("hex").slice(0, 8);
+    assert.deepEqual(made.created, [{ account: fresh, password }]);
+    assert.match(made.message, /新建 1 個帳號/);
+    assert.match(made.message, /1 個已有帳號直接加入/);
+    assert.match(made.message, new RegExp(`略過 ${staff.account.toUpperCase()}`));
+    assert.equal(smtp.mails.length, mails, "no email");
+
+    const created = await db.one("select id, identity, email_verified from users where account = $1", [fresh]);
+    assert.deepEqual([created.identity, created.email_verified], ["student", false]);
+    for (const who of [created.id, old.id]) {
+      assert.equal(await n("course_members where course_id = $1 and user_id = $2 and role = 'student'", [f.course, who]), 1);
+    }
+    assert.equal((await login(fresh.toLowerCase(), password)).location, "/courses");
+    assert.equal((await login(old.account, PASSWORD)).location, "/courses", "its password is unchanged");
+    assert.equal(await n("course_members where course_id = $1 and user_id = $2", [f.course, staff.id]), 0);
+    // Left on the list: the teacher and the TA.
+    const left = (await db.rows("select role from course_invitations where course_id = $1 order by role", [f.course])).map((r) => r.role);
+    assert.deepEqual(left, ["student", "ta"]);
+
+    assert.equal((await act(teacher.cookie, url, "createListedAccounts", [f.course])).value.created.length, 0, "again: nothing new");
+  });
+
+  test("accounts straight from the invite list: one registered meanwhile joins, the rest are still made", async () => {
+    const f = await fixture();
+    const url = `/dashboard/courses/${f.course}/members`;
+    const [racing, other] = [`N${80000 + serial++}`, `N${80000 + serial++}`];
+    for (const account of [racing, other]) {
+      await db.rows("insert into course_invitations (course_id, account) values ($1, $2)", [f.course, account]);
+    }
+    const client = new Client({ connectionString: db.url });
+    await client.connect();
+    try {
+      // Another transaction registers one of them and commits only after the action has tried.
+      await client.query("begin");
+      await client.query("insert into users (account, password, identity) values ($1, 'x', 'student')", [racing]);
+      const making = act(teacher.cookie, url, "createListedAccounts", [f.course]);
+      await sleep(1500);
+      await client.query("commit");
+      const made = (await making).value;
+      assert.equal(made.status, "success", made.message);
+      assert.deepEqual(made.created.map((c) => c.account), [other]);
+      assert.match(made.message, /1 個已有帳號直接加入/);
+    } finally {
+      await client.end();
+    }
+    assert.equal(await n("course_members m join users u on u.id = m.user_id where m.course_id = $1 and u.account in ($2, $3)", [f.course, racing, other]), 2);
+    assert.equal((await db.one("select password from users where account = $1", [racing])).password, "x", "the other registration stands");
   });
 
   test("an invitation in capitals finds the account in lower case", async () => {

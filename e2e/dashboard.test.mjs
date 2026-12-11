@@ -840,24 +840,82 @@ describe("monitor", () => {
 
   const states = async () => [...(await page(teacher.cookie, "/dashboard/monitor")).matchAll(/data-state="(\w+)"/g)].map((m) => m[1]).slice(0, 3);
 
-  test("no worker, a stuck queue, a retry and a lost lease show", async () => {
-    assert.deepEqual(await states(), ["down", "ok", "ok"]);
-    const f = await fixture();
-    const queued = await submission(f);
-    await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '45 seconds' where id = $1", [queued]);
-    assert.deepEqual(await states(), ["down", "ok", "down"]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /沒有在處理/);
+  const overall = async () => (await page(teacher.cookie, "/dashboard/monitor")).match(/data-overall="(\w+)"/)?.[1];
 
-    await db.rows("update submissions set next_attempt_at = now() + interval '20 seconds' where id = $1", [queued]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /秒後重試/);
-    await db.rows("update submissions set verdict = 'JUDGING', next_attempt_at = null, lease_expires_at = now() - interval '1 second' where id = $1", [queued]);
-    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /Judge 中斷/);
-
-    await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
+  test("no worker: everything says nothing gets judged, and what to run", async () => {
+    assert.deepEqual(await states(), ["down", "ok", "down"], "an empty queue isn't fine without a worker");
     const html = await page(teacher.cookie, "/dashboard/monitor");
-    assert.match(html, /INJECTED_REASON/);
-    assert.ok(html.includes(`/submissions/${(await db.one("select ref from submissions where id = $1", [queued])).ref}`));
-    assert.doesNotMatch(await page(ta.cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/, "teachers only");
+    assert.equal(await overall(), "down");
+    assert.match(html, /目前無法 Judge：Judge worker 未連線/);
+    assert.doesNotMatch(html, /Judge queue 停擺/, "the queue only follows from the worker");
+    assert.match(html, /sudo docker compose up -d worker/);
+  });
+
+  test("a stuck queue, a retry, a lost lease, a slow queue and a system error show", async () => {
+    // What the monitor takes for a worker: a connection whose last statement is this.
+    const worker = new Client({ connectionString: db.url });
+    await worker.connect();
+    await worker.query('LISTEN "submissions"');
+    try {
+      assert.deepEqual(await states(), ["ok", "ok", "ok"]);
+      assert.equal(await overall(), "ok");
+      const f = await fixture();
+      const queued = await submission(f);
+      await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '45 seconds' where id = $1", [queued]);
+      assert.deepEqual(await states(), ["ok", "ok", "down"]);
+      assert.match(await page(teacher.cookie, "/dashboard/monitor"), /沒有在處理/);
+
+      await db.rows("update submissions set next_attempt_at = now() + interval '20 seconds' where id = $1", [queued]);
+      assert.match(await page(teacher.cookie, "/dashboard/monitor"), /秒後重試/);
+      await db.rows("update submissions set verdict = 'JUDGING', next_attempt_at = null, lease_expires_at = now() - interval '1 second' where id = $1", [queued]);
+      assert.match(await page(teacher.cookie, "/dashboard/monitor"), /Judge 中斷/);
+
+      // Slow but moving: amber, not red.
+      const slow = await submission(f);
+      await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null, created_at = now() - interval '3 minutes' where id = $1", [slow]);
+      await db.rows("update submissions set lease_expires_at = now() + interval '1 minute' where id = $1", [queued]);
+      assert.deepEqual(await states(), ["ok", "ok", "warn"]);
+      assert.equal(await overall(), "warn");
+      await db.rows("delete from submissions where id = $1", [slow]);
+
+      await db.rows("update submissions set verdict = 'SE', judged_at = now(), message = 'INJECTED_REASON' where id = $1", [queued]);
+      const html = await page(teacher.cookie, "/dashboard/monitor");
+      assert.match(html, /INJECTED_REASON/);
+      assert.ok(html.includes(`/submissions/${(await db.one("select ref from submissions where id = $1", [queued])).ref}`));
+      assert.doesNotMatch(await page(ta.cookie, "/dashboard/monitor"), /INJECTED_REASON|data-state=/, "teachers only");
+    } finally {
+      await worker.end();
+    }
+  });
+
+  test("exams on now or within the hour, with who has sent something and what waits", async () => {
+    const f = await fixture();
+    await db.rows("update assignments set kind = 'exam', title = 'MONITORED_EXAM' where id = $1", [f.assignment]);
+    const other = await user("student");
+    await db.rows("insert into course_members (course_id, user_id) values ($1, $2)", [f.course, other.id]);
+    const sent = await submission(f);
+    await db.rows("update submissions set verdict = 'PENDING', judged_at = null, score = null where id = $1", [sent]);
+    let html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.match(html, /MONITORED_EXAM/);
+    assert.match(html, /進行中，剩/);
+    assert.match(html, /1<!-- -->／<!-- -->2<!-- --> 人|1／2 人/, "one of two students");
+    assert.ok(html.includes(`/dashboard/courses/${f.course}/assignments/${f.assignment}/submissions`));
+
+    await db.rows("update assignments set starts_at = now() + interval '30 minutes', ends_at = now() + interval '2 hours' where id = $1", [f.assignment]);
+    assert.match(await page(teacher.cookie, "/dashboard/monitor"), /30 分<!-- -->後開始|30 分後開始/);
+    await db.rows("update assignments set starts_at = now() + interval '3 hours', ends_at = now() + interval '4 hours' where id = $1", [f.assignment]);
+    assert.doesNotMatch(await page(teacher.cookie, "/dashboard/monitor"), /MONITORED_EXAM/, "not yet");
+    await db.rows("delete from submissions where id = $1", [sent]);
+  });
+
+  test("the last hour, minute by minute: submissions counted, checks left out", async () => {
+    await db.rows("delete from submissions");
+    const f = await fixture();
+    await submission(f);
+    await submission(f);
+    await db.rows("insert into submissions (user_id, problem_id, language, code, check_revision, verdict, judged_at) values ($1, $2, 'cpp', 'x', 1, 'AC', now())", [teacher.id, f.problem]);
+    const html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.match(html, /這 <!-- -->60<!-- --> 分鐘共 <!-- -->2<!-- --> 筆提交|這 60 分鐘共 2 筆提交/);
   });
 
   test("a check links to the workbench, not to a submission", async () => {

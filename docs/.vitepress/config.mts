@@ -6,7 +6,7 @@ export default defineConfig({
   lang: "zh-Hant-TW",
   title: "CAAT OJ",
   description: "CAAT Lab 線上評測系統文件",
-  // Served under a path of the OJ's own host? Set base to it, e.g. "/docs/".
+  // Served under a path (GitHub Pages: "/caat-ojsys/", set by docs.yml; the OJ host: "/docs/")? Set base to it.
   base: process.env.DOCS_BASE ?? "/",
   cleanUrls: true,
   // http://localhost:… (Mailpit, the dev server) only exist on the developer's machine.

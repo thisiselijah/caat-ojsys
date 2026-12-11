@@ -68,16 +68,16 @@ SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生�
 
 C／C++ 的 Judge main **不會以檔案出現在編譯學生程式的沙箱裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `gcc -x c -`／`g++ -x c++ -`（go-judge 的 `pipeMapping`），
 所以學生程式在編譯時能讓編譯器讀的東西（`#include`、`__has_include`、`asm(".incbin")`、`/dev/stdin`）都找不到它。
-這次編譯不加 `-pipe`，讓持有Judge main 的 cc1／cc1plus 在組譯器開始前就結束。編譯成功後，Judge main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
+這次編譯不加 `-pipe`，讓持有 Judge main 的 cc1／cc1plus 在組譯器開始前就結束。編譯成功後，Judge main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
 
 Python 沒有編譯期可以擋：Judge main（main.py）執行時必須和 solution.py 在同一個資料夾，學生程式讀得到它（和 C／C++ 的常數一樣，所以 Judge main 不要放答案）。
 語法檢查只看 solution.py，訊息不會引用 Judge main；函式名稱或簽名不對會在執行時出錯，判 RE。
 
-C／C++ 函式題編譯失敗時，編譯器的訊息會引用Judge main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
+C／C++ 函式題編譯失敗時，編譯器的訊息會引用 Judge main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
 
-- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有Judge main）。
+- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有 Judge main）。
 - 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式簽名、不要自己寫 main。
-- 單獨成功、題目還沒驗證過：SE（可能是Judge main 的錯），不扣分。
+- 單獨成功、題目還沒驗證過：SE（可能是 Judge main 的錯），不扣分。
 
 > 題目頁的「測試」不經過 worker（`web/src/lib/sample-test.ts`，只比對範例、不看時間），但編譯參數與輸出比對要和這裡一致：
 > 改 `src/judge.rs` 的這兩部分時請一起改，`e2e/test-run.test.mjs` 會比對兩邊。
@@ -86,7 +86,7 @@ C／C++ 函式題編譯失敗時，編譯器的訊息會引用Judge main，所�
 
 題目工作台的「執行驗證」就是一筆 `submissions`（`check_revision` 不是 NULL），和學生走同一個佇列、編譯方式與限制：
 
-- 函式題每種語言各一筆驗證（`submissions.language`），各自先確認該語言的「學生起始碼」能和Judge main 一起編譯（Python：兩個檔案都做語法檢查）。
+- 函式題每種語言各一筆驗證（`submissions.language`），各自先確認該語言的「學生起始碼」能和 Judge main 一起編譯（Python：兩個檔案都做語法檢查）。
 - 沒有答案的測資也會跑：`verdict` 為 NULL，完整輸出存在 `actual_output`，讓助教確認後填成答案
   （每次最多共 32 MB）。評測學生時會跳過這些測資。
 - 沒過的測資會留下輸出開頭與 stderr。這些欄位只有工作台會讀。

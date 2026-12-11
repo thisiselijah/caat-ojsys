@@ -10,7 +10,7 @@ CAAT OJ 是 CAAT Lab 的線上評測系統，支援 C11、C++17 與 Python 3.12�
 | `worker/` | Rust 評測 worker，以 `submissions` 表當佇列，在 go-judge 沙箱裡編譯與執行 |
 | `e2e/` | 端對端測試 |
 | `verification/` | 關鍵邏輯的 Z3 檢查 |
-| `scripts/` | 部署、備份、清空資料的腳本 |
+| `scripts/` | 部署、備份、清空資料、解除安裝的腳本 |
 | `docs/` | 這份文件（VitePress） |
 | `compose.yaml` | 開發環境：PostgreSQL、Mailpit、go-judge、worker |
 

@@ -10,6 +10,12 @@
 樣式的 `dark:` 看的是這個 class，不是 `prefers-color-scheme`（`globals.css` 的 `@custom-variant dark`）。
 深色是深灰而不是全黑：`globals.css` 在深色時把 zinc 最暗的幾階調亮、飽和度調低，所有 `dark:` class 都跟著變。
 
+**字型**：英文用 New Computer Modern，中文用 Noto Serif TC（思源宋體），程式碼用 JetBrains Mono（含編輯器）。
+字型都由本站提供，在每台電腦上看起來一樣；設定與授權見 `src/fonts/`，字型堆疊在 `globals.css`。
+
+**錯誤頁**：頁面出錯時顯示中文的錯誤頁（「再試一次」、「回首頁」，以及回報問題用的錯誤代碼），不會是空白或框架的英文頁面（`src/components/error-view.tsx`，
+各區的 `error.tsx` 與 `global-error.tsx`）。
+
 - 學生登入（或透過邀請連結註冊）後進入 `/courses`（總覽：進行中、即將開始、我的課程）；教師／助教登入後回到首頁 TUI（管理後台、課程、修改密碼、登出）。教師的總覽與 sidebar 列出**所有課程**（建課不會自動成為成員），助教只列出自己的課，sidebar 預設只展開最新學期。
 - `/courses/<id>`：該課程的作業與考試列表。只有課程成員能看（教師可預覽任何課程），其他人得到 404。
 - `/courses/<id>/assignments/<id>`：說明與題目列表（A、B、C…、配分）。**開始前不顯示題目**，只顯示開始時間。
@@ -17,7 +23,7 @@
 
 ## 題目頁
 
-- `/problems`：題目列表；`/problems/<id>`：題目內容（`src/app/problems/`）。
+- `/problems`：題目列表；`/problems/<id>`：題目內容（`src/app/(app)/problems/`）。
 - 誰看得到（`src/lib/problems.ts`）：
   - 教師、任何一門課的助教：題庫中所有題目。
   - 學生：自己修的課中、**已開始**的作業／考試所包含的題目（考試開始前看不到題目）。

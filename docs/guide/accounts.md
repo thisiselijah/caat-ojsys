@@ -18,11 +18,11 @@
 - 忘記密碼：
   - 驗證過學校信箱的帳號（`users.email_verified`：透過邀請連結註冊或認領）：首頁 TUI 選「忘記密碼」、輸入學號，連結寄到學校信箱（60 分鐘有效，每 5 分鐘最多一封）。不論帳號是否存在，回應都相同。
   - 教師與由教師建立的帳號不能自助重設（帳號名稱不代表學校信箱）：由**教師**在「帳號管理」產生一次性連結（24 小時有效）交給本人。助教不能產生連結。
-  - 唯一的教師也忘記時：在伺服器上執行 `npm run user:password -- <account>`。
+  - 唯一的教師也忘記時：在伺服器的 `/opt/caat-oj/web` 執行 `sudo -u oj -H npm run user:password -- <account>`（開發環境直接 `npm run user:password`）。
 - 取得目前使用者：`await getCurrentUser()`（`@/lib/auth`），會讀 cookie，所以要放在 `<Suspense>` 內。
 - 密碼：以 Node 內建 scrypt 雜湊（`src/lib/password.ts`）。
 - 帳號只有兩種身分：教師與一般（學生）。**助教不是身分**，而是某門課的角色（見[權限](./permissions)）。
-- 教師帳號與沒有學號的帳號：由教師在後台「帳號管理」建立，或用指令（密碼會在執行後提示輸入）：
+- 教師帳號與沒有學號的帳號：由教師在後台「帳號管理」建立，或在 `web/` 用指令（密碼會在執行後提示輸入；正式環境前面加 `sudo -u oj -H`）：
 
 ```bash
 npm run user:create -- <account> [student|teacher]

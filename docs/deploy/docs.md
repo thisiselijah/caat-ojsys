@@ -10,6 +10,8 @@ npm run build     # 產生 docs/.vitepress/dist/
 npm run preview   # 在本機看建置結果
 ```
 
+在 OJ 主機上建置時，和網站一樣以 `oj` 執行：`cd /opt/caat-oj/docs && sudo -u oj -H sh -c 'npm ci && DOCS_BASE=/docs/ npm run build'`。
+
 ## 放在哪裡
 
 這份文件寫了部署方式與系統已知的弱點（例如[給學生使用前](./operations#給學生使用前)），**不要公開放在網路上**。

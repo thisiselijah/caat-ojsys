@@ -1,15 +1,7 @@
 import type { Verdict } from "@/db/schema";
 
-/**
- * What a page may show of a verdict: the verdict, or HIDDEN — never stored, put
- * in place of a judged result its student may not see yet (an exam whose results
- * aren't released: src/lib/submissions.ts).
- */
-export type ShownVerdict = Verdict | "HIDDEN";
-
 /** Display text and colors for judge verdicts (usable in client components). */
-export const verdictInfo: Record<ShownVerdict, { short: string; label: string; className: string }> = {
-  HIDDEN: { short: "✓", label: "已 Judge（結果於公布後顯示）", className: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200" },
+export const verdictInfo: Record<Verdict, { short: string; label: string; className: string }> = {
   PENDING: { short: "…", label: "等待 Judge", className: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
   JUDGING: { short: "…", label: "Judge 中", className: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300" },
   AC: { short: "AC", label: "通過", className: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300" },
@@ -22,11 +14,25 @@ export const verdictInfo: Record<ShownVerdict, { short: string; label: string; c
   SE: { short: "SE", label: "系統錯誤", className: "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" },
 };
 
-export const isFinal = (v: ShownVerdict) => v !== "PENDING" && v !== "JUDGING";
+export const isFinal = (v: Verdict) => v !== "PENDING" && v !== "JUDGING";
 
-/** "WA 答案錯誤", "Judge 中", "已 Judge（結果於公布後顯示）". */
-export const verdictText = (v: ShownVerdict) =>
-  isFinal(v) && v !== "HIDDEN" ? `${v} ${verdictInfo[v].label}` : verdictInfo[v].label;
+/** What a final verdict's letters stand for. */
+const verdictNames: Partial<Record<Verdict, string>> = {
+  AC: "Accepted",
+  WA: "Wrong Answer",
+  TLE: "Time Limit Exceeded",
+  MLE: "Memory Limit Exceeded",
+  OLE: "Output Limit Exceeded",
+  RE: "Runtime Error",
+  CE: "Compile Error",
+  SE: "System Error",
+};
+
+/** The hover text of a verdict's letters: "Wrong Answer：答案錯誤". */
+export function verdictHint(v: Verdict): string {
+  const name = verdictNames[v];
+  return name ? `${name}：${verdictInfo[v].label}` : verdictInfo[v].label;
+}
 
 /** Seconds a user must wait between submissions, and how many may wait in the queue at once. */
 export const SUBMIT_COOLDOWN_SECONDS = 10;

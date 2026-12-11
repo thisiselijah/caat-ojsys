@@ -140,13 +140,13 @@ test("submit, get judged, see the result", async () => {
 
   const detail = await page(students, `/submissions/${wa.ref}`);
   assert.ok(detail.includes(`${wa.ref.slice(0, 4)}-${wa.ref.slice(4)}`), "shown as XXXX-XXXX");
-  assert.ok((await page(students, `/submissions/${wa.ref.slice(0, 4)}-${wa.ref.slice(4).toLowerCase()}`)).includes("WA 答案錯誤"), "dash and case don't matter");
-  assert.ok(!(await page(students, `/submissions/${wa.id}`)).includes("WA 答案錯誤"), "the id is not an address");
-  for (const text of ["WA 答案錯誤", "33.33／50 分", "通過 2／3 筆測資", "範例"]) assert.ok(detail.includes(text), text);
+  assert.ok((await page(students, `/submissions/${wa.ref.slice(0, 4)}-${wa.ref.slice(4).toLowerCase()}`)).includes("Wrong Answer：答案錯誤"), "dash and case don't matter");
+  assert.ok(!(await page(students, `/submissions/${wa.id}`)).includes("Wrong Answer：答案錯誤"), "the id is not an address");
+  for (const text of ["Wrong Answer：答案錯誤", "33.33／50 分", "通過 2／3 筆測資", "範例"]) assert.ok(detail.includes(text), text);
   assert.ok(!detail.includes("66 分"), "not the share of cases as a score");
   assert.ok(!detail.includes("4000000000"), "hidden test data is not exposed");
   assert.match(await page(other, `/submissions/${wa.ref}`), /name="robots" content="noindex"/);
-  assert.match(await page(teacher, `/submissions/${wa.ref}`), /WA 答案錯誤/);
+  assert.match(await page(teacher, `/submissions/${wa.ref}`), /Wrong Answer：答案錯誤/);
 
   const assignment = await page(students, `/courses/${cid}/assignments/${open}`);
   assert.match(assignment, /50<\/span>\s*<span[^>]*>／50/);

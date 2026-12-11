@@ -6,7 +6,7 @@ import { languageLabel } from "@/lib/languages";
 import { casesLabel, pointsLabel } from "@/lib/scoring";
 import { formatRef, parseRef } from "@/lib/submission-ref";
 import { getSubmissionForViewer } from "@/lib/submissions";
-import { isFinal, verdictInfo } from "@/lib/verdicts";
+import { isFinal } from "@/lib/verdicts";
 import { Narrow } from "../../narrow";
 import { VerdictBadge } from "../../verdict-badge";
 import { AutoRefresh } from "../auto-refresh";
@@ -60,7 +60,8 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
           <VerdictBadge verdict={s.verdict} size="lg" />
           {pointsLabel(s) && <span className="text-2xl font-semibold tabular-nums">{pointsLabel(s)}</span>}
           {casesLabel(s) && <span className="text-sm text-zinc-500 tabular-nums">{casesLabel(s)}</span>}
-          {!done && <span className="text-sm text-sky-600 dark:text-sky-400">Judge 中，頁面會自動更新…</span>}
+          {!done && <span className="text-sm text-info">Judge 中，頁面會自動更新…</span>}
+          {done && s.hidden && <span className="text-sm text-zinc-500">分數與每筆測資的結果於成績公布後顯示</span>}
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
           <dt className="text-zinc-500">題目</dt>
@@ -129,9 +130,7 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
                       {r.isSample && <span className="ml-2 text-xs text-sky-600 dark:text-sky-400">範例</span>}
                     </td>
                     <td className="px-4 py-2">
-                      <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${verdictInfo[r.verdict].className}`}>
-                        {r.verdict}
-                      </span>
+                      <VerdictBadge verdict={r.verdict} />
                     </td>
                     <td className="px-4 py-2 text-right tabular-nums">{r.timeMs} ms</td>
                     <td className="px-4 py-2 text-right tabular-nums">{(r.memoryKb / 1024).toFixed(1)} MB</td>

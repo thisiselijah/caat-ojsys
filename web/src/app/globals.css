@@ -5,7 +5,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #ffffff;
+  /* White, but not #fff: pure white glares (the light greys are set to it below). */
+  --background: #f9f9f8;
   --foreground: #171717;
 
   /*
@@ -54,6 +55,15 @@
 
 :root {
   color-scheme: light;
+
+  /*
+   * Light greys: Tailwind's zinc, but the page isn't white. 50 would be the page itself,
+   * so 50 and 100 sit a step below it (table headings, the sidebar, hovers); 500 (secondary
+   * text) is a little darker, to stay 4.5:1 on them (4.67 on 100). The rest as Tailwind's.
+   */
+  --color-zinc-50: #f3f3f2;
+  --color-zinc-100: #ececeb;
+  --color-zinc-500: oklch(52% 0.014 286);
 }
 
 /*

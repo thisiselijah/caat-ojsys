@@ -98,7 +98,7 @@ export function SidebarShell({
     <>
       {/* Mobile: floating menu button while the sidebar is hidden. */}
       {!mobileOpen && (
-        <div className="fixed top-3 left-3 z-30 rounded-md border border-zinc-200 bg-white shadow-sm md:hidden dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="fixed top-3 left-3 z-30 rounded-md border border-zinc-200 bg-background shadow-sm md:hidden dark:border-zinc-800 dark:bg-zinc-950">
           {toggleButton}
         </div>
       )}

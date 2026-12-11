@@ -106,7 +106,7 @@ export function ImportCsvForm({
               setSizeError(null);
             }
           }}
-          className="text-sm file:mr-3 file:rounded-md file:border file:border-zinc-300 file:bg-white file:px-3 file:py-1.5 file:text-sm dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-100"
+          className="text-sm file:mr-3 file:rounded-md file:border file:border-zinc-300 file:bg-background file:px-3 file:py-1.5 file:text-sm dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-100"
         />
         <button type="submit" disabled={pending} className={secondaryButtonClass}>
           {pending ? "匯入中…" : "匯入"}

@@ -40,7 +40,7 @@ export function HoverHint({
           (align === "end" ? "right-0" : "left-0")
         }
       >
-        <span className="block rounded-md border border-zinc-200 bg-white p-2.5 text-left text-xs font-normal whitespace-normal text-zinc-700 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+        <span className="block rounded-md border border-zinc-200 bg-background p-2.5 text-left text-xs font-normal whitespace-normal text-zinc-700 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
           {children}
         </span>
       </span>

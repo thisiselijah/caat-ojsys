@@ -293,7 +293,7 @@ function StatGroup({ title, note, children }: { title: string; note?: string; ch
 
 function Stat({ label, value, detail, alert }: { label: string; value: ReactNode; detail?: string; alert?: boolean }) {
   return (
-    <div className="flex flex-col gap-1 bg-white p-4 dark:bg-zinc-950">
+    <div className="flex flex-col gap-1 bg-background p-4 dark:bg-zinc-950">
       <dt className="text-xs text-zinc-500 dark:text-zinc-400">{label}</dt>
       <dd className={`text-xl font-semibold tabular-nums ${alert ? "text-danger" : ""}`}>{value}</dd>
       {detail && <dd className="text-xs tabular-nums text-zinc-500">{detail}</dd>}

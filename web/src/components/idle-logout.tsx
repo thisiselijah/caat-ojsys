@@ -85,7 +85,7 @@ export function IdleLogout() {
         role="alertdialog"
         aria-labelledby="idle-title"
         aria-describedby="idle-text"
-        className="w-full max-w-sm rounded-lg border border-zinc-200 bg-white p-6 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+        className="w-full max-w-sm rounded-lg border border-zinc-200 bg-background p-6 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
       >
         <h2 id="idle-title" className="text-lg font-semibold">
           即將自動登出

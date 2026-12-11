@@ -58,7 +58,7 @@ export function PurgeButton({
       <dialog
         ref={dialog}
         aria-labelledby={heading}
-        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl text-left font-normal border border-zinc-200 bg-white p-0 text-zinc-900 shadow-xl backdrop:bg-black/40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl text-left font-normal border border-zinc-200 bg-background p-0 text-zinc-900 shadow-xl backdrop:bg-black/40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
       >
         <form action={formAction} className="flex flex-col gap-4 p-5 text-sm whitespace-normal">
           <h2 id={heading} className="text-base font-semibold">

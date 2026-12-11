@@ -1028,14 +1028,17 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
 });
 
 describe("appearance", () => {
-  test("every kind of page has the toggle, and the theme is set before the page is painted", async () => {
+  test("the toggle is on every page but the home page and the password forms, and the theme is set before the page is painted", async () => {
     const teacher = await user("teacher");
     const f = await fixture();
     const problem = await id("insert into problems (title) values ('theme')");
     for (const url of ["/", "/password", "/dashboard/problems", `/dashboard/problems/${problem}`, `/courses/${f.course}`]) {
       const html = await page(teacher.cookie, url);
-      // Once: on the student pages in the sidebar, not in the footer as well.
-      assert.equal(html.match(/role="group" aria-label="外觀"/g)?.length, 1, url);
+      // Once: on the student pages in the sidebar, not in the footer as well. None on the
+      // home page (the login screen, and the menu once signed in) or the password form:
+      // they follow the last choice.
+      const none = url === "/" || url === "/password";
+      assert.equal(html.match(/role="group" aria-label="外觀"/g)?.length ?? 0, none ? 0 : 1, url);
       // In <head>, ahead of the styles' use: no white flash on a dark page.
       const head = html.slice(0, html.indexOf("</head>"));
       assert.match(head, /<script>[^<]*__setTheme/, url);

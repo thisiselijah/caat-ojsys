@@ -18,9 +18,6 @@ export async function ExamBanner() {
             考試中：{e.courseName} · {e.title}
           </Link>
         ))}
-        <span className="text-xs text-amber-800/80 dark:text-amber-200/70">
-          只能使用本場考試的題目；同一帳號在其他裝置登入時，這裡會被登出。
-        </span>
       </div>
       <span className="flex items-center gap-2">
         剩餘 <ExamCountdown msLeft={lock.exams[0].msLeft} />

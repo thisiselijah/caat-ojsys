@@ -51,9 +51,9 @@ export function ProblemStatement({
 
       {problem.mode === "function" && problem.starters.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="font-medium">函式簽名</h2>
+          <h2 className="font-medium">函式介面</h2>
           <p className="text-xs text-zinc-500">
-            這是函式題：只要完成下面的函式，不要寫 main()、不用讀取輸入或印出答案，也不要改函式簽名。
+            這是函式題：只要完成下面的函式，不要寫 main()、不用讀取輸入或印出答案，也不要改函式介面。
           </p>
           {problem.starters.map((s) => (
             <div key={s.language} className="flex flex-col gap-1">

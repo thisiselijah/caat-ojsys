@@ -101,8 +101,8 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
             {problems.length > 0 && (
               <p className="-mt-2 text-sm text-zinc-500 dark:text-zinc-400">
                 {countedRule(assignment.kind) === "last"
-                  ? "每題以最後一次提交計分，之後再交會取代先前的分數，即使比較低。"
-                  : "每題取得分最高的那次提交，之後再交不會讓分數變低。"}
+                  ? "每題以最後一次提交計分。"
+                  : "每題取得分最高的那次提交計分。"}
               </p>
             )}
             {problems.length === 0 ? (

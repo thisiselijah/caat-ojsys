@@ -160,6 +160,15 @@ body {
   font-family: var(--code-fonts);
 }
 
+/*
+ * Monospace set among the text (submission refs, the exam clock, commands) at the text's
+ * capital height: JetBrains Mono's capitals are 0.73 of the size, the text face's 0.683
+ * (both measured in the browser), so at the same size the mono looks a size bigger.
+ */
+.font-mono {
+  font-size-adjust: cap-height 0.683;
+}
+
 /* Markdown (src/components/markdown.tsx) in the dark: its headings and bold are pure white otherwise. */
 :root.dark .prose {
   --tw-prose-invert-headings: var(--color-zinc-100);

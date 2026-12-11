@@ -6,7 +6,8 @@ import "katex/dist/katex.min.css";
 
 /**
  * Renders problem statements / descriptions: GitHub-flavored Markdown (tables,
- * strikethrough, task lists) and TeX math ($...$ inline, $$...$$ block).
+ * strikethrough, task lists) and TeX math ($...$ inline; a block needs $$ on lines
+ * of its own, since remark-math 6 reads $$...$$ within one line as inline math).
  * Raw HTML in the source is NOT rendered (react-markdown escapes it), so
  * statements can't inject scripts.
  */

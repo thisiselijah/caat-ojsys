@@ -12,13 +12,14 @@ export const primaryButtonClass =
 export function messageClass(status: "error" | "success"): string {
   return (
     "text-sm " +
-    (status === "error" ? "text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400")
+    (status === "error" ? "text-danger" : "text-success")
   );
 }
 
 /** fieldClass for a field the server refused: its colours swapped, not added to (two borders would fight). */
 export const invalidFieldClass = fieldClass
-  .replace("border-zinc-300", "border-red-500")
-  .replace("focus:border-zinc-900", "focus:border-red-600")
-  .replace("focus:ring-zinc-900/10", "focus:ring-red-600/10")
-  .replace("dark:border-zinc-700", "dark:border-red-500");
+  .replace("border-zinc-300", "border-danger-solid")
+  .replace("focus:border-zinc-900", "focus:border-danger-solid")
+  .replace("focus:ring-zinc-900/10", "focus:ring-danger-solid/10")
+  // The danger colours change with the theme by themselves.
+  .replace(" dark:border-zinc-700", "");

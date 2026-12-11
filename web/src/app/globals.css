@@ -23,10 +23,74 @@
   --font-sans: var(--text-fonts);
   --font-serif: var(--text-fonts);
   --font-mono: var(--code-fonts);
+
+  /*
+   * Status colours: components write text-danger, bg-warning-soft…, never dark:text-…
+   * The values are in :root and :root.dark below, the only place they are chosen.
+   */
+  --color-danger: var(--danger);
+  --color-danger-strong: var(--danger-strong);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-line: var(--danger-line);
+  --color-danger-solid: var(--danger-solid);
+  --color-warning: var(--warning);
+  --color-warning-strong: var(--warning-strong);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-line: var(--warning-line);
+  --color-warning-solid: var(--warning-solid);
+  --color-success: var(--success);
+  --color-success-strong: var(--success-strong);
+  --color-success-soft: var(--success-soft);
+  --color-success-line: var(--success-line);
+  --color-success-solid: var(--success-solid);
+  --color-info: var(--info);
+  --color-info-strong: var(--info-strong);
+  --color-info-soft: var(--info-soft);
+  --color-info-line: var(--info-line);
+  --color-info-solid: var(--info-solid);
+  --color-danger-button: var(--danger-button);
+  --color-danger-button-hover: var(--danger-button-hover);
 }
 
 :root {
   color-scheme: light;
+}
+
+/*
+ * Status colours, from Flexoki (https://stephango.com/flexoki, MIT): ink on paper, warm
+ * and muted, to sit with the serif text. Steps of its extended palette, per tone:
+ *   (bare)  text on the page          light 600, dark 400 (light green and orange 700: 600 is under
+ *                                     4.5:1 on the page's greys; dark red 300: 400 is 4.1:1 on our dark ground)
+ *   strong  text on a -soft ground     light 800, dark 200
+ *   soft    badge and callout ground   light 50,  dark 900
+ *   line    callout and badge border   light 200, dark 800
+ *   solid   dots, bars, strong borders light 400, dark 600 (no text on it)
+ * danger red, warning orange, success green, info blue. Every text pair is 4.5:1 or more.
+ */
+:root {
+  --danger: #af3029;
+  --danger-strong: #6c201c;
+  --danger-soft: #ffe1d5;
+  --danger-line: #f89a8a;
+  --danger-solid: #d14d41;
+  --warning: #9d4310;
+  --warning-strong: #71320d;
+  --warning-soft: #ffe7ce;
+  --warning-line: #f9ae77;
+  --warning-solid: #da702c;
+  --success: #536907;
+  --success-strong: #3d4c07;
+  --success-soft: #edeecf;
+  --success-line: #bec97e;
+  --success-solid: #879a39;
+  --info: #205ea6;
+  --info-strong: #163b66;
+  --info-soft: #e1eceb;
+  --info-line: #92bfdb;
+  --info-solid: #4385be;
+  /* A destructive button, white text on it: red 600 (6.4:1), 700 on hover; the same in the dark. */
+  --danger-button: #af3029;
+  --danger-button-hover: #942822;
 }
 
 :root.dark {
@@ -50,6 +114,27 @@
   --color-zinc-300: oklch(81% 0.005 286);
   --background: var(--color-zinc-950);
   --foreground: oklch(87% 0.004 286);
+  /* Status colours (see :root above). */
+  --danger: #e8705f;
+  --danger-strong: #f89a8a;
+  --danger-soft: #3e1715;
+  --danger-line: #6c201c;
+  --danger-solid: #af3029;
+  --warning: #da702c;
+  --warning-strong: #f9ae77;
+  --warning-soft: #40200d;
+  --warning-line: #71320d;
+  --warning-solid: #bc5215;
+  --success: #879a39;
+  --success-strong: #bec97e;
+  --success-soft: #252d09;
+  --success-line: #3d4c07;
+  --success-solid: #66800b;
+  --info: #4385be;
+  --info-strong: #92bfdb;
+  --info-soft: #12253b;
+  --info-line: #163b66;
+  --info-solid: #205ea6;
   /* Scrollbars, date pickers and other parts the browser draws. */
   color-scheme: dark;
 }

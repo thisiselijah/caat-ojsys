@@ -180,7 +180,7 @@ async function Submissions({
                     <td className="px-3 py-2 tabular-nums whitespace-nowrap">
                       {s.account}
                       {s.role === "ta" && <span className="ml-1 text-xs text-zinc-500">（助教）</span>}
-                      {s.role === null && <span className="ml-1 text-xs text-amber-700 dark:text-amber-300">（已退出）</span>}
+                      {s.role === null && <span className="ml-1 text-xs text-warning">（已退出）</span>}
                     </td>
                     <td className="px-3 py-2" title={p?.title}>
                       <span className="font-semibold">{p?.label ?? "?"}</span> {p?.title}

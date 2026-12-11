@@ -91,7 +91,7 @@ export function IdleLogout() {
           即將自動登出
         </h2>
         <p id="idle-text" className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
-          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-red-600 dark:text-red-400">{secondsLeft}</span>{" "}
+          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-danger">{secondsLeft}</span>{" "}
           秒後會自動登出。
         </p>
         <button

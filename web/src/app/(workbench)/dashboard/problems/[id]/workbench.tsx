@@ -81,9 +81,9 @@ function readiness({ cases, checks }: Data, dirty: boolean): Readiness {
 }
 
 const toneClass = {
-  ok: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
-  warn: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-  busy: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
+  ok: "bg-success-soft text-success-strong",
+  warn: "bg-warning-soft text-warning-strong",
+  busy: "bg-info-soft text-info-strong",
 };
 
 /** `teacher`: may delete it with everything that uses it (the server checks). */
@@ -194,7 +194,7 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
               {result.error}
             </Flash>
           ) : dirty ? (
-            <span className="text-amber-600 dark:text-amber-400">
+            <span className="text-warning">
               尚未儲存：{changed.map((key) => fieldLabels[key]).join("、")}
             </span>
           ) : result?.ok && result.checkError ? (

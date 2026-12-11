@@ -27,7 +27,7 @@ export function ActionButton({
 
   const main =
     tone === "danger"
-      ? "font-medium text-red-600 hover:underline disabled:opacity-60 dark:text-red-400"
+      ? "font-medium text-danger hover:underline disabled:opacity-60"
       : "font-medium text-zinc-900 underline-offset-4 hover:underline disabled:opacity-60 dark:text-zinc-100";
   const muted = "text-zinc-500 hover:underline dark:text-zinc-400";
 

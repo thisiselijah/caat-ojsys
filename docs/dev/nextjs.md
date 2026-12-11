@@ -474,3 +474,26 @@ export async function generateMetadata(props: PageProps<"/problems/[id]">) {
 ```
 
 **樣式**：Tailwind v4，直接寫 `className`。全域樣式與主題變數在 `src/app/globals.css`（v4 不需要 `tailwind.config.js`）。
+
+## 狀態色 {#status-colors}
+
+錯誤、警告、成功、進行中的顏色，只在 `src/app/globals.css` 定義一次：亮色在 `:root`、暗色在 `:root.dark`，色值取自 [Flexoki](https://stephango.com/flexoki)（MIT，偏暖、低飽和，配襯線字）。元件只寫語意名稱，**不要寫 `text-red-600 dark:text-red-400`**：暗色模式會自動切換。
+
+| 語意 | 色系 | 用途 |
+|---|---|---|
+| `danger` | red | 錯誤、WA、刪除 |
+| `warning` | orange | 需要注意、變慢、TLE／MLE／OLE |
+| `success` | green | 完成、AC |
+| `info` | blue | 進行中、Judge 中、說明標籤 |
+
+每個語意有五種用法：
+
+```tsx
+<p className="text-danger">錯誤訊息</p>                              // 頁面上的文字
+<span className="bg-warning-soft text-warning-strong">標籤</span>    // 淺底上的文字要用 -strong
+<div className="border border-success-line bg-success-soft text-success-strong">提示框</div>
+<span className="bg-info-solid" />                                    // 圓點、長條（上面不放字）
+<button className="bg-danger-button text-white hover:bg-danger-button-hover">刪除</button>
+```
+
+要換顏色，只改 `globals.css` 那兩段，並確認文字對比至少 4.5:1。圖表和進度條的顏色（`sky`）是資料色，不是狀態色，不在這裡；TUI 頁面用自己的終端機配色。

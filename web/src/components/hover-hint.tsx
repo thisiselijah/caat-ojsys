@@ -53,7 +53,7 @@ export function WarningIcon() {
   return (
     <span
       aria-hidden
-      className="inline-flex size-4 items-center justify-center rounded-full bg-amber-500 text-[11px] leading-none font-bold text-white dark:bg-amber-400 dark:text-zinc-900"
+      className="inline-flex size-4 items-center justify-center rounded-full bg-warning-solid text-[11px] leading-none font-bold text-zinc-900 dark:text-white"
     >
       !
     </span>

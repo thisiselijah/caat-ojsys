@@ -68,7 +68,7 @@ function SourceBadge({ overridden, envValue }: { overridden: boolean; envValue?:
     ? ["此頁設定", "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"]
     : envValue
       ? ["環境變數", "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"]
-      : ["未設定", "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"];
+      : ["未設定", "bg-warning-soft text-warning-strong"];
   return <span className={`rounded-full px-2 py-0.5 text-xs font-normal ${cls}`}>{text}</span>;
 }
 

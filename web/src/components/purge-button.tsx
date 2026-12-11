@@ -51,7 +51,7 @@ export function PurgeButton({
           setTyped("");
           dialog.current?.showModal();
         }}
-        className="text-sm font-medium text-red-600 hover:underline dark:text-red-400"
+        className="text-sm font-medium text-danger hover:underline"
       >
         {label}
       </button>
@@ -64,7 +64,7 @@ export function PurgeButton({
           <h2 id={heading} className="text-base font-semibold">
             {title}
           </h2>
-          <div className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          <div className="flex flex-col gap-2 rounded-md border border-danger-line bg-danger-soft p-3 text-danger-strong">
             <p className="font-medium">以下會永久刪除，無法復原：</p>
             <ul className="list-inside list-disc">
               {consequences.map((c) => (
@@ -103,7 +103,7 @@ export function PurgeButton({
             <button
               type="submit"
               disabled={!ready || pending}
-              className="rounded-md bg-red-600 px-3 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-40"
+              className="rounded-md bg-danger-button px-3 py-2 font-medium text-white hover:bg-danger-button-hover disabled:opacity-40"
             >
               {pending ? "刪除中…" : "永久刪除"}
             </button>

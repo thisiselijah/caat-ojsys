@@ -115,7 +115,7 @@ export function AssignmentFields({
                 "flex cursor-pointer items-start gap-2 rounded-md border p-3 " +
                 (kind === c.value
                   ? c.value === "exam"
-                    ? "border-amber-500 bg-amber-50 dark:border-amber-600 dark:bg-amber-950/40"
+                    ? "border-warning-solid bg-warning-soft"
                     : "border-zinc-900 bg-zinc-50 dark:border-zinc-300 dark:bg-zinc-900"
                   : "border-zinc-300 dark:border-zinc-700")
               }
@@ -140,7 +140,7 @@ export function AssignmentFields({
       </fieldset>
 
       {exam && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="rounded-md border border-warning-line bg-warning-soft p-3 text-sm text-warning-strong">
           <p className="font-medium">考試期間（開始到截止），這門課的學生：</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             <li>登入後只能看到這場考試；其他課程、題庫和以前的提交都打不開，題目還沒加好也一樣。</li>
@@ -250,7 +250,7 @@ export function AssignmentFields({
           </label>
         </div>
         {start && end && end <= start && !invalid("endsAt") && (
-          <p className="text-xs text-red-600 dark:text-red-400">截止時間要晚於開始時間。</p>
+          <p className="text-xs text-danger">截止時間要晚於開始時間。</p>
         )}
         {span !== null && (
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -262,12 +262,12 @@ export function AssignmentFields({
           </p>
         )}
         {exam && span !== null && span > DAY_MS && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
+          <p className="text-xs text-warning">
             這場考試會持續 {duration(span)}，這段期間學生都只能進這場考試。確定不是作業嗎？
           </p>
         )}
         {defaults && now !== null && end && end.getTime() <= now && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
+          <p className="text-xs text-warning">
             截止時間（{dateTimeFormat.format(end)}）已經過了，建立後學生不能提交。
           </p>
         )}

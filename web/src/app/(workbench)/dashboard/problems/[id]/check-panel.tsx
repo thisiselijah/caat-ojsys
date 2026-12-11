@@ -21,7 +21,7 @@ export function CheckPanel({ problemId, check }: { problemId: number; check: Che
   }
   if (!isFinal(check.verdict)) {
     return (
-      <p role="status" className="p-3 text-sm text-sky-600 dark:text-sky-400">
+      <p role="status" className="p-3 text-sm text-info">
         {check.verdict === "PENDING"
           ? "等待 Judge…（一直停在這裡時，請確認 judge worker 有在執行）"
           : "參考解 Judge 中…"}
@@ -60,12 +60,12 @@ function Finished({ problemId, check }: { problemId: number; check: Check }) {
   return (
     <div className="flex flex-col">
       {check.stale && (
-        <p className="bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+        <p className="bg-warning-soft px-3 py-2 text-xs text-warning-strong">
           這是修改之前的結果，請重新驗證。
         </p>
       )}
       {check.message && (
-        <pre role="alert" className="p-3 font-mono text-xs whitespace-pre-wrap break-all text-red-700 dark:text-red-400">
+        <pre role="alert" className="p-3 font-mono text-xs whitespace-pre-wrap break-all text-danger">
           {check.message}
         </pre>
       )}

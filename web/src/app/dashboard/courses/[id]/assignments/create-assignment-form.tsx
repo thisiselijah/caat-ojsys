@@ -79,7 +79,7 @@ export function CreateAssignmentForm({
             }
           />
           {confirm.question && (
-            <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <p role="alert" className="rounded-md border border-warning-line bg-warning-soft p-3 text-sm text-warning-strong">
               {confirm.question}確定要建立嗎？記得在開始前加好題目。
             </p>
           )}

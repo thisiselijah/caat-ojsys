@@ -127,7 +127,7 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
                   <tr key={r.position}>
                     <td className="px-4 py-2 tabular-nums">
                       {r.position}
-                      {r.isSample && <span className="ml-2 text-xs text-sky-600 dark:text-sky-400">範例</span>}
+                      {r.isSample && <span className="ml-2 text-xs text-info">範例</span>}
                     </td>
                     <td className="px-4 py-2">
                       <VerdictBadge verdict={r.verdict} />

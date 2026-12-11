@@ -29,8 +29,8 @@ export default function GradesPage(props: PageProps<"/dashboard/courses/[id]/ass
 const statusClass: Record<GradeStatus, string> = {
   ok: "text-zinc-600 dark:text-zinc-300",
   no_submission: "text-zinc-400",
-  judging: "text-sky-700 dark:text-sky-300",
-  left_course: "text-amber-700 dark:text-amber-300",
+  judging: "text-info",
+  left_course: "text-warning",
 };
 
 const percent = (x: number) => `${Math.round(x * 100)}%`;
@@ -58,7 +58,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
           {a.resultsReleasedAt ? (
             <>
               <p>
-                <span className="font-medium text-green-700 dark:text-green-400">已公布成績</span>
+                <span className="font-medium text-success">已公布成績</span>
                 <span className="text-zinc-500">（{dateTimeFormat.format(a.resultsReleasedAt)}），學生看得到自己的結果與分數。</span>
               </p>
               <ActionButton
@@ -95,7 +95,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
             <p className="max-w-prose text-sm text-zinc-500 dark:text-zinc-400">
               計分方式：<span className="font-medium text-zinc-700 dark:text-zinc-200">{scoringLabels[a.scoring].label}</span>（{scoringLabels[a.scoring].detail}）。{countedRuleLabels[grades.rule]}{a.kind === "exam" ? "（考試）" : "（作業）"}，編譯錯誤以 0 分計；系統錯誤和 Judge 中的提交不算。
               {pending > 0 && (
-                <span className="text-sky-700 dark:text-sky-300">還有 {pending} 筆 Judge 中，分數可能會變。</span>
+                <span className="text-info">還有 {pending} 筆 Judge 中，分數可能會變。</span>
               )}
             </p>
             <a
@@ -149,7 +149,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
                                   title={`${formatRef(b.ref)}：通過 ${b.passed}／${b.total} 筆測資`}
                                   className={
                                     "underline-offset-4 hover:underline " +
-                                    (p.score > 0 && b.points >= p.score ? "font-semibold text-green-700 dark:text-green-400" : "")
+                                    (p.score > 0 && b.points >= p.score ? "font-semibold text-success" : "")
                                   }
                                 >
                                   {formatPoints(b.points)}
@@ -191,7 +191,7 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
           </section>
 
           {withErrors.length > 0 && (
-            <section className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-800 dark:bg-amber-950/40">
+            <section className="flex flex-col gap-2 rounded-xl border border-warning-line bg-warning-soft p-4 text-sm">
               <h3 className="font-medium">需要人工確認：有系統錯誤（SE）的提交</h3>
               <p className="text-zinc-600 dark:text-zinc-300">
                 系統錯誤不是學生的問題，以 0 分計。確認 Judge 正常後，請通知學生重新提交。

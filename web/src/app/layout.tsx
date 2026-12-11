@@ -1,19 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { Geist, Geist_Mono } from "next/font/google";
 import { IdleLogoutGate } from "@/components/idle-logout-gate";
+import { chineseFont, codeFont, textFont } from "@/fonts";
 import { themeScript } from "@/lib/theme";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "CAAT OJ",
@@ -26,7 +16,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       // The script below sets the theme class before React runs.
       suppressHydrationWarning
       lang="zh-Hant-TW"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${textFont.variable} ${chineseFont.variable} ${codeFont.variable} h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />

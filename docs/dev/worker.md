@@ -1,6 +1,6 @@
 # 評測 worker（Rust）
 
-把學生的提交送進 [go-judge](https://github.com/criyle/go-judge) 沙箱編譯、執行，比對輸出後把結果寫回資料庫。
+把學生的提交送進 [go-judge](https://github.com/criyle/go-judge) sandbox 編譯、執行，比對輸出後把結果寫回資料庫。
 
 ```
 瀏覽器 ──提交──▶ Next.js ──INSERT submissions (PENDING)──▶ PostgreSQL
@@ -13,7 +13,7 @@
 
 - **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 取出最舊的 `PENDING`，
   所以可以同時開多個 worker／多台機器。新提交由資料庫 trigger 發 `NOTIFY submissions` 立即喚醒 worker，另有 5 秒輪詢作為保險。
-- **語言**（工具鏈裝在 `go-judge.Dockerfile` 的沙箱映像裡，以 `python:3.12-slim-trixie` 為基底）：
+- **語言**（工具鏈裝在 `go-judge.Dockerfile` 的 sandbox image 裡，以 `python:3.12-slim-trixie` 為基底）：
 
   | 語言 | 編譯／檢查 | 執行 |
   |---|---|---|
@@ -33,23 +33,33 @@
 | TLE / MLE / OLE | 超過時間／記憶體／輸出上限（輸出上限 = 正確答案 ×2 + 1 MB） |
 | RE | 執行錯誤（非 0 結束碼、segfault 等） |
 | CE | 編譯錯誤，編譯訊息存在 `submissions.message` |
-| SE | 系統錯誤（題目沒有測資、沙箱重試後仍失敗），不是學生的問題，不給分也不算 0 分 |
+| SE | 系統錯誤（題目沒有測資、sandbox 重試後仍失敗），不是學生的問題，不給分也不算 0 分 |
 
-沙箱的 `Internal Error`、`File Error` 一律不算學生的結果（不會變成 CE／RE）。
+sandbox 的 `Internal Error`、`File Error` 一律不算學生的結果（不會變成 CE／RE）。
 stderr 和編譯警告超量不影響判定；只有 **stdout** 超量才是 OLE。
 
 ## 容錯
 
 | 狀況 | 行為 |
 |---|---|
-| go-judge 停機、卡住、沙箱或 g++ 壞掉 | 不領取新提交；評到一半的放回佇列，**不計次數**，恢復後自動繼續 |
-| 沙箱正常，但這筆提交仍讓評測失敗 | 等 5 秒、20 秒各重試一次；第 3 次失敗判 SE |
-| 評測途中 go-judge 斷線（崩潰、被重啟） | 計一次（否則讓沙箱崩潰的提交會無限重試） |
+| go-judge 停機、卡住、sandbox 或 g++ 壞掉 | 不領取新提交；評到一半的放回佇列，**不計次數**，恢復後自動繼續 |
+| sandbox 正常，但這筆提交仍讓評測失敗 | 等 5 秒、20 秒各重試一次；第 3 次失敗判 SE |
+| 評測途中 go-judge 斷線（崩潰、被重新啟動） | 計一次（否則讓 sandbox 崩潰的提交會無限重試） |
 | worker 當掉 | 租約 60 秒到期後由其他 worker 接手，計一次 |
 | 評測很久 | 每 10 秒延長租約，不會被重複評測 |
 | 失去租約的 worker | 中止評測，也無法寫回結果（每次領取都有新的 `lease_token`） |
 | SIGTERM／Ctrl+C | 立即把提交放回佇列，不計次數 |
-| worker 內部 task 崩潰 | 整個 process 以錯誤結束，由 Docker 重啟 |
+| worker 內部 task 崩潰 | 整個 process 以錯誤結束，由 Docker 重新啟動 |
+| 資料庫停機、重新啟動、暫停 | 不領取新提交，log 只在斷線和恢復時各寫一次。評到一半的照常評完，結果和租約都留在 worker 手上，資料庫回來後 5 秒內寫回，**不計次數**（心跳持續到寫回為止） |
+| 讀題目或測資時資料庫斷線 | 放回佇列，**不計次數** |
+| 資料庫有回應，但結果存不進去 | 計一次（例如結果大到存不下）；只計一次 |
+| 資料庫停著時啟動 worker | 照常啟動、等資料庫回來，不會一直被 Docker 重新啟動 |
+| 資料庫停機期間 worker 被停掉 | 結果無法寫回，租約到期後重評，計一次（唯一會因為停機計次數的情況） |
+
+**租約什麼時候會被接手**：清理過期租約的 task 只在這個 process 最近一個租約時間（60 秒）內沒有任何查詢失敗時才動手，
+而且清理語句帶期限：資料庫暫停後才收到、晚了的語句什麼都不做。
+所以停機多久都不會把還在評測的提交搶走。`verification/lease.py` 用 Z3 證明這件事，
+`verification/writeback.py` 證明寫回的規則（見[測試](./testing#z3-檢查)）。
 
 SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生只會看到通用訊息。
 
@@ -66,7 +76,7 @@ SE 的原因只寫在 worker 的 log（`docker compose logs worker`），學生�
 
 每種語言的 Judge main 存在 `problem_languages`，worker 取提交語言的那一列；該語言的參考解在目前版本通過驗證，才算「已驗證」。
 
-C／C++ 的 Judge main **不會以檔案出現在編譯學生程式的沙箱裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `gcc -x c -`／`g++ -x c++ -`（go-judge 的 `pipeMapping`），
+C／C++ 的 Judge main **不會以檔案出現在編譯學生程式的 sandbox 裡**：另一個沙箱用 `cat` 把它經由 pipe 送進 `gcc -x c -`／`g++ -x c++ -`（go-judge 的 `pipeMapping`），
 所以學生程式在編譯時能讓編譯器讀的東西（`#include`、`__has_include`、`asm(".incbin")`、`/dev/stdin`）都找不到它。
 這次編譯不加 `-pipe`，讓持有 Judge main 的 cc1／cc1plus 在組譯器開始前就結束。編譯成功後，Judge main 的常數和學生程式在同一個執行檔裡，這部分擋不了。
 
@@ -75,8 +85,8 @@ Python 沒有編譯期可以擋：Judge main（main.py）執行時必須和 solu
 
 C／C++ 函式題編譯失敗時，編譯器的訊息會引用 Judge main，所以**不會原樣給學生**：先把學生的程式單獨編譯，
 
-- 單獨也失敗：CE，顯示那次的訊息（沙箱裡沒有 Judge main）。
-- 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式簽名、不要自己寫 main。
+- 單獨也失敗：CE，顯示那次的訊息（sandbox 裡沒有 Judge main）。
+- 單獨成功、題目目前這一版已驗證過：CE，提示不要改函式介面、不要自己寫 main。
 - 單獨成功、題目還沒驗證過：SE（可能是 Judge main 的錯），不扣分。
 
 > 題目頁的「測試」不經過 worker（`web/src/lib/sample-test.ts`，只比對範例、不看時間），但編譯參數與輸出比對要和這裡一致：
@@ -95,7 +105,7 @@ C／C++ 函式題編譯失敗時，編譯器的訊息會引用 Judge main，所�
 ## 執行
 
 ```bash
-# repo 根目錄：PostgreSQL、Mailpit、go-judge、worker（皆會自動重啟）
+# repo 根目錄：PostgreSQL、Mailpit、go-judge、worker（皆會自動重新啟動）
 docker compose up -d --build
 docker compose logs -f worker
 ```
@@ -114,7 +124,7 @@ cargo run
 | `DATABASE_URL` | （必填） | 與網站同一個資料庫；compose 中可用 `WORKER_DATABASE_URL` 覆蓋 |
 | `GO_JUDGE_URL` | `http://localhost:5050`（compose：`http://go-judge:5050`） | 後台「系統設定」的 go-judge 網址會覆蓋它 |
 | `WORKER_CONCURRENCY` | `2` | 同時評測幾份提交；所有 worker 合計不要超過 go-judge 主機的 CPU 數 |
-| `RUST_LOG` | `info` | 日誌等級 |
+| `RUST_LOG` | `info` | log 等級 |
 
 > 用 compose 跑 worker 時，後台的 go-judge 網址請留空或填 `http://go-judge:5050`。
 > 容器裡的 `localhost` 是 worker 自己，填了會讓所有提交停在等待評測。

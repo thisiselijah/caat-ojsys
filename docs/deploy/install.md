@@ -16,10 +16,28 @@ caat-ojsys/scripts/install.sh
 - 程式會從這個 clone 複製到 `/opt/caat-oj`，跑網站的 `oj` 不需要 repo 的權限。裝的是目前分支已經 commit 的版本。
 - 問完所有問題、看過摘要後才開始；中途失敗時修好再執行一次，已完成的步驟會跳過，已產生的設定與密碼會保留。
 - 可以選擇還原之前匯出的資料（重新安裝、搬家），這時不會建立新的教師帳號。
-- 憑證可以用 Let's Encrypt 申請、用現有的憑證檔，或先跳過 Nginx。
+- 一開始先選部署方式：**正式主機**（有網域，長期使用），或**電腦教室，一次性**（只用區網 IP，見[下面](#classroom)）。
+- 正式主機的憑證可以用 Let's Encrypt 申請、用現有的憑證檔，或先跳過 Nginx。
 - 有 `whiptail`（Ubuntu 內建）時是全螢幕的對話框，沒有時改用一般的文字提問（`--plain` 也一樣）。
 
-裝好後照[上線驗收](#上線驗收)檢查。想先在自己的電腦上試裝，見[在虛擬機測試部署](/dev/vm)。下面是工具做的每一步，要手動安裝、或想知道工具改了什麼時參考。
+裝好後照[快速檢查](#快速檢查)檢查。想先在自己的電腦上試裝，見[在虛擬機測試部署](/dev/vm)。下面是工具做的每一步，要手動安裝、或想知道工具改了什麼時參考。
+
+### 電腦教室，一次性部署 {#classroom}
+
+只在電腦教室用一次（例如考試當天才開的伺服器）、沒有網域時，「部署方式」選「電腦教室，一次性」：
+
+| | 正式主機 | 電腦教室，一次性 |
+|--|--|--|
+| 網址 | 網域 | 這台主機的區網 IP，例如 `https://192.168.1.10` |
+| 憑證 | Let's Encrypt 或現有的憑證檔 | 自動產生給這個 IP 的自簽憑證（一年有效） |
+| Nginx | 只接受用網域連線，用 IP 連會被拒絕 | 用 IP 連線；不送 HSTS |
+| 寄信 | 設定 SMTP | 不問，也不寄信 |
+
+- 學生的瀏覽器第一次連線會警告憑證不受信任，按「進階」再選繼續前往即可。有些學校電腦被設定成不能略過，事先找一台試。
+- 學生帳號用課程裡的「直接建立帳號並加入」建立，不寄驗證信（見[學生註冊](/guide/enrollment)）。
+- 安裝當下還是要能連外網（npm、Docker Hub、Google Fonts）；裝好後只需要電腦教室的區網。
+- 使用當天這個 IP 不能變：開始前用 `hostname -I` 確認一次，過程中不要重開機。主機是虛擬機時要用橋接網路，見[主機是 Windows 或 macOS](./vm-host)。
+- 用完後先用 `scripts/export.sh` 匯出成績與提交（[備份與還原](./operations#備份與還原)），再視需要用 `scripts/destroy.sh` 移除。
 
 ## 手動安裝
 
@@ -29,7 +47,7 @@ caat-ojsys/scripts/install.sh
 2. [設定](#設定)：`compose.prod.yaml`、`.env`、`web/.env.local`
 3. [啟動](#啟動)：systemd 服務、`scripts/deploy.sh`、第一個教師帳號
 4. [HTTPS 與 Nginx](#nginx)
-5. [上線驗收](#上線驗收)
+5. [快速檢查](#快速檢查)
 
 開始前先裝好[需要準備](./#需要準備)的軟體。**Node.js 要裝在系統路徑**（NodeSource 的 apt 套件，或官方檔案解壓到 `/usr/local`）：
 `oj` 用不到裝在管理員家目錄的 nvm，`sudo` 也只找 `/usr/bin`、`/usr/local/bin` 這類路徑。
@@ -124,7 +142,7 @@ sudo systemctl enable docker caat-oj    # 只設成開機啟動，網站由 depl
 ```
 
 用部署腳本完成第一次部署（之後每次更新也用它，見[日常維運](./operations)），再建立第一個教師帳號。
-要沿用之前匯出的資料（重新安裝、搬家）時改照[重新安裝後使用原本的資料](./operations#重新安裝後使用原本的資料)：先還原，再執行 `deploy.sh`。
+要沿用之前匯出的資料（重新安裝、搬家）時改照[升級與搬家](./migrate#重新安裝後使用原本的資料)：先還原，再執行 `deploy.sh`。
 
 ```bash
 cd /opt/caat-oj
@@ -155,7 +173,7 @@ sudo certbot certonly --webroot -w /var/www/html -d oj.example.edu.tw
 ### 設定檔
 
 ```nginx
-# 限流只算 POST（登入、提交、測試、各種表單）；瀏覽頁面和輪詢提交結果不受影響。
+# 流量限制只算 POST（登入、提交、測試、各種表單）；瀏覽頁面和輪詢提交結果不受影響。
 # map 和 limit_req_zone 要放在 server { } 外面（conf.d/、sites-enabled/ 裡的檔案本來就在 http { } 裡）。
 map $request_method $oj_post {
   POST    $binary_remote_addr;
@@ -249,7 +267,7 @@ sudo certbot renew --dry-run
   如果主機停用了 IPv6，reload 時 error log 會出現 `Address family not supported`，網站也不會套用新設定；
   這時把 `[::]` 開頭的 `listen` 全部刪掉。`nginx -t` 不會實際綁定連接埠，所以檢查不出這個問題。
 
-### 限流的門檻
+### 流量限制的門檻
 
 門檻是以「整間電腦教室共用一個對外 IP、70 人同時登入、同時在截止前提交」估的：
 
@@ -264,7 +282,7 @@ sudo certbot renew --dry-run
 如果學校在 Nginx 前面還有負載平衡器或反向代理，Nginx 看到的 `$remote_addr` 都會是那台代理的 IP，造成兩個問題：
 
 - 考場 IP 限制會變成全部放行或全部擋下。
-- 限流會把所有人當成同一個來源。
+- 流量限制會把所有人當成同一個來源。
 
 這時要讓 Nginx 從代理送來的標頭還原真實 IP（Debian、Ubuntu 的 nginx 已內建 realip 模組），加在上面 443 的 `server { }` 裡：
 
@@ -278,7 +296,7 @@ real_ip_recursive on;
 
 設定好後，到考試的作業設定按「使用我目前的網路」，畫面上應該顯示你電腦的 IP，而不是代理的。
 
-## 上線驗收
+## 快速檢查
 
 1. 用教師帳號登入，「系統監控」最上面顯示「可以 Judge」，Judge worker、go-judge、Judge queue 三張卡片都是綠的（頁面打得開，就表示資料庫正常）。
 2. 在「系統設定」寄一封測試信。**go-judge 網址留空**：網站和 worker 連 go-judge 的位址不同（`127.0.0.1:5050` 與 `go-judge:5050`），填了會同時覆蓋兩邊。

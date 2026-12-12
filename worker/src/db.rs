@@ -1,7 +1,8 @@
 //! Database access. The web app (web/, Drizzle migrations) owns the schema;
 //! this module only reads problems / test cases and writes judge results.
 
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use sqlx::PgPool;
@@ -72,15 +73,49 @@ pub struct Outcome {
     pub cases: Vec<CaseResult>,
 }
 
+/// When a query last failed or timed out, in this process (see `failed_within`).
+static LAST_FAILURE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Did any query fail within `window`? The reaper asks: while the database was
+/// failing, a live worker may have been unable to renew its lease.
+pub fn failed_within(window: Duration) -> bool {
+    let last = *LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner());
+    last.is_some_and(|t| t.elapsed() < window)
+}
+
+/// Every query goes through here: bounded in time, and a failure is remembered.
 async fn bounded<T>(
     limit: Duration,
     what: &'static str,
     query: impl Future<Output = sqlx::Result<T>>,
 ) -> Result<T> {
-    tokio::time::timeout(limit, query)
+    let result = tokio::time::timeout(limit, query)
         .await
-        .with_context(|| format!("{what}: timed out"))?
-        .context(what)
+        .with_context(|| format!("{what}: timed out"))
+        .and_then(|r| r.context(what));
+    if result.is_err() {
+        *LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+    result
+}
+
+/// A query to the database itself rather than to any data: tells an outage from
+/// a write that fails on its own.
+pub async fn reachable(pool: &PgPool) -> bool {
+    let query = sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(pool);
+    bounded(QUERY_TIMEOUT, "reaching the database", query)
+        .await
+        .is_ok()
+}
+
+/// The latest time the database may still act on a statement sent now, as epoch
+/// seconds, for statements guarded by `now() <= to_timestamp(…)`. The client stops
+/// waiting after `limit`; a statement that reaches the server later (the database
+/// was paused, say) must then do nothing: the worker has given up on it.
+fn deadline(limit: Duration) -> f64 {
+    (SystemTime::now() + limit)
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// Is there anything to claim? Asked before the sandbox health check, so an
@@ -109,12 +144,13 @@ pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
            SELECT id FROM submissions
            WHERE verdict = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= now())
            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
-         )
+         ) AND now() <= to_timestamp($2)
          RETURNING id, problem_id, language::text AS language, code, attempts,
                    check_revision IS NOT NULL AS is_check,
                    lease_token::text AS lease_token",
     )
     .bind(lease.as_secs_f64())
+    .bind(deadline(QUERY_TIMEOUT))
     .fetch_optional(pool);
     bounded(QUERY_TIMEOUT, "claiming a submission", query).await
 }
@@ -255,8 +291,10 @@ pub async fn requeue(pool: &PgPool, job: &Job, delay: Duration, refund: bool) ->
     Ok(done.rows_affected() > 0)
 }
 
-/// Deals with expired leases (the worker died or lost the database): back to
-/// the queue, or SE when that was the last attempt. Returns (re-queued, given up).
+/// Deals with expired leases (the worker died): back to the queue, or SE when
+/// that was the last attempt. Returns (re-queued, given up). Only call it when no
+/// query has failed for a lease (see main.rs, reaper()); a sweep that reaches the
+/// database later than the client waits does nothing.
 pub async fn reap_expired(pool: &PgPool, max_attempts: i16, message: &str) -> Result<(u64, u64)> {
     let give_up = sqlx::query_scalar::<_, i64>(
         "WITH dead AS (
@@ -266,6 +304,7 @@ pub async fn reap_expired(pool: &PgPool, max_attempts: i16, message: &str) -> Re
                lease_token = NULL, lease_expires_at = NULL
            WHERE verdict = 'JUDGING' AND attempts >= $1
              AND (lease_expires_at IS NULL OR lease_expires_at < now())
+             AND now() <= to_timestamp($3)
            RETURNING id
          ), cleared AS (
            DELETE FROM submission_results WHERE submission_id IN (SELECT id FROM dead)
@@ -274,6 +313,7 @@ pub async fn reap_expired(pool: &PgPool, max_attempts: i16, message: &str) -> Re
     )
     .bind(max_attempts)
     .bind(message)
+    .bind(deadline(QUERY_TIMEOUT))
     .fetch_one(pool);
     let given_up = bounded(QUERY_TIMEOUT, "giving up on expired leases", give_up).await?;
 
@@ -282,9 +322,11 @@ pub async fn reap_expired(pool: &PgPool, max_attempts: i16, message: &str) -> Re
          SET verdict = 'PENDING', judge_started_at = NULL, next_attempt_at = NULL,
              lease_token = NULL, lease_expires_at = NULL
          WHERE verdict = 'JUDGING' AND attempts < $1
-           AND (lease_expires_at IS NULL OR lease_expires_at < now())",
+           AND (lease_expires_at IS NULL OR lease_expires_at < now())
+           AND now() <= to_timestamp($2)",
     )
     .bind(max_attempts)
+    .bind(deadline(QUERY_TIMEOUT))
     .execute(pool);
     let retried = bounded(QUERY_TIMEOUT, "re-queueing expired leases", retry).await?;
     Ok((retried.rows_affected(), given_up as u64))

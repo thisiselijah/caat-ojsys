@@ -11,6 +11,11 @@
 //!   - Nothing is claimed while the sandbox is unhealthy, and an outage doesn't
 //!     use up attempts. A submission that keeps failing on a healthy sandbox
 //!     becomes SE after MAX_ATTEMPTS.
+//!   - The database may go away at any time. A verdict reached meanwhile is kept
+//!     (with its lease) until it can be written; it doesn't count as an attempt.
+//!     Expired leases are left alone for a lease after any query failed, since a
+//!     live worker may not have been able to renew. verification/lease.py proves
+//!     that no live lease is taken over.
 //!   - SIGTERM / Ctrl+C hands unfinished work back without counting an attempt.
 //!   - A task that dies takes the process down, so the supervisor restarts it.
 //!
@@ -33,7 +38,7 @@ use sqlx::postgres::{PgListener, PgPoolOptions};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::gojudge::GoJudge;
 
@@ -63,8 +68,15 @@ struct Worker {
 enum Ended {
     Judged(Option<db::Outcome>),
     Failed { error: anyhow::Error, base: String },
-    LeaseLost,
     Shutdown,
+}
+
+/// What to write back about a claimed submission.
+enum Report {
+    /// The verdict, or SE after the last attempt.
+    Finish(db::Outcome),
+    /// Back to the queue after `delay`. `refund`: the attempt doesn't count.
+    Requeue { delay: Duration, refund: bool },
 }
 
 #[tokio::main]
@@ -89,13 +101,14 @@ async fn main() -> Result<()> {
         .unwrap_or(2)
         .max(1);
 
-    let options = PgPoolOptions::new()
-        // Per slot: the work and its heartbeat. Plus LISTEN and the reaper.
-        .max_connections(concurrency as u32 * 2 + 2);
-    let pool = tokio::select! {
-        pool = options.connect(&database_url) => pool.context("connecting to PostgreSQL")?,
-        () = terminated(&mut sigterm, &mut sigint) => return Ok(()),
-    };
+    // Lazy: connections open when needed, so the worker starts (and waits) while
+    // the database is still down, instead of exiting and being restarted.
+    let pool = PgPoolOptions::new()
+        // Per slot: the work and its heartbeat (plus the probe after a failed
+        // write). Plus LISTEN and the reaper.
+        .max_connections(concurrency as u32 * 3 + 2)
+        .connect_lazy(&database_url)
+        .context("DATABASE_URL")?;
 
     let worker = Arc::new(Worker {
         pool,
@@ -149,10 +162,16 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 
 /// LISTEN submissions → wake idle judge loops.
 async fn listen(worker: Arc<Worker>) {
+    let mut lost = false;
     loop {
         let result: Result<()> = async {
             let mut listener = PgListener::connect_with(&worker.pool).await?;
             listener.listen("submissions").await?;
+            if std::mem::take(&mut lost) {
+                info!("LISTEN connection is back");
+                // Submissions may have come in meanwhile.
+                worker.wake.notify_waiters();
+            }
             loop {
                 listener.recv().await?;
                 worker.wake.notify_waiters();
@@ -160,24 +179,38 @@ async fn listen(worker: Arc<Worker>) {
         }
         .await;
         if let Err(e) = result {
-            warn!("LISTEN connection lost: {e:#}; reconnecting");
+            if lost {
+                debug!("LISTEN still unavailable: {e:#}");
+            } else {
+                warn!("LISTEN connection lost: {e:#}; reconnecting");
+                lost = true;
+            }
             tokio::time::sleep(RETRY_DELAY).await;
         }
     }
 }
 
+/// Expired leases → back to the queue, or SE. Not within a lease of any failed
+/// query: the database may have kept a live worker (this one) from renewing, and
+/// its heartbeat gets through within a lease of the database answering again.
 async fn reaper(worker: Arc<Worker>) {
     loop {
-        match db::reap_expired(&worker.pool, MAX_ATTEMPTS, GAVE_UP).await {
-            Ok((0, 0)) => {}
-            Ok((retried, given_up)) => warn!(retried, given_up, "handled expired leases"),
-            Err(e) => warn!("lease sweep failed: {e:#}"),
+        if db::failed_within(LEASE) {
+            debug!("lease sweep postponed: a query failed less than a lease ago");
+        } else {
+            match db::reap_expired(&worker.pool, MAX_ATTEMPTS, GAVE_UP).await {
+                Ok((0, 0)) => {}
+                Ok((retried, given_up)) => warn!(retried, given_up, "handled expired leases"),
+                Err(e) => warn!("lease sweep failed: {e:#}"),
+            }
         }
         tokio::time::sleep(REAP_INTERVAL).await;
     }
 }
 
 async fn run_loop(worker: Arc<Worker>, mut stop: watch::Receiver<bool>, slot: usize) {
+    // Said once when it starts and once when it ends, not every RETRY_DELAY.
+    let mut failing = false;
     while !*stop.borrow() {
         // Created before looking at the queue, so a NOTIFY in between isn't lost.
         let notified = worker.wake.notified();
@@ -191,6 +224,10 @@ async fn run_loop(worker: Arc<Worker>, mut stop: watch::Receiver<bool>, slot: us
             Ok(false) => Ok(None),
             Err(e) => Err(e),
         };
+        if failing && claimed.is_ok() {
+            info!(slot, "taking submissions again");
+            failing = false;
+        }
         match claimed {
             Ok(Some(job)) => handle(&worker, &job, &mut stop).await,
             Ok(None) => {
@@ -200,7 +237,12 @@ async fn run_loop(worker: Arc<Worker>, mut stop: watch::Receiver<bool>, slot: us
                 }
             }
             Err(e) => {
-                error!(slot, "not taking submissions: {e:#}");
+                if failing {
+                    debug!(slot, "still not taking submissions: {e:#}");
+                } else {
+                    error!(slot, "not taking submissions: {e:#}");
+                    failing = true;
+                }
                 tokio::select! {
                     () = tokio::time::sleep(RETRY_DELAY) => {}
                     () = stopped(&mut stop) => {}
@@ -224,50 +266,54 @@ async fn sandbox_ready(worker: &Worker) -> Result<bool> {
     Ok(true)
 }
 
-/// Judges one claimed submission and writes back how it ended.
+/// Judges one claimed submission and writes back how it ended. The heartbeat
+/// keeps the lease until that is written, through a database outage too.
 async fn handle(worker: &Worker, job: &db::Job, stop: &mut watch::Receiver<bool>) {
+    tokio::select! {
+        biased;
+        () = keep_lease(worker, job) => warn!(submission = job.id, "lease lost, abandoned"),
+        () = judge_and_report(worker, job, stop) => {}
+    }
+}
+
+async fn judge_and_report(worker: &Worker, job: &db::Job, stop: &mut watch::Receiver<bool>) {
     let started = std::time::Instant::now();
     let ended = tokio::select! {
         biased;
         () = stopped(stop) => Ended::Shutdown,
-        () = keep_lease(worker, job) => Ended::LeaseLost,
         ended = process(worker, job) => ended,
     };
 
-    let written = match ended {
-        Ended::LeaseLost => {
-            warn!(submission = job.id, "lease lost, abandoned");
-            return;
-        }
+    let report = match ended {
         Ended::Shutdown => {
             info!(submission = job.id, "handing back for shutdown");
-            db::requeue(&worker.pool, job, Duration::ZERO, true).await
+            Report::Requeue {
+                delay: Duration::ZERO,
+                refund: true,
+            }
         }
         Ended::Judged(None) => return, // problem deleted meanwhile (the submission went with it)
-        Ended::Judged(Some(outcome)) => match db::finish(&worker.pool, job, &outcome).await {
-            Ok(true) => {
-                info!(
-                    submission = job.id,
-                    verdict = outcome.verdict,
-                    score = outcome.score,
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    "judged"
-                );
-                Ok(true)
-            }
-            Ok(false) => Ok(false),
-            Err(e) => {
-                error!(submission = job.id, "saving the result failed: {e:#}");
-                retry_or_give_up(worker, job).await
-            }
-        },
+        Ended::Judged(Some(outcome)) => {
+            info!(
+                submission = job.id,
+                verdict = outcome.verdict,
+                score = outcome.score,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "judged"
+            );
+            Report::Finish(outcome)
+        }
         Ended::Failed { error, base } => {
-            // Blame the submission only if the sandbox works without it. The
+            // Blame the submission only if what failed works without it. The
             // exception: go-judge died during the run, which the submission may
             // have caused and would cause again after every restart.
-            let outage = !gojudge::dropped_mid_request(&error)
-                && !base.is_empty()
-                && worker.gj.check_health(&base).await.is_err();
+            let outage = if base.is_empty() {
+                // The database failed before the sandbox was reached.
+                !db::reachable(&worker.pool).await
+            } else {
+                !gojudge::dropped_mid_request(&error)
+                    && worker.gj.check_health(&base).await.is_err()
+            };
             warn!(
                 submission = job.id,
                 attempt = job.attempts,
@@ -275,19 +321,76 @@ async fn handle(worker: &Worker, job: &db::Job, stop: &mut watch::Receiver<bool>
                 "judging failed: {error:#}"
             );
             if outage {
-                db::requeue(&worker.pool, job, RETRY_DELAY, true).await
+                Report::Requeue {
+                    delay: RETRY_DELAY,
+                    refund: true,
+                }
             } else {
-                retry_or_give_up(worker, job).await
+                charge(job)
             }
         }
     };
-    match written {
-        Ok(true) => {}
-        Ok(false) => warn!(submission = job.id, "lease lost, nothing written"),
-        Err(e) => error!(
-            submission = job.id,
-            "cannot update, left to the lease timeout: {e:#}"
-        ),
+    write_back(worker, job, stop, report).await;
+}
+
+/// Writes `report`. While the database is unreachable it waits and tries again,
+/// keeping the verdict: an outage neither loses it nor counts against the
+/// submission. A write that fails while the database answers is the
+/// submission's problem (a result too big to store, say) and counts, once.
+async fn write_back(
+    worker: &Worker,
+    job: &db::Job,
+    stop: &mut watch::Receiver<bool>,
+    mut report: Report,
+) {
+    let mut charged = false;
+    let mut waited = false;
+    loop {
+        let written = match &report {
+            Report::Finish(outcome) => db::finish(&worker.pool, job, outcome).await,
+            Report::Requeue { delay, refund } => {
+                db::requeue(&worker.pool, job, *delay, *refund).await
+            }
+        };
+        let error = match written {
+            Ok(true) => {
+                if waited {
+                    info!(submission = job.id, "written back, the database is back");
+                }
+                return;
+            }
+            Ok(false) => return warn!(submission = job.id, "lease lost, nothing written"),
+            Err(e) => e,
+        };
+        if !db::reachable(&worker.pool).await {
+            if *stop.borrow() {
+                return error!(
+                    submission = job.id,
+                    "database unreachable at shutdown, left to the lease timeout: {error:#}"
+                );
+            }
+            if !waited {
+                warn!(
+                    submission = job.id,
+                    "database unreachable, holding the result until it is back: {error:#}"
+                );
+                waited = true;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(RETRY_DELAY) => {}
+                () = stopped(stop) => {}
+            }
+            continue;
+        }
+        if charged || !matches!(report, Report::Finish(_)) {
+            return error!(
+                submission = job.id,
+                "cannot update, left to the lease timeout: {error:#}"
+            );
+        }
+        error!(submission = job.id, "saving the result failed: {error:#}");
+        report = charge(job);
+        charged = true;
     }
 }
 
@@ -317,21 +420,26 @@ async fn keep_lease(worker: &Worker, job: &db::Job) {
         match db::renew(&worker.pool, job, LEASE).await {
             Ok(true) => {}
             Ok(false) => return,
-            // Keep going: the lease has slack, and writes are fenced by its token anyway.
+            // Keep going: the lease has slack, the reaper waits while queries fail,
+            // and writes are fenced by the token anyway.
             Err(e) => warn!(submission = job.id, "heartbeat failed: {e:#}"),
         }
     }
 }
 
-async fn retry_or_give_up(worker: &Worker, job: &db::Job) -> Result<bool> {
+/// The submission's own failure: the attempt counts, and the last one ends in SE.
+fn charge(job: &db::Job) -> Report {
     if job.attempts >= MAX_ATTEMPTS {
         error!(
             submission = job.id,
             "giving up after {} attempts", job.attempts
         );
-        db::finish(&worker.pool, job, &judge::system_error(GAVE_UP.into())).await
+        Report::Finish(judge::system_error(GAVE_UP.into()))
     } else {
-        db::requeue(&worker.pool, job, backoff(job.attempts), false).await
+        Report::Requeue {
+            delay: backoff(job.attempts),
+            refund: false,
+        }
     }
 }
 

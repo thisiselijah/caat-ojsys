@@ -41,15 +41,23 @@ def prove(name: str, claim: z3.BoolRef, timeout_ms: int = 60_000) -> bool:
     return False
 
 
-def counterexample(name: str, bad: z3.BoolRef, expect: bool = True):
-    """For the old behaviour: shows that `bad` can happen (the bug), with an example."""
+def counterexample(name: str, bad: z3.BoolRef, expect: bool = True, show=None):
+    """For the old behaviour: shows that `bad` can happen (the bug), with an example
+    (only the terms in `show`, if given: a list, or a dict of names to terms)."""
     global _failed
     s = z3.Solver()
     s.add(bad)
     r = s.check()
     if r == z3.sat and expect:
-        print(f"  reproduced  {name}\n              e.g. {s.model()}")
-        return s.model()
+        m = s.model()
+        if show is None:
+            print(f"  reproduced  {name}\n              e.g. {m}")
+        else:
+            print(f"  reproduced  {name}")
+            if show:
+                pairs = show.items() if isinstance(show, dict) else ((t, t) for t in show)
+                print("              e.g. " + ", ".join(f"{k} = {m.eval(t, model_completion=True)}" for k, t in pairs))
+        return m
     if r == z3.unsat and not expect:
         print(f"  impossible  {name}")
         return None

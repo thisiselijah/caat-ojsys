@@ -1,20 +1,21 @@
 // The judge worker against real PostgreSQL and real go-judge, including failures.
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
-import { buildWorker, sleep, startDatabase, startProxy, startWorker, tempDir, until } from "./harness.mjs";
+import { buildWorker, sleep, startDatabase, startDbProxy, startProxy, startWorker, tempDir, until } from "./harness.mjs";
 
 const B = "#include <bits/stdc++.h>\n";
 const ADD = `${B}int main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}\n`;
 const internalError = { status: 200, json: [{ status: "Internal Error", error: "injected" }] };
 const only = (kind, fault) => (r) => (r.kind === kind ? fault : undefined);
 
-let db, proxy, tmp, userId, problemId;
+let db, proxy, dbProxy, tmp, userId, problemId;
 let workers = [];
 
 before(async () => {
   buildWorker();
   db = await startDatabase();
   proxy = await startProxy();
+  dbProxy = await startDbProxy(db.url);
   tmp = tempDir();
   userId = (await db.one("insert into users (account, password, identity) values ('student', 'x', 'student') returning id")).id;
   problemId = await problem([["1 2\n", "3\n"], ["40 2\n", "42\n"]]);
@@ -22,12 +23,14 @@ before(async () => {
 
 after(async () => {
   await proxy?.down();
+  await dbProxy?.down();
   await db?.close();
   tmp?.remove();
 });
 
 beforeEach(async () => {
   await proxy.reset();
+  dbProxy.heal();
   await db.rows("delete from submissions");
 });
 
@@ -37,8 +40,8 @@ afterEach(async () => {
   await Promise.all(running.map((w) => w.stop()));
 });
 
-async function worker(concurrency = 2) {
-  const w = startWorker({ databaseUrl: db.url, goJudgeUrl: proxy.url, concurrency, cwd: tmp.dir });
+async function worker(concurrency = 2, { databaseUrl = db.url } = {}) {
+  const w = startWorker({ databaseUrl, goJudgeUrl: proxy.url, concurrency, cwd: tmp.dir });
   workers.push(w);
   await w.ready();
   return w;
@@ -274,6 +277,50 @@ describe("leases", () => {
     await db.rows("update submissions set verdict = 'JUDGING', judge_started_at = now() where id = $1", [id]);
     await worker();
     assert.equal((await judged(id)).verdict, "AC");
+  });
+});
+
+describe("database outages", () => {
+  // The worker reaches the database through dbProxy; the test itself goes direct.
+  const viaProxy = { databaseUrl: undefined };
+  before(() => (viaProxy.databaseUrl = dbProxy.url));
+
+  test("a verdict reached while the database is down is written when it is back, uncounted", async () => {
+    proxy.fault = only("case", { delay: 3000 });
+    const w = await worker(1, viaProxy);
+    const id = await submit();
+    await judging(id);
+    dbProxy.cut();
+    await until("judged, held", () => w.log.includes("holding the result until it is back"), 20_000);
+    assert.equal((await get(id)).verdict, "JUDGING");
+    dbProxy.heal();
+    assert.equal((await judged(id, 20_000)).verdict, "AC");
+    assert.ok(w.log.includes("written back, the database is back"));
+    assert.equal(proxy.count("compile"), 1, "judged once");
+  });
+
+  test("paused for longer than the lease: nothing is taken over or judged twice", async () => {
+    proxy.fault = only("case", { delay: 3000 });
+    const w = await worker(1, viaProxy);
+    const id = await submit();
+    await judging(id);
+    dbProxy.hang();
+    await sleep(75_000); // the lease (60 s) ran out meanwhile
+    dbProxy.heal();
+    assert.equal((await judged(id, 30_000)).verdict, "AC");
+    assert.equal(proxy.count("compile"), 1, "judged once");
+    assert.ok(!w.log.includes("handled expired leases"), w.log);
+  });
+
+  test("started while the database is down, it waits and then judges", async () => {
+    dbProxy.cut();
+    const w = await worker(1, viaProxy);
+    const id = await submit();
+    await until("noticed", () => w.log.includes("not taking submissions"));
+    assert.equal(w.child.exitCode, null, "still running");
+    dbProxy.heal();
+    assert.equal((await judged(id, 20_000)).verdict, "AC");
+    assert.ok(w.log.includes("taking submissions again"));
   });
 });
 

@@ -4,6 +4,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -55,7 +56,7 @@ export async function freePort() {
 }
 
 /** A migrated, empty database in its own container. */
-/** `upTo`: only the migrations up to that number; `migrateAll()` applies the rest. */
+/** `upTo`: only the migrations up to that index (0 is the baseline); `migrateAll()` applies the rest. */
 export async function startDatabase({ upTo } = {}) {
   const docker = (...args) => execFileSync("docker", args).toString().trim();
   const id = docker(
@@ -167,6 +168,60 @@ export async function startProxy() {
   };
   proxy.count = (kind) => proxy.seen.filter((r) => r.kind === kind).length;
   await proxy.up();
+  return proxy;
+}
+
+/**
+ * PostgreSQL behind a TCP proxy that can fail: `cut()` drops every connection and
+ * refuses new ones (the database stopped); `hang()` holds all traffic, in both
+ * directions, without closing anything (the database paused); `heal()` lets it
+ * through again, the held traffic first.
+ */
+export async function startDbProxy(databaseUrl) {
+  const target = new URL(databaseUrl);
+  const port = await freePort();
+  const url = new URL(databaseUrl);
+  url.port = String(port);
+  const pairs = new Set();
+  const proxy = { url: url.toString(), state: "up" };
+
+  const server = net.createServer((client) => {
+    if (proxy.state === "down") return client.destroy();
+    const upstream = net.connect(Number(target.port), target.hostname);
+    const pair = { client, upstream, held: [] };
+    pairs.add(pair);
+    const close = () => {
+      client.destroy();
+      upstream.destroy();
+      pairs.delete(pair);
+    };
+    for (const [from, to] of [[client, upstream], [upstream, client]]) {
+      from.on("data", (data) => (proxy.state === "hang" ? pair.held.push([to, data]) : to.write(data)));
+      from.on("error", close);
+      from.on("close", close);
+    }
+  });
+  proxy.cut = () => {
+    proxy.state = "down";
+    for (const pair of pairs) {
+      pair.client.destroy();
+      pair.upstream.destroy();
+    }
+    pairs.clear();
+  };
+  proxy.hang = () => {
+    proxy.state = "hang";
+  };
+  proxy.heal = () => {
+    proxy.state = "up";
+    for (const pair of pairs) for (const [to, data] of pair.held.splice(0)) to.write(data);
+  };
+  proxy.down = () =>
+    new Promise((resolve) => {
+      proxy.cut();
+      server.close(() => resolve());
+    });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   return proxy;
 }
 

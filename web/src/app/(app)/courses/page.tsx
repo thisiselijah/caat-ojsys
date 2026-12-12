@@ -6,6 +6,8 @@ import { getCurrentUser, isTeacher } from "@/lib/auth";
 import { dateTimeFormat } from "@/lib/assignments";
 import { getListedCourses } from "@/lib/student";
 import { roleLabels, semesterLabels } from "@/app/dashboard/courses/constants";
+import { getVisibleAnnouncements } from "@/lib/announcements";
+import { AnnouncementBoard } from "../announcement-board";
 import { KindBadge, StatusBadge } from "../assignment-badges";
 import { Narrow } from "../narrow";
 import { enforceExamLock } from "@/lib/exam";
@@ -23,8 +25,8 @@ export default function OverviewPage() {
 }
 
 /**
- * What's due, what's coming and the courses: where students land after logging
- * in, and 課程 in the TUI menu. Teachers get this for every course.
+ * The announcements, what's due, what's coming and the courses: where students land
+ * after logging in, and 課程 in the TUI menu. Teachers get this for every course.
  */
 async function Overview() {
   const user = await getCurrentUser();
@@ -33,7 +35,7 @@ async function Overview() {
   await enforceExamLock(user.id, "elsewhere");
 
   const teacher = isTeacher(user);
-  const courses = await getListedCourses(user);
+  const [courses, announcements] = await Promise.all([getListedCourses(user), getVisibleAnnouncements()]);
   const all = courses.flatMap((c) => c.assignments.map((a) => ({ ...a, courseName: c.nameZh })));
   const open = all.filter((a) => a.status === "open").sort((a, b) => +a.endsAt - +b.endsAt);
   const upcoming = all.filter((a) => a.status === "upcoming").sort((a, b) => +a.startsAt - +b.startsAt);
@@ -41,6 +43,8 @@ async function Overview() {
   return (
     <div className="flex flex-col gap-8">
       <h1 className="text-2xl font-semibold tracking-tight">總覽</h1>
+
+      <AnnouncementBoard list={announcements} />
 
       <Section title="進行中" empty="目前沒有進行中的作業或考試。">
         {open.map((a) => (

@@ -222,7 +222,7 @@ export async function getMonitor() {
   ]);
 
   const inQueue = queue.waiting + queue.judging + queue.retrying;
-  let health: Health = { state: "ok", text: "正常", detail: "沒有積壓" };
+  let health: Health = { state: "ok", text: "正常", detail: "目前沒有提交在排隊" };
   const stopped = worker.state === "down" || sandbox.state === "down";
   if (stopped) {
     // An empty queue isn't fine when nothing could judge what comes next.
@@ -239,7 +239,7 @@ export async function getMonitor() {
       state: "down",
       text: "沒有在處理",
       detail: "有提交在等，但沒有任何一筆在 Judge",
-      fix: [{ say: "在主機上重啟 worker", run: `${COMPOSE} && sudo docker compose restart worker` }],
+      fix: [{ say: "在主機上重新啟動 worker", run: `${COMPOSE} && sudo docker compose restart worker` }],
     };
   } else if (queue.oldestWait > CONGESTED_AFTER_SECONDS) {
     health = { state: "warn", text: "壅塞", detail: "有提交等了超過 2 分鐘，會變慢但仍在前進" };

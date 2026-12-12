@@ -1,2 +1,0 @@
-CREATE INDEX "submission_results_testcase_idx" ON "submission_results" USING btree ("testcase_id");--> statement-breakpoint
-CREATE INDEX "submissions_kept_idx" ON "submissions" USING btree ("assignment_id","user_id") WHERE "submissions"."check_revision" IS NULL AND NOT "submissions"."practice";

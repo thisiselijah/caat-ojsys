@@ -8,6 +8,7 @@ const allTabs = [
   { segment: "accounts", label: "帳號管理", teacherOnly: true },
   { segment: "courses", label: "課程管理", teacherOnly: false },
   { segment: "problems", label: "題目管理", teacherOnly: false },
+  { segment: "announcements", label: "系統公告", teacherOnly: true },
   { segment: "monitor", label: "系統監控", teacherOnly: true },
   { segment: "settings", label: "系統設定", teacherOnly: true },
 ] as const;

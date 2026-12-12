@@ -10,6 +10,8 @@ const STALE_AFTER_MS = 15_000;
 const clock = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Taipei" });
 
 /**
+ * `serverNow` null: the page could not reach the database, and has no figures.
+ *
  * Reloads the monitor while someone is looking at it, and says when it last got through.
  * A refresh that fails (the site down, the network gone) changes nothing on the page, so
  * the figures would look current: past STALE_AFTER_MS without a new `serverNow`, it warns.
@@ -20,7 +22,7 @@ const clock = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle:
  * the middle of an exam. So it asks for a small static file first, and refreshes only
  * when that gets through.
  */
-export function MonitorRefresh({ serverNow }: { serverNow: number }) {
+export function MonitorRefresh({ serverNow }: { serverNow: number | null }) {
   const router = useRouter();
   const arrived = useRef(0);
   const [stale, setStale] = useState(false);
@@ -58,6 +60,8 @@ export function MonitorRefresh({ serverNow }: { serverNow: number }) {
     };
   }, [router]);
 
+  // The database is down (page.tsx DatabaseDown): no figures, just keep trying.
+  if (serverNow === null) return <p className="text-xs text-zinc-500">每 5 秒重試</p>;
   return stale ? (
     <p role="alert" className="text-xs font-medium tabular-nums text-danger">
       資料停在 {clock.format(new Date(serverNow))}，可能已過時：連不上網站，請檢查網路或網站是否還在執行

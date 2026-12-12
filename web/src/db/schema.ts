@@ -166,6 +166,27 @@ export const languageEnum = pgEnum("language", ["c", "cpp", "python", "java"]);
 // function(s); a hidden driver (problem_languages) calls them.
 export const problemModeEnum = pgEnum("problem_mode", ["program", "function"]);
 
+// Site-wide notices from the teachers: on the home menu and the 總覽 page while
+// starts_at <= now() < ends_at (no ends_at: until deleted), pinned ones first.
+export const announcements = pgTable(
+  "announcements",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    title: text("title").notNull(),
+    // Markdown, as problem statements.
+    body: text("body").notNull().default(""),
+    pinned: boolean("pinned").notNull().default(false),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    check("announcements_period_check", sql`${t.endsAt} IS NULL OR ${t.endsAt} > ${t.startsAt}`),
+    index("announcements_starts_at_idx").on(t.startsAt),
+  ],
+);
+
 export const problems = pgTable(
   "problems",
   {
@@ -176,7 +197,7 @@ export const problems = pgTable(
     timeLimitMs: integer("time_limit_ms").notNull().default(1000),
     memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
     mode: problemModeEnum("mode").notNull().default("program"),
-    // Bumped by triggers (migration 0016) whenever something that affects judging
+    // Bumped by triggers (drizzle/0000_baseline.sql) whenever something that affects judging
     // changes, test cases included. A check is valid only for the revision it ran on.
     judgeRevision: integer("judge_revision").notNull().default(1),
     // Whole programs: the staff-only reference answer (never sent to students). Both
@@ -201,7 +222,7 @@ export const problems = pgTable(
  * The languages a function problem can be solved in, each with its own code:
  * what students start from, the hidden driver (a main that includes the solution:
  * solution.c, solution.cpp, or `from solution import` in Python) and the staff's
- * reference. Every language must pass a check of its own (migration 0025).
+ * reference. Every language must pass a check of its own.
  */
 export const problemLanguages = pgTable(
   "problem_languages",
@@ -239,6 +260,9 @@ export const testcases = pgTable(
     // NULL = no answer yet (to be filled from a check): not used for judging students.
     output: text("output"),
     isSample: boolean("is_sample").notNull().default(false),
+    // Not used yet.
+    groupName: text("group_name"),
+    name: text("name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("testcases_problem_idx").on(t.problemId, t.position)],
@@ -337,7 +361,7 @@ export const verdictEnum = pgEnum("verdict", [
 /**
  * Code submitted for a problem. The table doubles as the judge queue: the
  * Rust worker (worker/) claims PENDING rows with FOR UPDATE SKIP LOCKED and is
- * woken by NOTIFY on the "submissions" channel (trigger in migration 0013).
+ * woken by NOTIFY on the "submissions" channel (trigger in drizzle/0000_baseline.sql).
  */
 export const submissions = pgTable(
   "submissions",
@@ -345,7 +369,7 @@ export const submissions = pgTable(
     id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
     // What people see and what URLs use, instead of the id (which tells how many
     // submissions there are, and in what order): 8 random characters from
-    // src/lib/submission-ref.ts's alphabet, made by the database (migration 0019).
+    // src/lib/submission-ref.ts's alphabet, made by the database (gen_submission_ref in drizzle/0000_baseline.sql).
     ref: text("ref")
       .notNull()
       .unique()
@@ -410,6 +434,31 @@ export const submissions = pgTable(
   ],
 );
 
+/**
+ * The answer given to each press of 提交, by the key the browser made for it. The
+ * browser sends a press again until it gets an answer (the database or the network
+ * may be down), and every request with the key gets the same answer: the
+ * submission made for it, or why it was refused. The row is inserted first, in the
+ * same transaction as the submission, so a second request for the key waits for
+ * the first and then finds its answer (verification/Outage.tla: one row per press,
+ * and a refusal shown stays true). Kept a day.
+ */
+export const submitKeys = pgTable(
+  "submit_keys",
+  {
+    key: uuid("key").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Accepted: the submission (gone with it: a press sent again would then be decided anew). */
+    submissionId: integer("submission_id").references(() => submissions.id, { onDelete: "cascade" }),
+    /** Refused: what the student was told. */
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("submit_keys_created_at_idx").on(t.createdAt)],
+);
+
 /** Per-test-case outcome of a submission. Outputs are stored only for checks. */
 export const submissionResults = pgTable(
   "submission_results",
@@ -440,6 +489,7 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Identity = (typeof identityEnum.enumValues)[number];
 export type ScoringMode = (typeof scoringModeEnum.enumValues)[number];
+export type Announcement = typeof announcements.$inferSelect;
 export type Course = typeof courses.$inferSelect;
 export type NewCourse = typeof courses.$inferInsert;
 export type CourseMember = typeof courseMembers.$inferSelect;

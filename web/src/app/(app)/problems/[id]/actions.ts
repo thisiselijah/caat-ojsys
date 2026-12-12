@@ -1,9 +1,9 @@
 "use server";
 
-import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { and, count, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { db, type Tx } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
-import { problems, submissions } from "@/db/schema";
+import { problems, submissions, submitKeys } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { isLanguageId, languageNames, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { problemLanguageListSql } from "@/lib/problem-languages";
@@ -14,12 +14,25 @@ import { allowedHere, examLock } from "@/lib/exam";
 /** `ref`: the new submission's public reference (no id: it tells how many there are). */
 export type SubmitResult = { ok: true; ref: string } | { ok: false; error: string };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** How long an answer is kept for its key; the browser gives up on a press sooner (src/lib/pending-submissions.ts). */
+const KEY_KEPT = "1 day";
+
+type NewSubmission = typeof submissions.$inferInsert;
+
 /**
  * Queues a submission for judging (the judge worker picks it up via NOTIFY).
  * Called from the editor with plain values, so every field is re-validated.
  * `assignmentId` null = practice, staff only (teachers, and TAs of any course).
+ *
+ * `key`: made by the browser for one press of 提交, which sends it again until it
+ * gets an answer (src/components/pending-submissions.tsx). Every request with the
+ * key gets the first answer given: the same submission, or the same refusal. So a
+ * press makes one submission at most, however often it is sent, and a refusal the
+ * student saw stays true (verification/Outage.tla, design "fixed").
  */
 export async function submitSolution(input: {
+  key: unknown;
   problemId: unknown;
   assignmentId: unknown;
   language: unknown;
@@ -27,7 +40,66 @@ export async function submitSolution(input: {
 }): Promise<SubmitResult> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "請先登入" };
+  if (typeof input.key !== "string" || !UUID.test(input.key)) return { ok: false, error: "參數錯誤" };
+  const key = input.key.toLowerCase();
 
+  // Sent before (its answer lost on the way, or another tab sending it too): that answer.
+  const earlier = await answerFor(db, key, user.id);
+  if (earlier) return earlier;
+
+  const decided = await decide(user, input);
+  const answer = await record(key, user.id, decided);
+  await db.delete(submitKeys).where(lt(submitKeys.createdAt, sql`now() - ${KEY_KEPT}::interval`)).catch(() => {});
+  return answer;
+}
+
+/** What was answered for `key`, if anything (committed). */
+async function answerFor(conn: Tx | typeof db, key: string, userId: number): Promise<SubmitResult | null> {
+  const [row] = await conn
+    .select({ userId: submitKeys.userId, error: submitKeys.error, ref: submissions.ref })
+    .from(submitKeys)
+    .leftJoin(submissions, eq(submissions.id, submitKeys.submissionId))
+    .where(eq(submitKeys.key, key));
+  if (!row) return null;
+  if (row.userId !== userId) return { ok: false, error: "參數錯誤" };
+  if (row.ref) return { ok: true, ref: row.ref };
+  return { ok: false, error: row.error ?? "參數錯誤" };
+}
+
+/**
+ * Records the answer for `key` and, if accepted, the submission, in one transaction.
+ * The key's row goes in first: a second request for the key blocks on it until this
+ * one commits (then it finds the answer) or rolls back (then it decides itself).
+ */
+async function record(key: string, userId: number, decided: SubmitResult | NewSubmission): Promise<SubmitResult> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [mine] = await tx
+        .insert(submitKeys)
+        .values({ key, userId })
+        .onConflictDoNothing()
+        .returning({ key: submitKeys.key });
+      if (!mine) return (await answerFor(tx, key, userId)) ?? { ok: false, error: "參數錯誤" };
+      if ("ok" in decided) {
+        if (!decided.ok) await tx.update(submitKeys).set({ error: decided.error }).where(eq(submitKeys.key, key));
+        return decided;
+      }
+      const [created] = await tx.insert(submissions).values(decided).returning({ id: submissions.id, ref: submissions.ref });
+      await tx.update(submitKeys).set({ submissionId: created.id }).where(eq(submitKeys.key, key));
+      return { ok: true, ref: created.ref };
+    });
+  } catch (err) {
+    // Nothing was recorded; a request sent again meets the same missing row.
+    if (isForeignKeyViolation(err)) return { ok: false, error: "題目或作業不存在" };
+    throw err;
+  }
+}
+
+/** The checks: a refusal, or the submission to make. */
+async function decide(
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,
+  input: { problemId: unknown; assignmentId: unknown; language: unknown; code: unknown },
+): Promise<SubmitResult | NewSubmission> {
   const { problemId, assignmentId, language, code } = input;
   if (!Number.isInteger(problemId) || (problemId as number) <= 0) return { ok: false, error: "參數錯誤" };
   if (assignmentId !== null && !Number.isInteger(assignmentId)) return { ok: false, error: "參數錯誤" };
@@ -97,21 +169,12 @@ export async function submitSolution(input: {
     );
   if (queued >= MAX_QUEUED_PER_USER) return { ok: false, error: "還有提交在等待 Judge，請稍候" };
 
-  try {
-    const [created] = await db
-      .insert(submissions)
-      .values({
-        userId: user.id,
-        problemId: problemId as number,
-        assignmentId: assignmentId as number | null,
-        practice: assignmentId === null,
-        language,
-        code: source,
-      })
-      .returning({ ref: submissions.ref });
-    return { ok: true, ref: created.ref };
-  } catch (err) {
-    if (isForeignKeyViolation(err)) return { ok: false, error: "題目或作業不存在" };
-    throw err;
-  }
+  return {
+    userId: user.id,
+    problemId: problemId as number,
+    assignmentId: assignmentId as number | null,
+    practice: assignmentId === null,
+    language,
+    code: source,
+  };
 }

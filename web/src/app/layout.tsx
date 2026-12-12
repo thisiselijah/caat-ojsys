@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { IdleLogoutGate } from "@/components/idle-logout-gate";
+import { PendingSubmissions } from "@/components/pending-submissions";
 import { chineseFont, codeFont, textFont } from "@/fonts";
 import { themeScript } from "@/lib/theme";
 import "./globals.css";
@@ -27,6 +28,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Suspense fallback={null}>
           <IdleLogoutGate />
         </Suspense>
+        {/* Sends presses of 提交 the server hasn't answered yet, from any page. */}
+        <PendingSubmissions />
       </body>
     </html>
   );

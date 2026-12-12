@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { unlessDatabaseDown } from "@/db/errors";
 import { getCurrentUser, isStaff, isTeacher } from "@/lib/auth";
 import { DashboardTabs, TabsView } from "./tabs";
 
@@ -33,7 +34,8 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
 }
 
 async function Tabs() {
-  const user = await getCurrentUser();
+  // Without the database: no tabs, but the page (the monitor says the database is down) stays.
+  const user = await unlessDatabaseDown(getCurrentUser, null);
   const access = user && isStaff(user) ? (isTeacher(user) ? "teacher" : "ta") : null;
   return <DashboardTabs access={access} />;
 }

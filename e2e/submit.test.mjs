@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { WEB, buildWorker, freePort, onExit, startDatabase, startProxy, startWorker, tempDir, until, webRequire } from "./harness.mjs";
 
@@ -80,7 +80,7 @@ after(async () => {
 });
 
 async function submit(who, overrides = {}) {
-  const args = { problemId: pid, language: "cpp", assignmentId: open, code: AC, ...overrides };
+  const args = { key: randomUUID(), problemId: pid, language: "cpp", assignmentId: open, code: AC, ...overrides };
   const res = await fetch(`${base}/problems/${pid}`, {
     method: "POST",
     body: await encodeReply([args]),
@@ -323,5 +323,56 @@ describe("function problems on the web", () => {
     assert.deepEqual((await db.rows("select language from problem_languages where problem_id = $1", [fn])).map((r) => r.language), ["cpp"]);
     await skipCooldown();
     assert.deepEqual(await submit(students, { problemId: fn, language: "python", code: "x = 1" }), { ok: false, error: "這題只能用 C++17" });
+  });
+});
+
+describe("a press sent more than once (verification/Outage.tla)", () => {
+  const rows = (key) => db.rows("select s.ref from submit_keys k join submissions s on s.id = k.submission_id where k.key = $1", [key]);
+  after(() => skipCooldown()); // the tests below start from no recent submission
+
+  test("the same key again: the same submission, not a second one", async () => {
+    await skipCooldown();
+    const key = randomUUID();
+    const first = await submit(students, { key });
+    assert.equal(first.ok, true, JSON.stringify(first));
+    // Within the cooldown, and still the first answer rather than "提交太頻繁".
+    assert.deepEqual(await submit(students, { key }), first);
+    assert.equal((await rows(key)).length, 1);
+    await judged(first.ref);
+  });
+
+  test("sent from two tabs at once: one submission, both told the same", async () => {
+    await skipCooldown();
+    const key = randomUUID();
+    const [a, b] = await Promise.all([submit(students, { key }), submit(students, { key })]);
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.deepEqual(b, a);
+    assert.equal((await db.rows("select id from submissions where ref = $1", [a.ref])).length, 1);
+    await judged(a.ref);
+  });
+
+  test("a refusal stays: sent again after things changed, still refused, still nothing stored", async () => {
+    await skipCooldown();
+    const key = randomUUID();
+    const before = (await db.rows("select id from submissions")).length;
+    assert.deepEqual(await submit(students, { key, assignmentId: ended }), { ok: false, error: "作業已截止" });
+    await db.rows("update assignments set ends_at = now() + interval '1 day' where id = $1", [ended]);
+    try {
+      assert.deepEqual(await submit(students, { key, assignmentId: ended }), { ok: false, error: "作業已截止" });
+      assert.equal((await db.rows("select id from submissions")).length, before);
+    } finally {
+      await db.rows("update assignments set ends_at = now() - interval '1 day' where id = $1", [ended]);
+    }
+  });
+
+  test("someone else's key, or none, is refused", async () => {
+    await skipCooldown();
+    const key = randomUUID();
+    const mine = await submit(students, { key });
+    assert.equal(mine.ok, true);
+    assert.deepEqual(await submit(other, { key }), { ok: false, error: "參數錯誤" });
+    assert.deepEqual(await submit(students, { key: undefined }), { ok: false, error: "參數錯誤" });
+    assert.deepEqual(await submit(students, { key: "not-a-uuid" }), { ok: false, error: "參數錯誤" });
+    await judged(mine.ref);
   });
 });

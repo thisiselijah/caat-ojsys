@@ -260,24 +260,20 @@ describe("the database connection", () => {
   });
 });
 
-test("migration 0019 gives existing submissions distinct refs, and new ones get theirs from the database", async () => {
-  const old = await startDatabase({ upTo: 18 });
+test("the database gives every submission its own ref", async () => {
+  const fresh = await startDatabase();
   try {
-    const one = async (sql, params) => (await old.one(`${sql} returning id`, params)).id;
+    const one = async (sql, params) => (await fresh.one(`${sql} returning id`, params)).id;
     const u = await one("insert into users (account, password) values ('old', 'x')");
     const p = await one("insert into problems (title) values ('old')");
-    await old.rows("insert into submissions (user_id, problem_id, language, code, practice) select $1, $2, 'cpp', 'x', true from generate_series(1, 200)", [u, p]);
-    await old.migrateAll();
+    await fresh.rows("insert into submissions (user_id, problem_id, language, code, practice) select $1, $2, 'cpp', 'x', true from generate_series(1, 200)", [u, p]);
 
-    const refs = (await old.rows("select ref from submissions")).map((r) => r.ref);
+    const refs = (await fresh.rows("select ref from submissions")).map((r) => r.ref);
     assert.equal(refs.length, 200);
     assert.equal(new Set(refs).size, 200);
     for (const ref of refs) assert.match(ref, /^[2-9A-HJKMNP-TV-Z]{8}$/);
-
-    const added = await old.one("insert into submissions (user_id, problem_id, language, code, practice) values ($1, $2, 'cpp', 'x', true) returning ref", [u, p]);
-    assert.match(added.ref, /^[2-9A-HJKMNP-TV-Z]{8}$/);
-    await assert.rejects(old.rows("update submissions set ref = $1 where ref <> $1", [added.ref]), /submissions_ref_unique/);
+    await assert.rejects(fresh.rows("update submissions set ref = $1 where ref <> $1", [refs[0]]), /submissions_ref_unique/);
   } finally {
-    await old.close();
+    await fresh.close();
   }
 });

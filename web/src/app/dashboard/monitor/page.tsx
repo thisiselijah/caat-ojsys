@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
+import { isDatabaseUnavailable } from "@/db/errors";
 import { requireTeacher } from "@/lib/auth";
+import { getSession } from "@/lib/session";
 import { verdictInfo } from "@/lib/verdicts";
 import { getMonitor, type HealthState, type Monitor, TIMELINE_MINUTES } from "./data";
 import { MonitorRefresh } from "./monitor-refresh";
@@ -34,9 +36,17 @@ function duration(seconds: number | null): string {
 }
 
 async function MonitorView() {
-  await requireTeacher();
-  const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams } =
-    await getMonitor();
+  let monitor: Monitor;
+  try {
+    await requireTeacher();
+    monitor = await getMonitor();
+  } catch (err) {
+    // The database is down: say so here, the page that is open when it matters, and
+    // keep refreshing. Who is looking can't be checked now; this shows nothing but that.
+    if (isDatabaseUnavailable(err) && (await getSession())) return <DatabaseDown />;
+    throw err;
+  }
+  const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams } = monitor;
 
   return (
     <div className="flex flex-col gap-6">
@@ -157,6 +167,34 @@ async function MonitorView() {
 type Run = Pick<Monitor["active"][number], "ref" | "problemId" | "assignmentId" | "isCheck">;
 
 const kindOf = (run: Run) => (run.isCheck ? "驗證" : run.assignmentId ? "提交" : "練習");
+
+function DatabaseDown() {
+  return (
+    <div className="flex flex-col gap-6" data-database="down">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="font-medium">系統監控</h2>
+        <MonitorRefresh serverNow={null} />
+      </div>
+      <p role="alert" data-overall="down" className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 font-medium ${stateStyles.down.banner}`}>
+        <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${stateStyles.down.dot}`} />
+        目前無法 Judge：資料庫無法連線
+      </p>
+      <StatusCard
+        title="資料庫"
+        health={{
+          state: "down",
+          text: "無法連線",
+          detail:
+            "網站的其他頁面也無法載入，會在資料庫恢復後自己回來。已送出的提交和成績都在資料庫裡，不會遺失；學生這段時間按的提交存在學生的電腦上，恢復後會自動送出。評到一半的提交，結果會在恢復後寫回。",
+          fix: [
+            { say: "在主機上確認資料庫有在執行，沒有的話啟動它：", run: "cd /opt/caat-oj && sudo docker compose up -d db" },
+            { say: "還是不行，看資料庫的 log：", run: "cd /opt/caat-oj && sudo docker compose logs --tail 50 db" },
+          ],
+        }}
+      />
+    </div>
+  );
+}
 
 function RunLink({ run }: { run: Run }) {
   // A check only shows in its problem's workbench.

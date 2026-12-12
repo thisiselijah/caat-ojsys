@@ -60,7 +60,7 @@ export async function requestJoin(
   const email = studentEmail(account, (await getSettings()).student_email_domain);
   const sent = {
     status: "success" as const,
-    message: `驗證信已寄到 ${email}，請在 ${INVITE_TTL_HOURS} 小時內點擊信中連結。`,
+    message: `驗證信已寄到 ${email}，請在 ${INVITE_TTL_HOURS} 小時內點選信中的連結。`,
   };
 
   // Rate limit: at most one email per student per course per minute.
@@ -90,7 +90,7 @@ export async function requestJoin(
         `如果這不是你本人的操作，請忽略這封信。`,
       html:
         `<p>你好，</p><p>有人以學號 <b>${account}</b> 申請加入 CAAT OJ 課程「${escapeHtml(course.nameZh)}」。` +
-        `請在 ${INVITE_TTL_HOURS} 小時內點擊下方按鈕完成驗證：</p>` +
+        `請在 ${INVITE_TTL_HOURS} 小時內按下方按鈕完成驗證：</p>` +
         `<p><a href="${link}" style="display:inline-block;padding:8px 16px;background:#18181b;color:#fff;border-radius:6px;text-decoration:none">完成驗證</a></p>` +
         `<p style="color:#71717a;font-size:12px">或複製連結：${link}<br>如果這不是你本人的操作，請忽略這封信。</p>`,
     });

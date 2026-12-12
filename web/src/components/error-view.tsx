@@ -1,23 +1,74 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
+
+/**
+ * Retried by itself: when the server was only away for a while (the database
+ * restarting, say), the page comes back without anyone pressing a button.
+ * 5 s, then twice as long each time, at most 30 s. Counted outside the component,
+ * as a failed retry may mount the view anew; a minute without one starts over.
+ */
+const auto = { count: 0, last: 0 };
+const AUTO_FIRST_S = 5;
+const AUTO_MAX_S = 30;
+
+function autoDelay() {
+  if (Date.now() - auto.last > 60_000) auto.count = 0;
+  return Math.min(AUTO_FIRST_S * 2 ** auto.count, AUTO_MAX_S);
+}
 
 /**
  * What a page that failed shows instead of Next's English default: what happened,
- * a retry, and the error's id for the staff (it matches the server's log).
+ * a retry (also automatic), and the error's id for the staff (it matches the server's log).
  */
 export function ErrorView({ error, retry }: { error: unknown; retry: () => void }) {
   const [retrying, startRetry] = useTransition();
+  const [left, setLeft] = useState<number | null>(null);
+  // Whether the database is what's missing (src/app/api/health): then say so.
+  const [databaseDown, setDatabaseDown] = useState(false);
   useEffect(() => console.error(error), [error]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/health", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((h: { database?: string }) => !cancelled && setDatabaseDown(h.database === "down"))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [error, retrying]);
+
+  // Counts down while the tab is in view, then retries; again after a retry that failed.
+  useEffect(() => {
+    if (retrying) return;
+    let remaining = autoDelay();
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      remaining -= 1;
+      if (remaining > 0) return setLeft(remaining);
+      clearInterval(timer);
+      auto.count += 1;
+      auto.last = Date.now();
+      setLeft(null);
+      startRetry(retry);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [error, retry, retrying]);
   const digest = error instanceof Error && "digest" in error && typeof error.digest === "string" ? error.digest : null;
 
   return (
     <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-16 text-center">
       <h2 className="text-lg font-semibold">這一頁沒有載入成功</h2>
-      <p className="text-sm text-zinc-500 dark:text-zinc-400">
-        可能是網路不穩，或伺服器暫時出了問題。程式碼草稿存在這台電腦上，重新整理不會遺失。
-      </p>
+      {databaseDown ? (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          系統的資料庫暫時無法連線，恢復後這一頁會自己回來。已送出的提交不會遺失；這段時間按的提交存在這台電腦上，恢復後會自動送出。
+        </p>
+      ) : (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          可能是網路不穩，或伺服器暫時出了問題。程式碼草稿存在這台電腦上，重新整理不會遺失。
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap justify-center gap-2">
         <button
           type="button"
@@ -38,6 +89,9 @@ export function ErrorView({ error, retry }: { error: unknown; retry: () => void 
           回首頁
         </Link>
       </div>
+      <p className="text-xs text-zinc-400" aria-live="polite">
+        {retrying ? "重試中…" : left === null ? "稍後會自動重試" : `${left} 秒後自動重試`}
+      </p>
       {digest && <p className="mt-4 font-mono text-xs text-zinc-400">錯誤代碼 {digest}（回報問題時請附上）</p>}
     </div>
   );

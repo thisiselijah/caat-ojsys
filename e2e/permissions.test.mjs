@@ -123,6 +123,7 @@ async function world() {
   await db.rows("insert into submission_results (submission_id, position, testcase_id, verdict, time_ms, memory_kb, actual_output) values ($1, 2, $2, null, 1, 1, 'ACTUAL_SECRET')", [w.check, w.unanswered]);
   await db.rows("insert into course_invitations (course_id, account) values ($1, $2)", [w.a, `INV${n}`]);
   await db.rows("insert into course_invitations (course_id, account, role) values ($1, $2, 'ta')", [w.a, `INVTA${n}`]);
+  w.announcement = await id("insert into announcements (title) values ($1)", [`公告${n}`]);
   return w;
 }
 
@@ -135,6 +136,7 @@ const assignmentForm = async (w) => {
   return form({ kind: a.kind, title: "改名", description: "", startsAt: taipei(a.starts_at), endsAt: taipei(a.ends_at), version: a.updated_at.toISOString() });
 };
 const caseVersion = async (w) => (await db.one("select md5(input) || coalesce(md5(output), '-') v from testcases where id = $1", [w.answered])).v;
+const announcementForm = (title) => form({ title, body: "", startsAt: "", endsAt: "" });
 const csv = () => form({ file: new File(["學號\nC12345678\n"], "list.csv", { type: "text/csv" }) });
 
 // `who` may call it; `reads`: allowed calls don't change data but return this.
@@ -150,6 +152,9 @@ const ACTIONS = {
   createListedAccounts: { who: "teacher", url: (w) => `${A(w)}/members`, args: (w) => [w.a] },
   saveSettings: { who: "teacher", url: () => "/dashboard/settings", args: () => [undefined, form({ student_email_domain: "school.test" })] },
   sendTestMail: { who: "teacher", url: () => "/dashboard/settings", args: () => [undefined, form({ to: "x@example.test" })], reads: /寄送失敗/ },
+  createAnnouncement: { who: "teacher", url: () => "/dashboard/announcements", args: () => [undefined, announcementForm("新公告")] },
+  updateAnnouncement: { who: "teacher", url: (w) => `/dashboard/announcements/${w.announcement}`, args: (w) => [w.announcement, undefined, announcementForm("改公告")] },
+  deleteAnnouncement: { who: "teacher", url: () => "/dashboard/announcements", args: (w) => [w.announcement] },
 
   // The course's teachers and TAs
   createAssignment: { who: "course", url: (w) => `${A(w)}/assignments`, args: (w) => [w.a, undefined, form({ kind: "homework", title: "新作業", description: "", startsAt: "2030-01-01T10:00", endsAt: "2030-01-02T10:00" })] },
@@ -434,7 +439,7 @@ describe("pages", () => {
 
 describe("submitting", () => {
   const submit = async (who, w, assignmentId, problemId = w.p) =>
-    (await act(who, `/problems/${problemId}`, "submitSolution", [{ problemId, assignmentId, language: "cpp", code: "int main(){}" }])).value;
+    (await act(who, `/problems/${problemId}`, "submitSolution", [{ key: crypto.randomUUID(), problemId, assignmentId, language: "cpp", code: "int main(){}" }])).value;
 
   test("members submit to their course, TAs included; nobody else", async () => {
     const w = await world();
@@ -477,39 +482,12 @@ describe("submitting", () => {
   });
 });
 
-test("migration 0018 carries the old global TAs over", async () => {
-  const old = await startDatabase({ upTo: 17 });
+test("there is no global TA identity, and new accounts start unverified", async () => {
+  const fresh = await startDatabase();
   try {
-    const add = async (account, identity) => (await old.one("insert into users (account, password, identity) values ($1, 'x', $2) returning id", [account, identity])).id;
-    const t = await add("teacher", "teacher");
-    const ta = await add("ta", "ta");
-    const registered = await add("S1111", "student");
-    const made = await add("S2222", "student");
-    const invitedTa = await add("S3333", "student");
-    const course = (await old.one("insert into courses (name_zh, name_en, year, semester) values ('c', 'c', 115, 1) returning id")).id;
-    await old.rows("insert into course_members (course_id, user_id, role) values ($1, $2, 'student'), ($1, $3, 'ta')", [course, registered, invitedTa]);
-    const problem = (await old.one("insert into problems (title) values ('p') returning id")).id;
-    const sub = async (who, check = null) =>
-      (await old.one("insert into submissions (user_id, problem_id, language, code, check_revision) values ($1, $2, 'cpp', 'x', $3) returning id", [who, problem, check])).id;
-    const practised = await sub(ta);
-    const checked = await sub(ta, 1);
-    const orphan = await sub(registered);
-    await old.rows("insert into password_resets (token_hash, user_id, emailed, expires_at) values ('mail', $1, true, now() + interval '1 hour')", [ta]);
-
-    await old.migrateAll();
-
-    const users = Object.fromEntries((await old.rows("select id, identity, email_verified e from users")).map((u) => [u.id, [u.identity, u.e]]));
-    assert.deepEqual(
-      [users[t][0], users[ta], users[registered], users[made], users[invitedTa]],
-      ["teacher", ["student", false], ["student", true], ["student", false], ["student", true]],
-    );
-    const practice = Object.fromEntries((await old.rows("select id, practice from submissions")).map((s) => [s.id, s.practice]));
-    assert.deepEqual([practice[practised], practice[checked], practice[orphan]], [true, false, false]);
-    assert.equal((await old.rows("select 1 from password_resets")).length, 0);
-    assert.equal((await old.rows("select 1 from course_members")).length, 2, "nobody is appointed by the migration");
-    await assert.rejects(old.rows("update users set identity = 'ta'"), /invalid input value/);
-    assert.equal((await old.one("insert into users (account, password) values ('S4444', 'x') returning email_verified e")).e, false);
+    await assert.rejects(fresh.rows("insert into users (account, password, identity) values ('x', 'x', 'ta')"), /invalid input value/);
+    assert.equal((await fresh.one("insert into users (account, password) values ('S4444', 'x') returning email_verified e")).e, false);
   } finally {
-    await old.close();
+    await fresh.close();
   }
 });

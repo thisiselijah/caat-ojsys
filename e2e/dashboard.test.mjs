@@ -157,7 +157,7 @@ async function act(cookie, url, name, args) {
   let value = line ? JSON.parse(line.slice(2)) : undefined;
   if (value === "$undefined") value = undefined;
   const cookies = Object.fromEntries(res.headers.getSetCookie().map((c) => c.split(";")[0].split(/=(.*)/s).slice(0, 2)));
-  return { value, cookies, location };
+  return { value, cookies, location, text };
 }
 
 const page = async (cookie, url) =>
@@ -1161,5 +1161,119 @@ describe("the problem bank", () => {
     const html = await page(teacher.cookie, "/dashboard/problems/new");
     assert.match(html, /插入範本/);
     assert.match(html, />預覽</);
+  });
+});
+
+describe("announcements", () => {
+  const URL = "/dashboard/announcements";
+  const send = (cookie, fields, name = "createAnnouncement", bound = []) =>
+    act(cookie, URL, name, [...bound, undefined, form({ title: "", body: "", startsAt: "", endsAt: "", ...fields })]);
+  // Each test starts from none: the board shows every announcement.
+  const clear = () => db.rows("delete from announcements");
+
+  test("only teachers publish, edit and delete them", async () => {
+    await clear();
+    const student = await user("student");
+    for (const who of [ta, student]) {
+      assert.equal((await send(who.cookie, { title: "NOT_MINE" })).location, "/");
+      assert.doesNotMatch(await page(who.cookie, URL), /發布公告/);
+    }
+    assert.equal(await n("announcements"), 0);
+    // The tab: teachers only.
+    assert.match(await page(teacher.cookie, "/dashboard/courses"), />系統公告</);
+    assert.doesNotMatch(await page(ta.cookie, "/dashboard/courses"), />系統公告</);
+
+    const made = (await send(teacher.cookie, { title: " FIRST_NOTICE ", body: "line\n\n", pinned: "on" })).value;
+    assert.equal(made.status, "success");
+    const row = await db.one("select * from announcements where id = $1", [made.id]);
+    assert.deepEqual([row.title, row.body, row.pinned, row.ends_at, row.created_by], ["FIRST_NOTICE", "line", true, null, teacher.id]);
+    assert.ok(Math.abs(row.starts_at - Date.now()) < 60_000, "starts now when left empty");
+
+    // Edited from its own page, back to the list once saved.
+    assert.match(await page(teacher.cookie, `${URL}/${made.id}`), /value="FIRST_NOTICE"/);
+    assert.equal((await send(ta.cookie, { title: "TA_EDIT" }, "updateAnnouncement", [made.id])).location, "/");
+    const saved = await send(teacher.cookie, { title: "EDITED", startsAt: "2030-01-01T09:00", endsAt: "2030-01-02T09:00" }, "updateAnnouncement", [made.id]);
+    assert.equal(saved.location, URL);
+    const edited = await db.one("select * from announcements where id = $1", [made.id]);
+    assert.deepEqual([edited.title, edited.pinned, edited.starts_at.toISOString(), edited.ends_at.toISOString()], ["EDITED", false, "2030-01-01T01:00:00.000Z", "2030-01-02T01:00:00.000Z"]);
+    const list = await page(teacher.cookie, URL);
+    assert.match(list, /尚未開始/);
+    assert.match(list, /EDITED/);
+
+    assert.equal((await act(ta.cookie, URL, "deleteAnnouncement", [made.id])).location, "/");
+    assert.equal(await n("announcements"), 1);
+    assert.equal((await act(teacher.cookie, URL, "deleteAnnouncement", [made.id])).value, undefined);
+    assert.equal(await n("announcements"), 0);
+    assert.match(await page(teacher.cookie, `${URL}/${made.id}`), /找不到這則公告/);
+    assert.equal((await send(teacher.cookie, { title: "GONE" }, "updateAnnouncement", [made.id])).value.message, "這則公告已被刪除");
+  });
+
+  test("refused: no title, a bad time, ending before it starts; what was typed comes back", async () => {
+    await clear();
+    const cases = [
+      [{ title: "  " }, /標題/],
+      [{ title: "t", startsAt: "2030-02-30T10:00" }, /開始時間格式/],
+      [{ title: "t", endsAt: "tomorrow" }, /結束時間格式/],
+      [{ title: "t", startsAt: "2030-01-02T10:00", endsAt: "2030-01-02T10:00" }, /晚於開始/],
+    ];
+    for (const [fields, message] of cases) {
+      const { value } = await send(teacher.cookie, { body: "kept", ...fields });
+      assert.equal(value.status, "error", JSON.stringify(fields).slice(0, 80));
+      assert.match(value.message, message);
+      assert.equal(value.startsAt, fields.startsAt ?? "");
+    }
+    // Too long: the answer carries the text back, too long for one line of it.
+    assert.match((await send(teacher.cookie, { title: "t", body: "x".repeat(20_001) })).text, /內容最多 20,000 字/);
+    assert.equal(await n("announcements"), 0);
+  });
+
+  test("on the home menu and 總覽 while they show: pinned first, then the newest; Markdown, never HTML", async () => {
+    await clear();
+    const student = await user("student");
+    const at = (fields) =>
+      id(
+        `insert into announcements (title, body, pinned, starts_at, ends_at) values ($1, $2, $3, now() + $4::interval, now() + $5::interval)`,
+        [fields.title, fields.body ?? "", fields.pinned ?? false, fields.from, fields.to ?? null],
+      );
+    const older = await at({ title: "OLDER_ONE", from: "-2 hours" });
+    const newer = await at({ title: "NEWER_ONE", body: "**bold** and $x^2$\n\n<script>alert(1)</script>", from: "-1 hour" });
+    const pinned = await at({ title: "PINNED_ONE", pinned: true, from: "-3 days", to: "1 day" });
+    await at({ title: "LATER_ONE", from: "1 hour" });
+    await at({ title: "ENDED_ONE", from: "-2 days", to: "-1 minute" });
+
+    const board = await page(student.cookie, "/courses");
+    const order = ["PINNED_ONE", "NEWER_ONE", "OLDER_ONE"].map((t) => board.indexOf(t));
+    assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `order ${order}`);
+    assert.doesNotMatch(board, /LATER_ONE|ENDED_ONE/);
+    assert.match(board, new RegExp(`id="announcement-${newer}"`));
+    assert.match(board, /<strong>bold<\/strong>/);
+    assert.match(board, /class="katex/);
+    assert.doesNotMatch(board, /<script>alert/);
+
+    const menu = await page(student.cookie, "/");
+    for (const a of [pinned, newer, older]) assert.match(menu, new RegExp(`href="/courses#announcement-${a}"`));
+    assert.match(menu, /\[置頂\] <\/span>PINNED_ONE/);
+    assert.doesNotMatch(menu, /LATER_ONE|ENDED_ONE|還有/);
+    // Three titles fit the window; the rest are a link away.
+    await at({ title: "FOURTH_ONE", from: "-1 minute" });
+    const more = await page(student.cookie, "/");
+    assert.match(more, /還有 1 則/);
+    assert.doesNotMatch(more, /OLDER_ONE/);
+    // Teachers see them too; nobody signed out does.
+    assert.match(await page(teacher.cookie, "/"), /PINNED_ONE/);
+    assert.doesNotMatch(await page(null, "/"), /PINNED_ONE/);
+
+    await clear();
+    assert.doesNotMatch(await page(student.cookie, "/courses"), /aria-labelledby="announcements"/);
+    assert.doesNotMatch(await page(student.cookie, "/"), /tui-announcements/);
+  });
+});
+
+describe("the account list", () => {
+  test("has a search box, and every account is in the page to search", async () => {
+    const a = await user("student");
+    const html = await page(teacher.cookie, "/dashboard/accounts");
+    assert.match(html, /type="search"[^>]*aria-label="搜尋帳號"/);
+    assert.ok(html.includes(`>${a.account}`));
   });
 });

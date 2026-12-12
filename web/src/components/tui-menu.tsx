@@ -51,9 +51,10 @@ export function TuiMenu({ items }: { items: TuiMenuItem[] }) {
         e.preventDefault();
         move(Number(e.key) - 1);
         refs.current[Number(e.key) - 1]?.click();
-      } else if (e.key === "Enter" && !refs.current.includes(target as HTMLAnchorElement)) {
+      } else if (e.key === "Enter" && !target?.closest("a[href], button")) {
         // Focus is elsewhere (e.g. after clicking the background): act on the highlighted item.
-        // When an item has focus, the browser's own Enter handling activates it.
+        // When an item or another link (an announcement) has focus, the browser's own Enter
+        // handling activates it.
         e.preventDefault();
         refs.current[selected]?.click();
       }

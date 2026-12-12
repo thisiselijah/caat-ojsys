@@ -40,6 +40,9 @@ services:
     restart: unless-stopped
     privileged: true
     shm_size: 512m
+    environment:
+      # Programs run at once (submissions and 測試 together). Empty: CPUs − 1, see go-judge.Dockerfile.
+      JUDGE_PARALLELISM: ${JUDGE_PARALLELISM:-}
     ports:
       - "127.0.0.1:${GO_JUDGE_PORT:-5050}:5050"
 

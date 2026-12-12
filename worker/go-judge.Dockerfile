@@ -19,4 +19,12 @@ EXPOSE 5050
 # Cached files (compiled programs) expire after 3 h, so a worker that dies
 # mid-judge can't leak them. The longest legitimate judge is about 50 min
 # (100 test cases × 31 s wall clock), plus waiting in go-judge's queue.
-ENTRYPOINT ["/opt/go-judge", "-http-addr=0.0.0.0:5050", "-file-timeout=3h"]
+#
+# -parallelism: programs run at once, for the worker's submissions and the site's 測試
+# alike; the rest wait in go-judge's queue. JUDGE_PARALLELISM, or else one less than
+# the CPUs (the site and the database need one), at most one per GB of memory beyond
+# the first (a compile may take 1 GB), at least 1. Never 0: go-judge then runs nothing.
+ENTRYPOINT ["/bin/sh", "-c", "\
+  cpus=$(nproc); mem=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo); \
+  n=$((cpus - 1)); [ $n -le $((mem - 1)) ] || n=$((mem - 1)); [ $n -ge 1 ] || n=1; \
+  exec /opt/go-judge -http-addr=0.0.0.0:5050 -file-timeout=3h -parallelism=${JUDGE_PARALLELISM:-$n}"]

@@ -24,11 +24,13 @@ const COMPOSE = "cd /opt/caat-oj";
 
 /**
  * A worker doesn't register anywhere, but each process holds one connection whose
- * last statement stays `LISTEN "submissions"` (worker/src/main.rs, listen()).
+ * last statement stays `LISTEN "submissions"` (worker/src/main.rs, listen()). When
+ * sqlx reconnects it by itself (after the database restarts), it sends the same with
+ * a semicolon: `LISTEN "submissions";`.
  */
 async function workerHealth(): Promise<Health> {
   const { rows } = await db.execute<{ listeners: number; hidden: number }>(sql`
-    SELECT count(*) FILTER (WHERE query = 'LISTEN "submissions"')::int AS listeners,
+    SELECT count(*) FILTER (WHERE query IN ('LISTEN "submissions"', 'LISTEN "submissions";'))::int AS listeners,
            count(*) FILTER (WHERE query = '<insufficient privilege>')::int AS hidden
     FROM pg_stat_activity WHERE datname = current_database()`);
   const { listeners, hidden } = rows[0];

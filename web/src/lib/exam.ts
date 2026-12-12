@@ -1,10 +1,10 @@
 import "server-only";
 import { BlockList, isIP } from "node:net";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { clientIp } from "@/lib/client-ip";
 import { assignmentProblems, assignments, courseMembers, courses } from "@/db/schema";
 
 // Exam mode. While an exam of one of their courses is open (starts_at <= now <
@@ -91,16 +91,6 @@ export async function enforceExamLock(userId: number, place: ExamPlace): Promise
 }
 
 // ── Allowed IPs ───────────────────────────────────────────────────────────────
-
-/**
- * The client's IP. Only Nginx's X-Real-IP is trusted: it overwrites whatever the
- * client sent (proxy_set_header X-Real-IP $remote_addr), and the web app listens
- * on 127.0.0.1 only, so nothing else reaches it. Without a proxy there is none.
- */
-async function clientIp(): Promise<string | null> {
-  const ip = (await headers()).get("x-real-ip")?.trim() ?? "";
-  return isIP(ip) ? ip : null;
-}
 
 /** The rules of an exam: an IP or a CIDR range per line, blank lines and #-comments ignored. */
 export function parseIpRules(text: string): { list: BlockList | null; errors: string[] } {

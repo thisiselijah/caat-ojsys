@@ -4,7 +4,9 @@ import { redirect } from "next/navigation";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignments, revokedSessions, users, type Identity } from "@/db/schema";
+import { clientIp } from "@/lib/client-ip";
 import { openExamsFor } from "@/lib/exam";
+import { noteClient } from "@/lib/shared-networks";
 import { getSession } from "@/lib/session";
 
 // Who may do what:
@@ -59,6 +61,8 @@ export const getCurrentUser = cache(async () => {
   // else since this session began, so this one is out (src/lib/exam.ts).
   if (session.sid !== activeSession && (await openExamsFor(user.id)).length > 0) return null;
 
+  const ip = await clientIp();
+  if (ip) noteClient(ip, user.id);
   return user;
 });
 

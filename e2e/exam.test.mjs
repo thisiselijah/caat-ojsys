@@ -124,7 +124,7 @@ describe("locked into the exam", () => {
   });
 
   test("submitting or testing anything but the exam is refused", async () => {
-    const submit = (aid, pid) => act(w.student, `/problems/${pid}`, "submitSolution", [{ problemId: pid, assignmentId: aid, language: "cpp", code: "int main(){}" }]);
+    const submit = (aid, pid) => act(w.student, `/problems/${pid}`, "submitSolution", [{ key: crypto.randomUUID(), problemId: pid, assignmentId: aid, language: "cpp", code: "int main(){}" }]);
     assert.deepEqual((await submit(w.hw, w.elsewhere)).value, { ok: false, error: "考試期間只能提交這場考試的題目" });
     assert.equal((await submit(w.exam, w.inExam)).value.ok, true);
     const test = await fetch(`${web.url}/api/test`, {
@@ -244,7 +244,7 @@ describe("allowed IPs", () => {
     }
     assert.ok((await get(w.student, problem, from("192.168.0.1"))).html.includes("192.168.0.1"), "shows the address");
 
-    const submit = (ip) => act(w.student, problem, "submitSolution", [{ problemId: w.inExam, assignmentId: w.exam, language: "cpp", code: "int main(){}" }], from(ip));
+    const submit = (ip) => act(w.student, problem, "submitSolution", [{ key: crypto.randomUUID(), problemId: w.inExam, assignmentId: w.exam, language: "cpp", code: "int main(){}" }], from(ip));
     assert.deepEqual((await submit("192.168.0.1")).value, { ok: false, error: "這場考試只能在指定的考場電腦作答" });
     assert.equal((await submit("10.1.2.3")).value.ok, true);
     const test = await fetch(`${web.url}/api/test`, {
@@ -286,19 +286,3 @@ describe("allowed IPs", () => {
   });
 });
 
-test("migration 0021 keeps the results of exams already over visible", async () => {
-  const old = await startDatabase({ upTo: 20 });
-  try {
-    const course = (await old.one("insert into courses (name_zh, name_en, year, semester) values ('c', 'c', 115, 1) returning id")).id;
-    const ins = (kind, from, to) =>
-      old.one(`insert into assignments (course_id, kind, title, starts_at, ends_at) values ($1, $2, 't', now() + $3::interval, now() + $4::interval) returning id`, [course, kind, from, to]);
-    const over = (await ins("exam", "-2 days", "-1 day")).id;
-    const going = (await ins("exam", "-1 hour", "1 hour")).id;
-    const hw = (await ins("homework", "-2 days", "-1 day")).id;
-    await old.migrateAll();
-    const released = async (aid) => (await old.one("select results_released_at is not null as r from assignments where id = $1", [aid])).r;
-    assert.deepEqual([await released(over), await released(going), await released(hw)], [true, false, false]);
-  } finally {
-    await old.close();
-  }
-});

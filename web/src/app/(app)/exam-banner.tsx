@@ -1,13 +1,16 @@
 import Link from "next/link";
+import { unlessDatabaseDown } from "@/db/errors";
 import { getCurrentUser } from "@/lib/auth";
 import { examLock } from "@/lib/exam";
 import { ExamCountdown } from "./exam-countdown";
 
 /** On every page of a student in an exam: which one, and the time left. Render inside <Suspense>. */
 export async function ExamBanner() {
-  const user = await getCurrentUser();
-  if (!user) return null;
-  const lock = await examLock(user.id);
+  // Without the database there's nothing to show; the page below says why.
+  const lock = await unlessDatabaseDown(async () => {
+    const user = await getCurrentUser();
+    return user ? examLock(user.id) : null;
+  }, null);
   if (!lock) return null;
 
   return (

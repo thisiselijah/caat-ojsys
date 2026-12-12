@@ -161,7 +161,7 @@ export function CodeEditor({ defaultCode = "" }: { defaultCode?: string }) {
 - 盡量讓 `"use client"` 的範圍**越小越好**（例如只有編輯器、按鈕），頁面本體保持 Server Component。
 - Server Component 可以 import Client Component；反過來不行，但可以透過 `children` 傳入。
 - 從 Server 傳給 Client 的 props 必須可序列化（不能傳函式，Server Action 例外）。
-- 機密（DB 連線、go-judge 位址、token）只放在 Server 端。在檔案開頭 `import "server-only"`，被 Client Component 誤用時建置就會報錯。
+- 機密（DB 連線、go-judge 位址、token）只放在 Server 端。在檔案開頭 `import "server-only"`，被 Client Component 誤用時建置就會失敗。
 - **Client Component 不能直接 import `@/db`**，要讀寫資料請透過 Server Component、Server Action 或 Route Handler。
 
 ## 讀取資料
@@ -332,7 +332,7 @@ export async function updateProblem(id: number, formData: FormData) {
 
 - `updateTag(tag)`：只能在 Server Action 用，立即失效（使用者馬上看到自己的修改）。
 - `revalidateTag(tag)` / `revalidatePath(path)`：可在 Route Handler 等其他地方用。
-- `refresh()`：在 Server Action 中刷新目前頁面。
+- `refresh()`：在 Server Action 中重新整理目前頁面。
 
 ---
 

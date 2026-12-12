@@ -1,2 +1,0 @@
-ALTER TABLE "assignments" ADD COLUMN "languages" "language"[] DEFAULT '{c,cpp,python}'::language[] NOT NULL;--> statement-breakpoint
-ALTER TABLE "assignments" ADD CONSTRAINT "assignments_languages_check" CHECK (cardinality("assignments"."languages") > 0 AND "assignments"."languages" <@ '{c,cpp,python}'::language[]);

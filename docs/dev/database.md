@@ -71,195 +71,19 @@ export default defineConfig({
 
 ## 定義 Schema
 
-用 TypeScript 定義資料表，型別會自動推導出來：
+資料表用 TypeScript 定義在 `src/db/schema.ts`，型別由 Drizzle 自動推導，給其他檔案使用：
 
 ```ts
-// src/db/schema.ts
-import { sql } from "drizzle-orm";
-import {
-  check,
-  index,
-  integer,
-  pgEnum,
-  pgTable,
-  primaryKey,
-  smallint,
-  text,
-  timestamp,
-} from "drizzle-orm/pg-core";
+import { problems, submissions, verdictEnum } from "@/db/schema";
 
-export const identityEnum = pgEnum("identity", ["student", "teacher", "ta"]);
-
-export const languageEnum = pgEnum("language", ["c", "cpp", "python", "java"]);
-
-export const verdictEnum = pgEnum("verdict", [
-  "PENDING", // 等待評測
-  "JUDGING", // 評測中
-  "AC",      // Accepted
-  "WA",      // Wrong Answer
-  "TLE",     // Time Limit Exceeded
-  "MLE",     // Memory Limit Exceeded
-  "RE",      // Runtime Error
-  "CE",      // Compile Error
-  "SE",      // System Error
-]);
-
-// ✅ 已建立（drizzle/0000_create_users.sql）。"user" 是 PostgreSQL 保留字，所以表名用 users。
-export const users = pgTable("users", {
-  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-  account: text("account").notNull().unique(),
-  password: text("password").notNull(),               // scrypt 雜湊值（src/lib/password.ts），不可存明文
-  identity: identityEnum("identity").notNull().default("student"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-// ✅ 已建立（drizzle/0002_create_courses.sql，0004 將 name 拆成 name_zh / name_en）
-export const courses = pgTable(
-  "courses",
-  {
-    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-    nameZh: text("name_zh").notNull(),                 // 中文課程名稱
-    nameEn: text("name_en").notNull(),                 // 英文課程名稱
-    year: integer("year").notNull(),
-    semester: smallint("semester").notNull(),          // 1 = 上學期, 2 = 下學期
-  },
-  (t) => [check("courses_semester_check", sql`${t.semester} IN (1, 2)`)],
-);
-
-// ✅ 已建立（drizzle/0003_create_course_members.sql）
-// 修課名單：學生、助教、授課教師都在這張表，用 role 區分。
-// role 是「在這門課」的角色，與全系統的 users.identity 無關（例如某學生可以在別門課當助教）。
-export const courseRoleEnum = pgEnum("course_role", ["student", "ta", "teacher"]);
-
-export const courseMembers = pgTable(
-  "course_members",
-  {
-    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    courseId: integer("course_id").notNull().references(() => courses.id, { onDelete: "cascade" }),
-    role: courseRoleEnum("role").notNull().default("student"),
-    joinAt: timestamp("join_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.courseId, t.userId] }), // 同一人在同一門課只有一筆
-    index("course_members_user_idx").on(t.userId),   // 查「某人修了哪些課」
-  ],
-);
-
-// ✅ 已建立（drizzle/0008_create_problems.sql）
-// 題庫：題目沒有 course_id，同一題可以被多門課、多個學期重複使用
-// （之後用另一張關聯表把題目掛到課程或作業上）。修改題目會影響所有使用它的地方。
-export const problems = pgTable(
-  "problems",
-  {
-    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-    title: text("title").notNull(),
-    description: text("description").notNull().default(""), // Markdown：題敘、輸入輸出格式、範例
-    timeLimitMs: integer("time_limit_ms").notNull().default(1000),
-    memoryLimitKb: integer("memory_limit_kb").notNull().default(262144), // 256 MB
-    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }), // 出題者，帳號刪除後保留題目
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow()
-      .$onUpdate(() => new Date()),                      // 透過 Drizzle update 時自動更新
-  },
-  (t) => [
-    check("problems_time_limit_check", sql`${t.timeLimitMs} > 0`),
-    check("problems_memory_limit_check", sql`${t.memoryLimitKb} > 0`),
-  ],
-);
-
-// ✅ 已建立（drizzle/0009_create_assignments.sql，0010 加上 kind）
-// 作業／考試：屬於某門課，在 starts_at ～ ends_at 之間開放。
-export const assignmentKindEnum = pgEnum("assignment_kind", ["homework", "exam"]);
-
-export const assignments = pgTable(
-  "assignments",
-  {
-    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-    courseId: integer("course_id").notNull().references(() => courses.id, { onDelete: "cascade" }),
-    kind: assignmentKindEnum("kind").notNull().default("homework"), // 作業 / 考試
-    title: text("title").notNull(),
-    description: text("description").notNull().default(""), // Markdown
-    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
-    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
-    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
-  },
-  (t) => [
-    check("assignments_time_range_check", sql`${t.endsAt} > ${t.startsAt}`), // 截止時間必須晚於開始時間
-    index("assignments_course_idx").on(t.courseId),
-  ],
-);
-
-// ✅ 已建立（drizzle/0009_create_assignments.sql）
-// 作業 ↔ 題目 的多對多關聯：同一題可出現在多份作業。順序與配分屬於「這份作業裡的這題」，不屬於題目本身。
-export const assignmentProblems = pgTable(
-  "assignment_problems",
-  {
-    assignmentId: integer("assignment_id").notNull().references(() => assignments.id, { onDelete: "cascade" }),
-    problemId: integer("problem_id").notNull().references(() => problems.id, { onDelete: "restrict" }), // 還被作業使用的題目不能刪
-    position: integer("position").notNull(),           // 顯示順序（A、B、C…）
-    score: integer("score").notNull().default(100),
-  },
-  (t) => [
-    primaryKey({ columns: [t.assignmentId, t.problemId] }), // 同一份作業同一題只出現一次
-    index("assignment_problems_problem_idx").on(t.problemId), // 查「這題被哪些作業用到」
-    check("assignment_problems_score_check", sql`${t.score} >= 0`),
-  ],
-);
-
-// ⏳ 以下為規劃中的資料表，尚未建立
-
-export const testcases = pgTable(
-  "testcases",
-  {
-    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-    problemId: integer("problem_id")
-      .notNull()
-      .references(() => problems.id, { onDelete: "cascade" }),
-    order: integer("order").notNull(),
-    input: text("input").notNull(),
-    output: text("output").notNull(),
-  },
-  (t) => [index("testcases_problem_idx").on(t.problemId)],
-);
-
-export const submissions = pgTable(
-  "submissions",
-  {
-    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
-    userId: integer("user_id")
-      .notNull()
-      .references(() => users.id),
-    problemId: integer("problem_id")
-      .notNull()
-      .references(() => problems.id),
-    // 在哪份作業交的：同一題會被多份作業使用，要靠這欄區分成績。
-    assignmentId: integer("assignment_id")
-      .notNull()
-      .references(() => assignments.id),
-    language: languageEnum("language").notNull(),
-    code: text("code").notNull(),
-    verdict: verdictEnum("verdict").notNull().default("PENDING"),
-    timeMs: integer("time_ms"),       // 評測完才有值
-    memoryKb: integer("memory_kb"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index("submissions_user_idx").on(t.userId),
-    index("submissions_problem_idx").on(t.problemId),
-  ],
-);
-
-// 從 schema 推導型別，給其他檔案使用
 export type Problem = typeof problems.$inferSelect;
 export type NewSubmission = typeof submissions.$inferInsert;
 export type Verdict = (typeof verdictEnum.enumValues)[number];
 ```
 
-> 測資若很大（數 MB 以上），建議只在 DB 存檔案路徑，實際檔案放在磁碟或物件儲存，再交給 go-judge 讀取。
+目前每張表的欄位、限制、index、trigger 與刪除時的連帶，見[資料表設計](./schema)。
+
+> 測資目前存在資料庫。若要支援很大的測資（數 MB 以上），改成 DB 只存檔案路徑，實際檔案放在磁碟或物件儲存，再交給 go-judge 讀取。
 
 ## 建立 DB 連線
 
@@ -295,6 +119,23 @@ npm run db:studio     # 開啟網頁版資料瀏覽器
 ```
 
 `drizzle/` 裡的 migration 檔要 commit 進 git，部署時在啟動前執行 `npm run db:migrate`。
+
+### Baseline：舊的 migration 已合併
+
+`drizzle/0000_baseline.sql` 是整個 schema，取代了舊的 0000–0025，以及之後的兩個（公告、`testcases.group_name` 與 `name`）。
+原始檔案在 git 歷史裡（`git log -- web/drizzle`）；文件裡提到的 migration 0001–0025 是合併前的編號。
+用舊 migration 建出來的資料庫升級後，和全新建立的結構完全相同（用 `pg_dump --schema-only` 逐行比對過）。
+
+- Drizzle 只看時間戳記：資料庫裡最後一筆 migration 的時間早於檔案的，才會執行那個檔案。baseline 的時間戳記比所有舊的 migration 都新，
+  直接跑 `db:migrate` 的話，會在既有的表上重建而失敗。
+- `scripts/deploy.sh` 在停網站之前處理舊的資料庫（備份之後）：
+  - 停在 0025 或公告 migration 的：在同一個交易裡執行 `scripts/sql/upgrade-to-baseline.sql`（只補新的表和欄位），
+    再把 migration 紀錄換成 baseline 的一筆。
+  - 比 0025 舊的：停下來，要先部署合併前、含 0000–0025 的版本升到 0025，再部署新版。網站沒有停，資料庫也沒有改動。
+- 本機的開發資料庫不經過 `deploy.sh`：如果是舊 migration 建的，照 `deploy.sh` 的同一段做，或備份後用 `docker compose down -v` 重建。
+- 函式與 trigger（`gen_submission_ref`、`bump_*_revision`、`notify_submission_pending`）不在 `schema.ts` 裡，
+  `db:generate` 不會產生它們。要改的話在新的 migration 裡手寫。
+- 之後的 migration 從 `0001` 接著編號。
 
 ## 常用查詢
 

@@ -87,7 +87,7 @@ async function mailResetLink(account: string, domain: string, token: string, lin
         `如果這不是你本人的操作，請忽略這封信，密碼不會改變。`,
       html:
         `<p>你好，</p><p>有人為學號 <b>${account}</b> 申請重設 CAAT OJ 的密碼。` +
-        `請在 ${MAIL_TTL_MINUTES} 分鐘內點擊下方按鈕設定新密碼：</p>` +
+        `請在 ${MAIL_TTL_MINUTES} 分鐘內按下方按鈕設定新密碼：</p>` +
         `<p><a href="${link}" style="display:inline-block;padding:8px 16px;background:#18181b;color:#fff;border-radius:6px;text-decoration:none">重設密碼</a></p>` +
         `<p style="color:#71717a;font-size:12px">或複製連結：${link}<br>如果這不是你本人的操作，請忽略這封信，密碼不會改變。</p>`,
     });

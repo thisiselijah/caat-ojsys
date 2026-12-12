@@ -1,10 +1,18 @@
+import { unlessDatabaseDown } from "@/db/errors";
 import { getCurrentUser, isStaff, isTeacher, userLabel } from "@/lib/auth";
 import { examLock } from "@/lib/exam";
 import { getListedCourses } from "@/lib/student";
 import { SidebarShell } from "./sidebar-shell";
 
-/** Loads the viewer's courses + assignments for the sidebar. Reads cookies: render inside <Suspense>. */
+/**
+ * Loads the viewer's courses + assignments for the sidebar. Reads cookies: render inside <Suspense>.
+ * Without the database, the empty sidebar: the page below still says what happened.
+ */
 export async function Sidebar() {
+  return unlessDatabaseDown(loadSidebar, <SidebarSkeleton />);
+}
+
+async function loadSidebar() {
   const user = await getCurrentUser();
   if (!user) return null; // pages redirect logged-out visitors themselves
 

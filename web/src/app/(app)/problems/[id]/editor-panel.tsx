@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Flash } from "@/components/flash";
+import { usePendingSubmissions } from "@/components/pending-submissions";
 import { Select, type SelectOption } from "@/components/select";
 import { SourceEditor } from "@/components/source-editor";
 import { Split } from "@/components/split";
 import type { ProblemMode } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
 import { draftKey } from "@/lib/draft-key";
+import { addPending, dismissAnswer, newKey, onPendingChange, readAnswers } from "@/lib/pending-submissions";
 import { DEFAULT_LANGUAGE, MAX_SOURCE_BYTES, getLanguage, languageNames, type LanguageId } from "@/lib/languages";
 import { formatRef } from "@/lib/submission-ref";
 import type { TestResult } from "@/lib/test-run";
 import { SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
-import { submitSolution } from "./actions";
 import { LANG_KEY, load, remove, removeLegacyDrafts, save } from "./draft-storage";
 import { RecentSubmissionsTable, useRecentSubmissions } from "./recent-submissions";
 import { TestPanel, type TestState } from "./test-panel";
@@ -23,8 +24,8 @@ type Target = { assignmentId: number; label: string; status: AssignmentStatus; a
 const PRACTICE = "practice";
 const NO_TARGET = "";
 
-/** The answer to the last submit. `stay`: unsure it went through, the student has to look. */
-type Outcome = { ok: boolean; text: string; stay?: boolean };
+/** The answer to the last submit. `waiting`: not sent yet, it stays until it is. */
+type Outcome = { ok: boolean; text: string; waiting?: boolean };
 
 const statusNote: Record<AssignmentStatus, string> = { open: "", upcoming: "（未開始）", ended: "（已截止）" };
 
@@ -95,10 +96,15 @@ export function EditorPanel({
   // ── Submitting, testing, and what came back ───────────────────────────────
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const clearOutcome = useCallback(() => setOutcome(null), []);
-  const [submitting, startSubmit] = useTransition();
+  // A press is kept in this browser and sent by every tab until the server answers
+  // (src/components/pending-submissions.tsx): never lost, and never made twice.
+  const [myKey, setMyKey] = useState<string | null>(null);
+  const pending = usePendingSubmissions();
+  const mine = pending.find((p) => p.key === myKey);
+  const submitting = pending.some((p) => p.problemId === problemId);
   const [cooldown, startCooldown] = useCooldown();
   const coolingDown = cooldown > 0 && !isPractice; // practice isn't held back, as on the server
-  const { recent, judging, reload } = useRecentSubmissions(problemId);
+  const { recent, judging, reload, stale } = useRecentSubmissions(problemId);
   const [test, setTest] = useState<TestState>({ status: "idle" });
   const testing = test.status === "running";
   const [panel, setPanel] = useState<"test" | "submissions">("submissions");
@@ -151,28 +157,33 @@ export function EditorPanel({
     setTest(await runTest({ problemId, language: lang, code }));
   };
 
-  const submit = () =>
-    startSubmit(async () => {
-      let result: Awaited<ReturnType<typeof submitSolution>>;
-      try {
-        result = await submitSolution({ problemId, assignmentId: isPractice ? null : Number(target), language: lang, code });
-      } catch {
-        // No answer (offline, server restarting): say so here rather than throw, which
-        // would replace the whole page with the error page. It may have arrived: look.
-        setOutcome({ ok: false, text: "連不上伺服器，不確定是否已送出：請看下方的提交紀錄，沒有的話再按一次提交。", stay: true });
-        setPanel("submissions");
-        reload();
-        return;
-      }
-      if (!result.ok) {
-        setOutcome({ ok: false, text: result.error });
-        return;
-      }
+  const submit = () => {
+    const key = newKey();
+    setOutcome(null);
+    setMyKey(key);
+    addPending({ key, problemId, assignmentId: isPractice ? null : Number(target), language: lang, code });
+  };
+
+  // The answer, whichever tab got it.
+  useEffect(() => {
+    if (!myKey) return;
+    return onPendingChange(() => {
+      const answer = readAnswers().find((a) => a.key === myKey);
+      if (!answer) return;
+      dismissAnswer(myKey); // shown here, not in the banner
+      setMyKey(null);
+      const { result } = answer;
+      if (!result.ok) return setOutcome({ ok: false, text: result.error });
       setOutcome({ ok: true, text: `已提交 ${formatRef(result.ref)}，Judge 完成後會顯示在下方。` });
       if (!isPractice) startCooldown();
       setPanel("submissions");
       reload();
     });
+  }, [myKey, isPractice, startCooldown, reload]);
+  const note: Outcome | null =
+    mine && mine.failures > 0
+      ? { ok: false, waiting: true, text: "伺服器暫時無法連線：這次提交存在這台電腦上，恢復後會自動送出，不用再按提交。" }
+      : outcome;
 
   // ── Layout: the editor above; buttons, then test results or submissions below ──
   return (
@@ -250,10 +261,10 @@ export function EditorPanel({
                 title={cantSubmit ?? (coolingDown ? `${cooldown} 秒後可以再提交` : undefined)}
                 className={primaryButton}
               >
-                {submitting ? "提交中…" : coolingDown ? `提交（${cooldown}）` : "提交"}
+                {submitting ? (mine && mine.failures === 0 ? "提交中…" : "等待送出…") : coolingDown ? `提交（${cooldown}）` : "提交"}
               </button>
             </span>
-            <SubmitNote outcome={outcome} onGone={clearOutcome} blocked={blockedNotes(cantTest, cantSubmit)} />
+            <SubmitNote outcome={note} onGone={clearOutcome} blocked={blockedNotes(cantTest, cantSubmit)} />
           </div>
 
           <section
@@ -275,7 +286,7 @@ export function EditorPanel({
               {panel === "test" ? (
                 <TestPanel test={test} code={code} sampleCount={sampleCount} />
               ) : (
-                <RecentSubmissionsTable recent={recent} />
+                <RecentSubmissionsTable recent={recent} stale={stale} />
               )}
             </div>
           </section>
@@ -355,11 +366,11 @@ function blockedNotes(cantTest: string | null, cantSubmit: string | null): strin
 
 // ── Small parts ─────────────────────────────────────────────────────────────
 
-/** The last submit's answer (fading, unless it must stay), else why the buttons are off. */
+/** The last submit's answer (fading; "waiting" stays until it is sent), else why the buttons are off. */
 function SubmitNote({ outcome, onGone, blocked }: { outcome: Outcome | null; onGone: () => void; blocked: string[] }) {
-  if (outcome?.stay) {
+  if (outcome?.waiting) {
     return (
-      <p role="alert" className="w-full text-right text-danger">
+      <p role="status" className="w-full text-right text-warning">
         {outcome.text}
       </p>
     );
@@ -446,7 +457,7 @@ async function runTest(body: { problemId: number; language: LanguageId; code: st
       body: JSON.stringify(body),
     });
     const answer = (await res.json().catch(() => null)) as TestResult | { error: string } | null;
-    if (!answer || "error" in answer) return { status: "failed", message: answer?.error ?? "測試失敗，請稍後再試" };
+    if (!answer || "error" in answer) return { status: "failed", message: answer?.error ?? "連不上伺服器，請稍後再試（程式碼存在這台電腦上，不會遺失）" };
     return { status: "finished", result: answer, code: body.code };
   } catch {
     return { status: "failed", message: "連不上伺服器，請檢查網路後再試" };

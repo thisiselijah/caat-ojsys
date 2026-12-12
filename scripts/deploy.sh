@@ -118,8 +118,10 @@ curl -fsS -o /dev/null --max-time 15 "https://fonts.googleapis.com/css2?family=N
   die "連不到 Google Fonts（fonts.googleapis.com、fonts.gstatic.com）：build 要下載中文字型，請開放對外 HTTPS"
 
 has_unit=0
+# Not grep -q: it may exit before systemctl is done writing, and under pipefail the
+# SIGPIPE that systemctl gets then fails the check.
 if command -v systemctl >/dev/null 2>&1 &&
-  systemctl list-unit-files "$WEB_SERVICE.service" 2>/dev/null | grep -q "^$WEB_SERVICE.service"; then
+  systemctl list-unit-files "$WEB_SERVICE.service" 2>/dev/null | grep "^$WEB_SERVICE.service" >/dev/null; then
   has_unit=1
 else
   warn "找不到 systemd 服務 ${WEB_SERVICE}：網站要自己停止與啟動（${GUIDE}「啟動」）"
@@ -150,6 +152,42 @@ elif db_has_schema; then
   "$ROOT/scripts/export.sh" -o "$backup_file"
 else
   info "略過備份（資料庫還沒有 schema：第一次部署）"
+fi
+
+# ── Old migrations → baseline ───────────────────────────────────────────────────
+# web/drizzle is one baseline, with a newer timestamp than the old migrations it
+# replaces. Drizzle runs every migration newer than the last one recorded, so on a
+# database built by the old ones it would run the baseline on top of its tables and
+# fail. A database at 0025 (e.g. 7445311) or at the announcements migration after it
+# is brought up to the baseline here instead: only new tables and columns, which the
+# running site doesn't use, all in one transaction, after the backup above. Older
+# databases stop here, while the site is still up.
+OLD_0025_WHEN=1796927063835
+OLD_ANNOUNCEMENTS_WHEN=1796987708268
+if [ "$dry" -eq 0 ] && db_has_schema; then
+  baseline_when="$(sed -n '/"when"/{s/[^0-9]//g;p;q;}' web/drizzle/meta/_journal.json)"
+  last_when="$(db_sh 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select coalesce(max(created_at), 0) from drizzle.__drizzle_migrations"')"
+  if [ -n "$baseline_when" ] && [ "$last_when" -lt "$baseline_when" ]; then
+    case "$last_when" in
+      "$OLD_0025_WHEN" | "$OLD_ANNOUNCEMENTS_WHEN")
+        info "資料庫是舊的 migration 建的：補上新的資料表與欄位，改記成新的 baseline"
+        baseline_hash="$(sha256sum web/drizzle/0000_baseline.sql | cut -d' ' -f1)"
+        {
+          echo 'begin;'
+          cat scripts/sql/upgrade-to-baseline.sql
+          echo 'delete from drizzle.__drizzle_migrations;'
+          echo "insert into drizzle.__drizzle_migrations (hash, created_at) values ('$baseline_hash', $baseline_when);"
+          echo 'commit;'
+        } | psql_db
+        ;;
+      *)
+        die "資料庫的 schema 比 migration 0025 舊，這一版沒辦法直接升級（舊的 migration 已合併成一個 baseline）。
+  先部署合併前、含 0000–0025 的版本（例如 7445311），再部署這一版：
+    sudo -u $APP_USER git -C $ROOT checkout 7445311 && scripts/deploy.sh
+  網站沒有停，資料庫也沒有改動。"
+        ;;
+    esac
+  fi
 fi
 
 # ── Web app and worker ────────────────────────────────────────────────────────

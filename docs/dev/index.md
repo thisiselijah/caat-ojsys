@@ -49,7 +49,7 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 | `DATABASE_STATEMENT_TIMEOUT_MS` | `30000` | 單一查詢最久跑多久，超過就取消、該請求回錯誤，而不是一直卡住 |
 
 其他固定的設定：等連線最多 10 秒；交易開著超過 60 秒沒動作會被 PostgreSQL 中止（放掉鎖）；
-連線在 `pg_stat_activity` 裡的 `application_name` 是 `caat-oj-web`。資料庫重啟或斷線時，壞掉的連線會記在 log，之後自動重連。
+連線在 `pg_stat_activity` 裡的 `application_name` 是 `caat-oj-web`。資料庫重新啟動或斷線時，壞掉的連線會記在 log，之後自動重新連線。
 
 **系統設定頁**（`/dashboard/settings`，僅教師）可以覆寫下列環境變數，存在 `system_settings` 表；欄位留空即改回使用環境變數：
 

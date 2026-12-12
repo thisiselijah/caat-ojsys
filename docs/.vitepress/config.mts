@@ -36,6 +36,7 @@ export default defineConfig({
             { text: "考試模式", link: "/guide/exam" },
             { text: "提交與評測", link: "/guide/submissions" },
             { text: "成績與提交紀錄", link: "/guide/grades" },
+            { text: "系統公告", link: "/guide/announcements" },
             { text: "系統監控", link: "/guide/monitor" },
           ],
         },
@@ -46,6 +47,8 @@ export default defineConfig({
           items: [
             { text: "架構與需求", link: "/deploy/" },
             { text: "第一次安裝", link: "/deploy/install" },
+            { text: "主機是 Windows 或 macOS", link: "/deploy/vm-host" },
+            { text: "升級與搬家", link: "/deploy/migrate" },
             { text: "日常維運", link: "/deploy/operations" },
             { text: "架設這份文件", link: "/deploy/docs" },
           ],
@@ -58,7 +61,9 @@ export default defineConfig({
             { text: "開發環境", link: "/dev/" },
             { text: "評測 worker（Rust）", link: "/dev/worker" },
             { text: "測試與形式化驗證", link: "/dev/testing" },
-            { text: "在虛擬機測試部署（Multipass）", link: "/dev/vm" },
+            { text: "資料表設計", link: "/dev/schema" },
+            { text: "功能實作筆記", link: "/dev/features" },
+            { text: "在虛擬機測試部署", link: "/dev/vm" },
           ],
         },
         {

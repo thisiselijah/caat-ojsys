@@ -1,4 +1,7 @@
+import Link from "next/link";
 import { Suspense } from "react";
+import type { Announcement } from "@/db/schema";
+import { announcementDateFormat, getVisibleAnnouncements } from "@/lib/announcements";
 import { logout } from "@/app/actions/auth";
 import { getCurrentUser, isStaff } from "@/lib/auth";
 import { TuiWindow } from "@/components/tui-frame";
@@ -42,12 +45,49 @@ async function HomeMenu() {
         { label: "登出", action: logout },
       ];
 
+  const announcements = await getVisibleAnnouncements();
+
   return (
     <TuiWindow footer={<TuiMenuHint />}>
       <p className="mb-4 text-zinc-400">
         <span className="text-green-400">{user.account}</span> $
       </p>
+      <Announcements list={announcements} />
       <TuiMenu items={items} />
     </TuiWindow>
+  );
+}
+
+/** How many titles the window has room for; the rest are on 總覽. */
+const SHOWN = 3;
+
+/** The titles of the announcements showing now, each a link to it on 總覽. */
+function Announcements({ list }: { list: Announcement[] }) {
+  if (list.length === 0) return null;
+  return (
+    <section aria-labelledby="tui-announcements" className="mb-4 border-b border-dashed border-zinc-700 pb-3">
+      <h2 id="tui-announcements" className="text-zinc-400">
+        公告
+      </h2>
+      <ul className="mt-1 flex flex-col">
+        {list.slice(0, SHOWN).map((a) => (
+          <li key={a.id} className="flex gap-3">
+            <Link
+              href={`/courses#announcement-${a.id}`}
+              className="min-w-0 flex-1 truncate text-zinc-200 underline-offset-4 hover:text-white hover:underline"
+            >
+              {a.pinned && <span className="text-amber-300">[置頂] </span>}
+              {a.title}
+            </Link>
+            <span className="shrink-0 tabular-nums text-zinc-500">{announcementDateFormat.format(a.startsAt)}</span>
+          </li>
+        ))}
+      </ul>
+      {list.length > SHOWN && (
+        <Link href="/courses#announcements" className="mt-1 block text-zinc-500 underline-offset-4 hover:text-zinc-300 hover:underline">
+          還有 {list.length - SHOWN} 則 →
+        </Link>
+      )}
+    </section>
   );
 }

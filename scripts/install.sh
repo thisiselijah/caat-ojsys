@@ -8,6 +8,10 @@
 # Steps already done are skipped (existing settings are kept), so it can be run
 # again after fixing whatever stopped it.
 #
+# Two kinds of install: a server with a domain (Let's Encrypt or certificate files;
+# Nginx answers that domain only), or a one-off install in a computer lab reached by
+# its LAN IP (a self-signed certificate for that IP; Nginx answers any address; no mail).
+#
 # Usage: scripts/install.sh [--dry-run] [--plain]
 #   --dry-run  ask everything and print the steps, change nothing
 #   --plain    plain prompts instead of whiptail
@@ -146,10 +150,19 @@ put() { # put OWNER MODE FILE
 as_oj() { $SUDO -H -u "$OJ" "$@"; }
 
 # ── Checks of what is typed ───────────────────────────────────────────────────
-check_domain() {
-  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] ||
-    echo "「$1」不是網域名稱（例如 oj.example.edu.tw，不含 https:// 與斜線）"
+is_ipv4() {
+  [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  local n
+  for n in "${BASH_REMATCH[@]:1}"; do [ "$((10#$n))" -le 255 ] || return 1; done
 }
+check_domain() {
+  if is_ipv4 "$1"; then
+    echo "「$1」是 IP：只用 IP 連線的話，重新執行並選「電腦教室，一次性」"
+  elif ! [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+    echo "「$1」不是網域名稱（例如 oj.example.edu.tw，不含 https:// 與斜線）"
+  fi
+}
+check_ipv4() { is_ipv4 "$1" || echo "「$1」不是 IPv4 位址（例如 192.168.1.10）"; }
 check_host() { [[ "$1" =~ ^[A-Za-z0-9.:-]+$ ]] || echo "「$1」不是主機名稱或 IP"; }
 check_mail_domain() { [ -z "$1" ] || check_domain "$1"; }
 check_port() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || echo "「$1」不是連接埠號碼"; }
@@ -228,6 +241,14 @@ if [ "$installed" -eq 1 ]; then
 接下來會沿用已經完成的部分：已有的設定檔和密碼都保留，只補做還沒做的步驟。繼續？" || cancelled
 fi
 
+ui_menu mode "部署方式：
+
+  正式主機：有網域，用 Let's Encrypt 或現有的憑證，只接受用網域連線。
+  電腦教室：只在區網用 IP 連線，例如考試當天才開的伺服器。
+            自動產生自簽憑證（學生的瀏覽器會警告，略過即可），不寄信。" \
+  server "正式主機（有網域，長期使用）" \
+  classroom "電腦教室，一次性（只用區網 IP）"
+
 ui_menu data "資料：重新安裝或搬家時，用 export.sh、destroy.sh 匯出的 .dump 檔" \
   new "全新安裝，建立第一個教師帳號" \
   restore "使用之前匯出的資料"
@@ -242,15 +263,31 @@ if $SUDO test -f "$TARGET/.env" 2>/dev/null && $SUDO test -f "$TARGET/web/.env.l
   settings_kept=1
   old_url="$($SUDO sed -n 's#^APP_URL=https\{0,1\}://##p' "$TARGET/web/.env.local" | tr -d '"/' | tail -n 1)"
 fi
-ask domain check_domain "網站的網域（學生連線用的網址，DNS 要已經指到這台主機）：" "${old_url:-oj.example.edu.tw}"
+if [ "$mode" = classroom ]; then
+  # On a VM with a bridged network, the LAN address isn't necessarily the one with
+  # the default route: all of them are listed.
+  # Docker's own bridges (docker0, br-…) are left out: students can't reach those.
+  ips="$(ip -4 -o addr show scope global 2>/dev/null |
+    awk '$2 !~ /^(docker|br-|veth)/ { sub(/\/.*/, "", $4); printf "%s ", $4 }' || true)"
+  route_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+  if is_ipv4 "${old_url:-}"; then default_ip="$old_url"; else default_ip="${route_ip:-${ips%% *}}"; fi
+  ask domain check_ipv4 "學生連線用的 IP（這台主機在電腦教室網路上的 IPv4）。
+這台主機的 IPv4：${ips:-（找不到）}
+使用當天這個 IP 不能變：開始前確認一次，過程中不要重開機。" "$default_ip"
+else
+  if is_ipv4 "${old_url:-}"; then old_url=""; fi
+  ask domain check_domain "網站的網域（學生連線用的網址，DNS 要已經指到這台主機）：" "${old_url:-oj.example.edu.tw}"
+fi
+mail_domain=""
+smtp_url=""
+mail_from=""
 if [ "$settings_kept" -eq 1 ]; then
   ui_msg "${TARGET} 已經有 .env 與 web/.env.local：沿用裡面的設定與密碼（學校信箱、SMTP、同時評測份數都不再問）。
 要改的話，之後到網站的「系統設定」，或直接編輯那兩個檔案。"
 else
+if [ "$mode" = server ]; then
 ask mail_domain check_mail_domain "學校信箱的網域：驗證信寄到 <學號>@<這個網域>（不知道可以留空，之後在「系統設定」填）：" "${domain#*.}"
 
-smtp_url=""
-mail_from=""
 if ui_yesno "現在設定寄信用的 SMTP 嗎？
 
 邀請學生、忘記密碼都要寄信。選「否」的話，之後到網站的「系統設定」填。"; then
@@ -264,6 +301,7 @@ if ui_yesno "現在設定寄信用的 SMTP 嗎？
     const [host, port, user, pass] = process.argv.slice(1), e = encodeURIComponent;
     console.log(`${port === "465" ? "smtps" : "smtp"}://${user ? e(user) + (pass ? ":" + e(pass) : "") + "@" : ""}${host}:${port}`);' \
     "$smtp_host" "$smtp_port" "$smtp_user" "$smtp_pass")"
+fi
 fi
 
 cpus="$(nproc 2>/dev/null || echo 4)"
@@ -286,12 +324,20 @@ if [ "$data" = new ]; then
   done
 fi
 
+if [ "$mode" = classroom ]; then
+  # Made in step 7 for the IP asked above; no question: Let's Encrypt can't issue one
+  # for a LAN address.
+  tls=selfsigned
+  cert=/etc/ssl/certs/caat-oj.crt
+  key=/etc/ssl/private/caat-oj.key
+else
 ui_menu tls "HTTPS 憑證：網站一定要走 HTTPS，否則登不進去。
 Let's Encrypt 需要 DNS 已經指到這台、80 port 連得進來；
 跳過的話網站只在本機 127.0.0.1:3000，之後照 docs/deploy/install.md 設定。" \
   letsencrypt "用 Let's Encrypt 免費申請" \
   files "已經有憑證檔（例如學校提供的）" \
   skip "先跳過 Nginx"
+fi
 case "$tls" in
   letsencrypt)
     ask le_email check_any "Let's Encrypt 用來通知憑證到期的 email（可留空）："
@@ -324,14 +370,17 @@ fi
 case "$tls" in
   letsencrypt) tls_label="Let's Encrypt" ;;
   files) tls_label="$cert" ;;
+  selfsigned) tls_label="自簽憑證（自動產生，給 ${domain}）" ;;
   *) tls_label="先跳過 Nginx" ;;
 esac
+no_mail="（不寄信：學生帳號用課程裡的「直接建立帳號並加入」）"
 summary="確認以下設定，按「是」開始安裝（會花幾分鐘）：
 
+  部署方式   $([ "$mode" = classroom ] && echo "電腦教室，一次性（只用區網 IP）" || echo "正式主機")
   程式       ${TARGET}（分支 ${branch}，版本 ${commit}；帳號 ${OJ}）
   網址       https://${domain}
-  學校信箱   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || echo "${mail_domain:-（之後在系統設定填）}")
-  SMTP       $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ -n "$smtp_url" ] && echo "${smtp_host}:${smtp_port}，寄件者 ${mail_from}" || echo "（之後在系統設定填）"; })
+  學校信箱   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || echo "${mail_domain:-（之後在系統設定填）}"; })
+  SMTP       $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || { [ -n "$smtp_url" ] && echo "${smtp_host}:${smtp_port}，寄件者 ${mail_from}" || echo "（之後在系統設定填）"; }; })
   同時評測   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || echo "${concurrency} 份")
   資料       $([ "$data" = new ] && echo "全新，教師帳號 ${teacher}" || echo "還原 ${dump}")
   HTTPS      ${tls_label}"
@@ -479,6 +528,16 @@ else
         $([ -n "$le_email" ] && echo "-m $le_email" || echo "--register-unsafely-without-email")
     fi
   fi
+  if [ "$tls" = selfsigned ]; then
+    # Kept when it already names this IP (a second run); made again when the IP changed.
+    if $SUDO test -f "$cert" 2>/dev/null && $SUDO test -f "$key" 2>/dev/null &&
+      $SUDO openssl x509 -in "$cert" -noout -checkip "$domain" 2>/dev/null | grep 'does match' >/dev/null; then
+      echo "    已經有給 ${domain} 的自簽憑證"
+    else
+      run $SUDO sh -c 'umask 077; openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=$1" \
+        -addext "subjectAltName=IP:$1" -keyout "$2" -out "$3" 2>/dev/null && chmod 644 "$3"' sh "$domain" "$key" "$cert"
+    fi
+  fi
   site=/etc/nginx/sites-available/caat-oj
   ipv6=1
   [ -f /proc/net/if_inet6 ] && [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 0)" = 0 ] || ipv6=0
@@ -487,7 +546,15 @@ else
     -e "s#oj\.example\.edu\.tw#$domain#g" \
     "$TEMPLATES/nginx.conf" |
     if [ "$ipv6" -eq 1 ]; then cat; else grep -v 'listen \[::\]'; fi |
-    if [ "$tls" = files ]; then grep -v "acme-challenge\|Let's Encrypt 續期"; else cat; fi |
+    if [ "$tls" = letsencrypt ]; then cat; else grep -v "acme-challenge\|Let's Encrypt 續期"; fi |
+    if [ "$mode" = classroom ]; then
+      # Reached by IP: browsers send no SNI then, so the server that refuses unknown
+      # names has to go and ours becomes the default. No HSTS for a self-signed
+      # certificate on an address that may belong to another machine tomorrow.
+      sed -e '/^# 用 IP 或其他網域名稱連進來的一律不理/,/^}/d' \
+        -e 's/^\(  listen [^;]*\);/\1 default_server;/' \
+        -e '/Strict-Transport-Security/d' -e '/瀏覽器一年內只用 HTTPS/d'
+    else cat; fi |
     put root 644 "$site"
   had_default=0
   [ -e /etc/nginx/sites-enabled/default ] && had_default=1
@@ -514,20 +581,33 @@ if [ "$tls" != skip ]; then
   code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" "https://$domain/" || true)"
   if [ "$code" != 200 ]; then
     check="https://${domain} 回應 ${code:-（連不上）}：檢查 Nginx 與網站（sudo nginx -t、sudo journalctl -u caat-oj）"
+  elif [ "$tls" = selfsigned ]; then
+    check="https://${domain} 回應正常。憑證是自簽的：學生的瀏覽器第一次連線會警告，略過即可"
   elif curl -s -o /dev/null --resolve "$domain:443:127.0.0.1" "https://$domain/"; then
     check="https://${domain} 回應正常"
   else
     check="https://${domain} 回應正常，但這台主機不信任它的憑證（自簽或學校的 CA？）：學生的瀏覽器也可能會警告"
   fi
 fi
+if [ "$mode" = classroom ]; then
 ui_msg "安裝完成。${check}
 
-接下來（docs/deploy/install.md「上線驗收」）：
-  1. 用$([ "$data" = new ] && echo "教師帳號 ${teacher}" || echo "原本的教師帳號")登入，「系統監控」三張卡都要是綠的
+接下來（docs/deploy/install.md「電腦教室，一次性部署」）：
+  1. 用$([ "$data" = new ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入 https://${domain}，「系統監控」三張卡都要是綠的
+  2. 建一題並「儲存並驗證」，確認參考解 AC
+  3. 在課程裡用「直接建立帳號並加入」建立學生帳號（不寄信）
+  4. 找一台學生電腦試連，確認略過憑證警告後登得進去
+  5. 用完後匯出成績與提交：${TARGET}/scripts/export.sh"
+else
+ui_msg "安裝完成。${check}
+
+接下來（docs/deploy/install.md「快速檢查」）：
+  1. 用$([ "$data" = new ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入，「系統監控」三張卡都要是綠的
   2. 在「系統設定」寄一封測試信
   3. 建一題並「儲存並驗證」，確認參考解 AC
   4. 用一個學生帳號走完邀請、收信、測試、提交
   5. 設定每天備份（docs/deploy/operations.md「每天備份」）
 
 之後更新：sudo -u ${OJ} git -C ${TARGET} pull，再 ${TARGET}/scripts/deploy.sh"
+fi
 info "完成"

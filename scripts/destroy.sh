@@ -6,8 +6,8 @@
 #   3. removes the Nginx site (sites-enabled/ and sites-available/caat-oj)
 #   4. removes the containers, their networks, the images built for them and
 #      the database volume: every account, problem and submission
-# Only the export brings the data back: docs/deploy/operations.md
-# 「重新安裝後使用原本的資料」 restores it into a fresh install.
+# Only the export brings the data back: scripts/install.sh restores it into a fresh
+# install (docs/deploy/migrate.md).
 #
 # Usage: scripts/destroy.sh [--yes]
 #   --yes  don't ask (for scripts); otherwise type the project's name
@@ -15,7 +15,8 @@
 # Left in place, listed at the end: the checkout (this script is in it) with its
 # .env files, the export, the app user, and the images pulled from Docker Hub.
 #
-# Run it as an administrator who can sudo (see scripts/deploy.sh).
+# Run it from the install (/opt/caat-oj) as an administrator who can sudo (see
+# scripts/deploy.sh); from anywhere else it stops without removing anything.
 #   DOCKER       how to call docker (default: docker if allowed, else "sudo docker")
 #   SUDO         how to call sudo (default: sudo)
 #   WEB_SERVICE  systemd unit of the web app (default: caat-oj)
@@ -27,7 +28,7 @@ yes=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes) yes=1 ;;
-    -h | --help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,24p' "$0"; exit 0 ;;
     *) die "不認得的參數：$1（見 --help）" ;;
   esac
   shift
@@ -42,13 +43,35 @@ project="$(sed -n 's/^name: *//p' compose.yaml)"
 unit_file="/etc/systemd/system/$WEB_SERVICE.service"
 has_unit=0
 if command -v systemctl >/dev/null 2>&1 &&
-  systemctl list-unit-files "$WEB_SERVICE.service" 2>/dev/null | grep -q "^$WEB_SERVICE.service"; then
+  systemctl list-unit-files "$WEB_SERVICE.service" 2>/dev/null | grep "^$WEB_SERVICE.service" >/dev/null; then
   has_unit=1
 fi
 nginx_files=()
 for f in "/etc/nginx/sites-enabled/$NGINX_SITE" "/etc/nginx/sites-available/$NGINX_SITE"; do
   if [ -e "$f" ] || [ -L "$f" ]; then nginx_files+=("$f"); fi
 done
+
+# ── Only from the install ─────────────────────────────────────────────────────
+# compose.yaml names the project, so from any other clone (e.g. the one install.sh
+# ran from) this would still remove the installed system's containers and database,
+# and list that clone and its owner as the checkout and app user to delete. The
+# install is where the web app's unit runs, or, once the unit is gone (an uninstall
+# stopped halfway), a checkout with the compose.prod.yaml that installing writes.
+unit_root=""
+if [ "$has_unit" -eq 1 ]; then
+  unit_root="$(systemctl show -P WorkingDirectory "$WEB_SERVICE" 2>/dev/null || true)"
+  unit_root="${unit_root%/}"
+  unit_root="${unit_root%/web}"
+fi
+if [ -n "$unit_root" ] && [ "$unit_root" != "$ROOT" ]; then
+  die "這裡（${ROOT}）不是安裝目錄：網站服務 ${WEB_SERVICE} 跑在 ${unit_root}。
+  到安裝目錄執行：${unit_root}/scripts/destroy.sh
+  什麼都沒有刪。"
+elif [ -z "$unit_root" ] && [ ! -f compose.prod.yaml ]; then
+  die "這裡（${ROOT}）不是安裝目錄：沒有安裝時產生的 compose.prod.yaml，也找不到網站服務 ${WEB_SERVICE}。
+  到安裝目錄執行，預設是 /opt/caat-oj/scripts/destroy.sh。
+  什麼都沒有刪。"
+fi
 
 # ── What goes ─────────────────────────────────────────────────────────────────
 info "會刪除的東西（compose 專案「${project}」）"
@@ -116,7 +139,7 @@ left="$($DOCKER volume ls -q --filter "label=com.docker.compose.project=$project
 info "完成：CAAT OJ 已解除安裝"
 if [ -n "$export_file" ]; then
   echo "資料庫匯出在 ${export_file}（含密碼雜湊與 SMTP 設定，請保管好）。"
-  echo "重新安裝後要用回這些資料：docs/deploy/operations.md「重新安裝後使用原本的資料」（先還原，再執行 deploy.sh）。"
+  echo "重新安裝後要用回這些資料：scripts/install.sh 的「資料」選「使用之前匯出的資料」（docs/deploy/migrate.md）。"
 fi
 cat <<EOF
 沒有動到、需要的話自己刪：

@@ -51,6 +51,7 @@ export function EditorPanel({
   targets,
   practice,
   defaultAssignmentId,
+  references,
 }: {
   /** The logged-in account: drafts are kept per account. */
   owner: string;
@@ -64,6 +65,8 @@ export function EditorPanel({
   targets: Target[];
   practice: boolean;
   defaultAssignmentId: number | null;
+  /** The offline C/C++ reference per language, where installed (lib/cppreference.ts). */
+  references: Partial<Record<LanguageId, string>>;
 }) {
   // ── Where to submit, and in which language ────────────────────────────────
   const [target, setTarget] = useState(() => initialTarget(targets, defaultAssignmentId, practice));
@@ -198,8 +201,8 @@ export function EditorPanel({
       className="@4xl:h-full"
       first={
         <div className="flex min-h-0 flex-col gap-2 @4xl:h-full">
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <label className="flex items-center gap-2">
+          <div className="flex flex-wrap items-baseline gap-3 text-sm">
+            <label className="flex items-baseline gap-2">
               <span className="text-zinc-500">語言</span>
               {offered.length > 1 ? (
                 <Select
@@ -212,6 +215,18 @@ export function EditorPanel({
                 <span className="font-medium">{getLanguage(lang).label}</span>
               )}
             </label>
+            {references[lang] && (
+              // A new tab: the code stays as it is. Open in exams too: the language, not answers.
+              <a
+                href={references[lang]}
+                target="_blank"
+                rel="noopener"
+                title="cppreference.com 的離線版（內容採 CC-BY-SA 3.0 授權），在新分頁開啟"
+                className="text-xs text-zinc-500 underline-offset-4 hover:text-zinc-800 hover:underline dark:text-zinc-400 dark:hover:text-zinc-200"
+              >
+                {lang === "c" ? "C 參考" : "C++ 參考"} ↗
+              </a>
+            )}
             {/* Keyed: switching language closes a half-asked confirm. */}
             <ResetTemplateButton key={lang} onReset={resetToTemplate} />
           </div>

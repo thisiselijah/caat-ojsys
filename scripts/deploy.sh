@@ -192,6 +192,12 @@ fi
 
 # ── Web app and worker ────────────────────────────────────────────────────────
 # From here the site is down. If a step fails, say where things stand.
+# The offline C/C++ reference (web/public/cppreference) behind the editor's 「C++ 參考」 link.
+# Before anything stops: it is a download, and not worth failing the deploy over.
+info "C/C++ 參考文件（cppreference）"
+run as_app sh -c 'cd web && npm run --silent cppreference' ||
+  warn "下載 C/C++ 參考文件失敗（github.com）：網站照常運作，只是編輯器旁沒有「C++ 參考」；之後再部署一次即可"
+
 deployed_file="$ROOT/.git/caat-oj-deployed"
 previous="$(as_app cat "$deployed_file" 2>/dev/null || true)"
 step=""

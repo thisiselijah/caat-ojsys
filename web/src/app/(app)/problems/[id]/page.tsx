@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser, isStaff } from "@/lib/auth";
+import { referenceLinks } from "@/lib/cppreference";
 import { getVisibleProblem } from "@/lib/problems";
 import { getSubmitTargets } from "@/lib/submissions";
 import { ProblemStatement } from "@/components/problem-statement";
@@ -110,6 +111,7 @@ async function Problem({
               targets={targets}
               practice={practice}
               defaultAssignmentId={Number.isInteger(a) ? a : null}
+              references={referenceLinks()}
             />
           </section>
         }

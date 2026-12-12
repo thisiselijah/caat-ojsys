@@ -32,7 +32,8 @@ const UNAVAILABLE_MESSAGES = [
 
 /**
  * True when a query failed because the database can't be reached (stopped, restarting,
- * network gone), not because of the query. Pages use it to say so, and keep what
+ * network gone) or no connection to it was free in time (the site is busy: see
+ * src/db/health.ts to tell which), not because of the query. Pages use it to say so, and keep what
  * doesn't need the database working, instead of failing as a whole.
  */
 export function isDatabaseUnavailable(err: unknown): boolean {

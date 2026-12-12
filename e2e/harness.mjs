@@ -268,7 +268,10 @@ export async function startWeb(dir, extraEnv) {
     verbatimSymlinks: true,
     mode: fs.constants.COPYFILE_FICLONE,
     filter: (src) => {
-      const top = path.relative(WEB, src).split(path.sep)[0];
+      const rel = path.relative(WEB, src);
+      const top = rel.split(path.sep)[0];
+      // Nor the offline C/C++ reference (npm run cppreference): 350 MB the tests don't read.
+      if (rel === path.join("public", "cppreference") || rel.startsWith(path.join("public", "cppreference."))) return false;
       return top !== ".next" && !top.startsWith(".env") && top !== "tsconfig.tsbuildinfo";
     },
   });

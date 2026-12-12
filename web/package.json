@@ -16,7 +16,8 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "user:create": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/create-user.ts",
-    "user:password": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/set-password.ts"
+    "user:password": "node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/set-password.ts",
+    "cppreference": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/cppreference.ts"
   },
   "dependencies": {
     "@babel/runtime": "^8.1.3",

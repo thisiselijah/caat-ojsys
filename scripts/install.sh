@@ -305,8 +305,13 @@ fi
 fi
 
 cpus="$(nproc 2>/dev/null || echo 4)"
-ask concurrency check_count "同時評測幾份（WORKER_CONCURRENCY；每份最多用 1 GB 記憶體，這台有 ${cpus} 顆 CPU）：" \
-  "$(((cpus / 4) < 1 ? 1 : ((cpus / 4) > 4 ? 4 : cpus / 4)))"
+mem_gb="$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo 2>/dev/null || echo 4)"
+# The same as go-judge's own default (worker/go-judge.Dockerfile): CPUs − 1 (the site and the
+# database need one), at most one per GB beyond the first, at least 1. Measured on 4 CPUs:
+# 3 at once judged 1.9 times as many as 1 (docs/dev/testing.md#壓力測試).
+suggested=$((cpus - 1)); [ "$suggested" -le $((mem_gb - 1)) ] || suggested=$((mem_gb - 1)); [ "$suggested" -ge 1 ] || suggested=1
+ask concurrency check_count "同時評測幾份（WORKER_CONCURRENCY；每份最多用 1 GB 記憶體，這台有 ${cpus} 顆 CPU、${mem_gb} GB 記憶體）：" \
+  "$suggested"
 fi
 
 if [ "$data" = new ]; then

@@ -851,6 +851,18 @@ describe("monitor", () => {
     assert.match(html, /sudo docker compose up -d worker/);
   });
 
+  test("a worker whose listener sqlx reconnected still counts", async () => {
+    // After the database restarts, sqlx listens again by itself, with a semicolon.
+    const worker = new Client({ connectionString: db.url });
+    await worker.connect();
+    await worker.query('LISTEN "submissions";');
+    try {
+      assert.equal((await states())[0], "ok");
+    } finally {
+      await worker.end();
+    }
+  });
+
   test("a stuck queue, a retry, a lost lease, a slow queue and a system error show", async () => {
     // What the monitor takes for a worker: a connection whose last statement is this.
     const worker = new Client({ connectionString: db.url });
@@ -925,6 +937,22 @@ describe("monitor", () => {
     const { ref } = await db.one("select ref from submissions where id = $1", [run]);
     assert.ok(html.includes(`/dashboard/problems/${problem}`) && !html.includes(`/submissions/${ref}`));
     assert.doesNotMatch(html, /REFERENCE_SECRET/);
+  });
+
+  test("many accounts on one IP are listed as a shared network", async () => {
+    // Nginx sets X-Real-IP (scripts/templates/nginx.conf); here nothing is in between.
+    const from = async (ip, n) => {
+      for (let i = 0; i < n; i++) {
+        const s = await user("student");
+        await fetch(`${base}/courses`, { headers: { Cookie: s.cookie, "X-Real-IP": ip } }).then((r) => r.text());
+      }
+    };
+    await from("203.0.113.7", 5);
+    await from("198.51.100.9", 4);
+    const html = await page(teacher.cookie, "/dashboard/monitor");
+    assert.match(html, /共用網路/);
+    assert.match(html, /203\.0\.113\.7<\/td><td[^>]*>5</, "five accounts: listed");
+    assert.doesNotMatch(html, /198\.51\.100\.9/, "four: not yet");
   });
 
   test("students and visitors see none of it", async () => {

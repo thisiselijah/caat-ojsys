@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
+import { poolStats } from "@/db";
 import { isDatabaseUnavailable } from "@/db/errors";
+import { databaseState } from "@/db/health";
 import { requireTeacher } from "@/lib/auth";
 import { getSession } from "@/lib/session";
-import { verdictInfo } from "@/lib/verdicts";
+import { SHARED_MIN_ACCOUNTS, SHARED_WINDOW_MINUTES, sharedNetworks } from "@/lib/shared-networks";
 import { getMonitor, type HealthState, type Monitor, TIMELINE_MINUTES } from "./data";
 import { MonitorRefresh } from "./monitor-refresh";
 import { UsageChart } from "./usage-chart";
+import { VerdictGrid } from "./verdict-grid";
 import { formatRef } from "@/lib/submission-ref";
 
 export const metadata: Metadata = { title: "系統監控 | CAAT OJ" };
@@ -43,10 +46,11 @@ async function MonitorView() {
   } catch (err) {
     // The database is down: say so here, the page that is open when it matters, and
     // keep refreshing. Who is looking can't be checked now; this shows nothing but that.
-    if (isDatabaseUnavailable(err) && (await getSession())) return <DatabaseDown />;
+    if (isDatabaseUnavailable(err) && (await getSession())) return <DatabaseDown busy={(await databaseState()) !== "down"} />;
     throw err;
   }
   const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams } = monitor;
+  const shared = sharedNetworks();
 
   return (
     <div className="flex flex-col gap-6">
@@ -80,12 +84,14 @@ async function MonitorView() {
         <StatusCard title="Judge queue" health={health} />
       </div>
 
-      <StatGroup title="Now">
-        <Stat label="Waiting for judging" value={queue.waiting} />
-        <Stat label="Judging" value={queue.judging} />
-        <Stat label="Waiting for restart" value={queue.retrying} />
-        <Stat label="Longest wait" value={queue.waiting ? duration(queue.oldestWait) : "—"} />
-      </StatGroup>
+      <Section title="Now">
+        <StatCards>
+          <Stat label="Waiting for judging" value={queue.waiting} />
+          <Stat label="Judging" value={queue.judging} />
+          <Stat label="Waiting for restart" value={queue.retrying} />
+          <Stat label="Longest wait" value={queue.waiting ? duration(queue.oldestWait) : "—"} />
+        </StatCards>
+      </Section>
 
       <Section title={`最近 ${TIMELINE_MINUTES} 分鐘`} note="不含參考解驗證">
         <div className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
@@ -93,24 +99,18 @@ async function MonitorView() {
         </div>
       </Section>
 
-      <StatGroup title="過去 24 小時" note="不含參考解驗證">
-        <Stat label="完成 Judge" value={day.total} detail={`最近 1 小時 ${day.lastHour}`} />
-        <Stat label="系統錯誤（SE）" value={day.systemErrors} alert={day.systemErrors > 0} />
-        <Stat label="提交到出結果（中位數）" value={duration(day.median)} />
-        <Stat label="提交到出結果（95%）" value={duration(day.p95)} />
-      </StatGroup>
-
-      {verdicts.length > 0 && (
-        <ul aria-label="過去 24 小時的結果" className="-mt-3 flex flex-wrap gap-2 text-xs">
-          {verdicts
-            .toSorted((a, b) => b.n - a.n)
-            .map((v) => (
-              <li key={v.verdict} className={`rounded px-1.5 py-0.5 tabular-nums ${verdictInfo[v.verdict].className}`}>
-                {v.verdict} {v.n}
-              </li>
-            ))}
-        </ul>
-      )}
+      <Section title="過去 24 小時" note="不含參考解驗證">
+        {/* Wide: the four numbers 2×2 beside the verdicts; narrower, one above the other. */}
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+          <StatCards wide={false}>
+            <Stat label="完成 Judge" value={day.total} detail={`最近 1 小時 ${day.lastHour}`} />
+            <Stat label="系統錯誤（SE）" value={day.systemErrors} alert={day.systemErrors > 0} />
+            <Stat label="提交到出結果（中位數）" value={duration(day.median)} />
+            <Stat label="最慢的 5% 等超過" value={duration(day.p95)} />
+          </StatCards>
+          {verdicts.length > 0 ? <VerdictGrid verdicts={verdicts} /> : <Empty>過去 24 小時沒有完成的 Judge。</Empty>}
+        </div>
+      </Section>
 
       <Section title="佇列" note={hasMore ? `只列最早的 ${active.length} 筆` : undefined}>
         {active.length === 0 ? (
@@ -160,6 +160,26 @@ async function MonitorView() {
           </Table>
         )}
       </Section>
+
+      <Section title="共用網路" note={`最近 ${SHARED_WINDOW_MINUTES} 分鐘，${SHARED_MIN_ACCOUNTS} 個帳號以上從同一個 IP 連線`}>
+        {shared.length === 0 ? (
+          <Empty>沒有。</Empty>
+        ) : (
+          <>
+            <Table head={["IP", "帳號數"]}>
+              {shared.map((n) => (
+                <tr key={n.ip}>
+                  <td className="px-4 py-2 font-mono">{n.ip}</td>
+                  <td className="px-4 py-2 tabular-nums">{n.accounts}</td>
+                </tr>
+              ))}
+            </Table>
+            <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+              通常是教室或學校的 NAT：大家用同一個對外 IP。流量依帳號限制，彼此不影響；設考試的 IP 限制時，這個 IP 就是全班的。
+            </p>
+          </>
+        )}
+      </Section>
     </div>
   );
 }
@@ -168,7 +188,29 @@ type Run = Pick<Monitor["active"][number], "ref" | "problemId" | "assignmentId" 
 
 const kindOf = (run: Run) => (run.isCheck ? "驗證" : run.assignmentId ? "提交" : "練習");
 
-function DatabaseDown() {
+function DatabaseDown({ busy }: { busy: boolean }) {
+  if (busy) {
+    const pool = poolStats();
+    return (
+      <div className="flex flex-col gap-6" data-database="busy">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 className="font-medium">系統監控</h2>
+          <MonitorRefresh serverNow={null} />
+        </div>
+        <StatusCard
+          title="網站的資料庫連線"
+          health={{
+            state: "warn",
+            text: "全部在使用中",
+            detail: `資料庫有回應，但網站的 ${pool.max} 條連線都在忙，${pool.waiting} 個請求在排隊，等太久的會失敗並自動重試。提交和成績不會遺失。`,
+            fix: [
+              { say: "持續發生的話，在 web/.env.local 調高 DATABASE_POOL_MAX（見開發文件的「資料庫連線」），再重新啟動網站：", run: "sudo systemctl restart caat-oj" },
+            ],
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-6" data-database="down">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -319,22 +361,36 @@ function ExamCard({ exam: e }: { exam: Monitor["exams"][number] }) {
   );
 }
 
-function StatGroup({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+function StatCards({ wide = true, children }: { wide?: boolean; children: ReactNode }) {
+  // Four cards, 2×2 on a phone and in a row otherwise; not wide: 2×2 again on a wide screen.
   return (
-    <Section title={title} note={note}>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 sm:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-800">
-        {children}
-      </dl>
-    </Section>
+    <dl
+      className={`grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 sm:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-800 ${wide ? "" : "lg:grid-cols-2"}`}
+    >
+      {children}
+    </dl>
   );
 }
 
-function Stat({ label, value, detail, alert }: { label: string; value: ReactNode; detail?: string; alert?: boolean }) {
+function Stat({
+  label,
+  value,
+  detail,
+  alert,
+}: {
+  label: string;
+  value: ReactNode;
+  detail?: string;
+  alert?: boolean;
+}) {
   return (
     <div className="flex flex-col gap-1 bg-background p-4 dark:bg-zinc-950">
       <dt className="text-xs text-zinc-500 dark:text-zinc-400">{label}</dt>
       <dd className={`text-xl font-semibold tabular-nums ${alert ? "text-danger" : ""}`}>{value}</dd>
-      {detail && <dd className="text-xs tabular-nums text-zinc-500">{detail}</dd>}
+      {/* Every card keeps the detail's line, so all of them are one height. */}
+      <dd aria-hidden={!detail} className="min-h-4 text-xs tabular-nums text-zinc-500">
+        {detail}
+      </dd>
     </div>
   );
 }

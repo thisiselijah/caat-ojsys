@@ -14,20 +14,23 @@ const secret = randomBytes(32).toString("hex");
 const AC = '#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}\n';
 const WA = '#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<(int)((unsigned)a+b)<<"\\n";}\n';
 
-let db, proxy, tmp, worker, stopServer, base, actionId, students, teacher, other, pid, cid, open, ended, foreign;
+let db, proxy, tmp, app, worker, stopServer, base, actionId, students, teacher, other, pid, cid, open, ended, foreign;
 
 before(async () => {
   buildWorker();
   db = await startDatabase();
   proxy = await startProxy();
   tmp = tempDir();
-  const app = path.join(tmp.dir, "web");
+  app = path.join(tmp.dir, "web");
   fs.cpSync(WEB, app, {
     recursive: true,
     verbatimSymlinks: true,
     mode: fs.constants.COPYFILE_FICLONE,
     filter: (src) => {
-      const top = path.relative(WEB, src).split(path.sep)[0];
+      const rel = path.relative(WEB, src);
+      const top = rel.split(path.sep)[0];
+      // Nor the offline C/C++ reference (npm run cppreference): 350 MB the tests don't read.
+      if (rel === path.join("public", "cppreference") || rel.startsWith(path.join("public", "cppreference."))) return false;
       return top !== ".next" && !top.startsWith(".env") && top !== "tsconfig.tsbuildinfo";
     },
   });
@@ -100,6 +103,20 @@ const judged = (ref) =>
     const s = await db.one("select * from submissions where ref = $1", [ref]);
     return !["PENDING", "JUDGING"].includes(s.verdict) && s;
   }, 60_000);
+
+test("the editor links to the C/C++ reference only once it is installed", async () => {
+  // The editor is drawn in the browser; its props, the link among them, are in the page.
+  assert.doesNotMatch(await page(students, `/problems/${pid}`), /cppreference/, "no link to pages that aren't there");
+  const reference = path.join(app, "public", "cppreference");
+  fs.mkdirSync(path.join(reference, "en"), { recursive: true });
+  fs.writeFileSync(path.join(reference, "en", "cpp.html"), "<title>C++ reference</title>");
+  fs.writeFileSync(path.join(reference, "VERSION"), "test\n"); // written last by scripts/cppreference.ts
+  try {
+    assert.match(await page(students, `/problems/${pid}`), /\/cppreference\/en\/cpp\.html/);
+  } finally {
+    fs.rmSync(reference, { recursive: true, force: true });
+  }
+});
 
 test("invalid submissions are rejected and not stored", async () => {
   const rejected = async (who, overrides, error) => assert.deepEqual(await submit(who, overrides), { ok: false, error });

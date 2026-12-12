@@ -4,6 +4,16 @@
 /* Dark is a class on <html>, set from the 外觀 toggle or the device (src/lib/theme.ts). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Motion, for the monitor's verdict grid (dashboard/monitor). Always used as motion-safe:animate-…,
+   so a device set to reduce motion shows them still. */
+@theme {
+  --animate-pop-in: pop-in 0.35s ease-out both;
+  @keyframes pop-in {
+    from { opacity: 0; transform: scale(0.4); }
+    to { opacity: 1; transform: scale(1); }
+  }
+}
+
 :root {
   /* White, but not #fff: pure white glares (the light greys are set to it below). */
   --background: #f9f9f8;

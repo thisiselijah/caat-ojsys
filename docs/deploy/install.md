@@ -35,7 +35,7 @@ caat-ojsys/scripts/install.sh
 
 - 學生的瀏覽器第一次連線會警告憑證不受信任，按「進階」再選繼續前往即可。有些學校電腦被設定成不能略過，事先找一台試。
 - 學生帳號用課程裡的「直接建立帳號並加入」建立，不寄驗證信（見[學生註冊](/guide/enrollment)）。
-- 安裝當下還是要能連外網（npm、Docker Hub、Google Fonts）；裝好後只需要電腦教室的區網。
+- 安裝當下還是要能連外網（npm、Docker Hub、Google Fonts、GitHub）；裝好後只需要電腦教室的區網。
 - 使用當天這個 IP 不能變：開始前用 `hostname -I` 確認一次，過程中不要重開機。主機是虛擬機時要用橋接網路，見[主機是 Windows 或 macOS](./vm-host)。
 - 用完後先用 `scripts/export.sh` 匯出成績與提交（[備份與還原](./operations#備份與還原)），再視需要用 `scripts/destroy.sh` 移除。
 
@@ -97,7 +97,7 @@ DB=$(openssl rand -hex 24)
 sudo -u oj sh -c 'umask 077; cat > .env' <<EOF
 COMPOSE_FILE=compose.yaml:compose.prod.yaml
 POSTGRES_PASSWORD=$DB
-WORKER_CONCURRENCY=2
+WORKER_CONCURRENCY=$(( $(nproc) > 1 ? $(nproc) - 1 : 1 ))
 EOF
 
 sudo -u oj sh -c 'umask 077; cat > web/.env.local' <<EOF
@@ -114,7 +114,7 @@ EOF
 - `.env` 給 Docker Compose（資料庫與 worker），`web/.env.local` 給網站。兩邊的資料庫密碼必須一樣，`deploy.sh` 會檢查。
 - **一定要設 `POSTGRES_PASSWORD`**，不設會用 compose 裡的弱預設值。資料庫第一次建立後，再改 `.env` 不會改到資料庫裡的密碼。
 - 密碼和密鑰用 hex 是刻意的：Next.js 會展開值裡的 `$`，含 `$` 的密碼會被改掉。SMTP 帳密有特殊字元時要 percent-encode。
-- `WORKER_CONCURRENCY` 是同時評測的份數，每份編譯最多用 1 GB 記憶體。
+- `WORKER_CONCURRENCY` 是同時評測幾份，設成 CPU 數減 1（上面的指令就是這樣算的）。原因與相關設定見[評測 worker](../dev/worker#設定)。
 
 ## 啟動
 
@@ -153,6 +153,8 @@ cd web && sudo -u oj -H npm run user:create -- <教師帳號> teacher
 
 - `deploy.sh` 照正確的順序啟動：資料庫先起來，schema 建好才啟動 worker。不會啟動開發用的 Mailpit。
 - build 時會從 Google Fonts 下載中文字型，主機要能連外 HTTPS；腳本會先檢查。
+- 也會從 GitHub 下載學生用的 C/C++ 參考文件（cppreference 的離線版，約 350 MB）。下載失敗不影響網站，
+  只是編輯器旁沒有「C++ 參考」，下次部署會再試。
 - `user:create` 會要求輸入密碼。之後重設教師密碼用 `sudo -u oj -H npm run user:password -- <帳號>`（同樣在 `web/` 執行）。
 
 到這裡網站已經在 `127.0.0.1:3000` 跑起來，但外面還連不到：要接著設定 Nginx。
@@ -174,17 +176,26 @@ sudo certbot certonly --webroot -w /var/www/html -d oj.example.edu.tw
 
 ```nginx
 # 流量限制只算 POST（登入、提交、測試、各種表單）；瀏覽頁面和輪詢提交結果不受影響。
+# 登入後依帳號（session cookie）分隊：整間教室常共用一個對外 IP（NAT），依 IP 會互相拖累。
+# cookie 可以偽造，所以每個 IP 另有一個寬鬆的總上限。
 # map 和 limit_req_zone 要放在 server { } 外面（conf.d/、sites-enabled/ 裡的檔案本來就在 http { } 裡）。
-map $request_method $oj_post {
+map $request_method $oj_post_ip {                  # 所有 POST，依 IP
   POST    $binary_remote_addr;
   default "";                                      # 空值不計數
 }
-map $request_method $oj_login {                    # 首頁的 POST = 登入、忘記密碼、登出
-  POST    $binary_remote_addr;
-  default "";
+map "$request_method:$cookie_session" $oj_post_user {   # 登入後的 POST，依帳號
+  "~^POST:."  $cookie_session;
+  default     "";
 }
-limit_req_zone $oj_post  zone=oj_post:10m  rate=10r/s;
-limit_req_zone $oj_login zone=oj_login:10m rate=3r/s;
+map "$request_method:$cookie_session" $oj_post_guest {  # 沒登入的 POST（註冊、重設密碼），依 IP
+  "POST:"     $binary_remote_addr;
+  default     "";
+}
+limit_req_zone $oj_post_ip    zone=oj_signin:10m rate=10r/s; # 首頁的 POST = 登入、忘記密碼、登出
+limit_req_zone $oj_post_ip    zone=oj_ip:10m    rate=100r/s; # 每個 IP 的總上限
+limit_req_zone $oj_post_user  zone=oj_user:20m  rate=5r/s;   # 提交、各種表單
+limit_req_zone $oj_post_user  zone=oj_test:20m  rate=2r/s;   # 「測試」，不吃提交的額度
+limit_req_zone $oj_post_guest zone=oj_guest:10m rate=10r/s;
 
 # 用 IP 或其他網域名稱連進來的一律不理：HTTPS 在握手時就拒絕，HTTP 直接斷線。
 # 只有用 server_name 的網域才拿得到 OJ。ssl_reject_handshake 需要 Nginx 1.19.4 以上。
@@ -231,15 +242,25 @@ server {
   proxy_read_timeout 120s;
   limit_req_status 429;
 
-  # 登入：每個 IP 每秒 3 次，超過的先排隊（最多 100 個），不直接拒絕
+  # 登入：每個 IP 每秒 10 次，超過的先排隊（最多 300 個），不直接拒絕
   location = / {
-    limit_req zone=oj_login burst=100;
+    limit_req zone=oj_signin burst=300;
     proxy_pass http://127.0.0.1:3000;
   }
 
-  # 其他：每個 IP 每秒 10 次，可瞬間衝到 100 次
+  # 「測試」：每個帳號每秒 2 次，可瞬間 10 次
+  location = /api/test {
+    limit_req zone=oj_test  burst=10  nodelay;
+    limit_req zone=oj_guest burst=100 nodelay;
+    limit_req zone=oj_ip    burst=400 nodelay;
+    proxy_pass http://127.0.0.1:3000;
+  }
+
+  # 其他：每個帳號每秒 5 次，可瞬間 20 次；沒登入的每個 IP 每秒 10 次；每個 IP 合計每秒 100 次
   location / {
-    limit_req zone=oj_post burst=100 nodelay;
+    limit_req zone=oj_user  burst=20  nodelay;
+    limit_req zone=oj_guest burst=100 nodelay;
+    limit_req zone=oj_ip    burst=400 nodelay;
     proxy_pass http://127.0.0.1:3000;
   }
 }
@@ -269,13 +290,15 @@ sudo certbot renew --dry-run
 
 ### 流量限制的門檻
 
-門檻是以「整間電腦教室共用一個對外 IP、70 人同時登入、同時在截止前提交」估的：
+上面的設定已經考慮到整間電腦教室共用一個對外 IP：100 個學生同時登入、在截止前一起提交，都不會被擋。
+通常不用改；學生看到「請求太頻繁」時，再請開發者照[流量限制](../dev/features#流量限制)調整。
 
-- 登入會排隊，最多等約 25 秒，不會被拒絕。
-- 提交可以瞬間衝到 100 次。
+**已經安裝好的主機要更新這份設定時**（`deploy.sh` 不會動 Nginx）：
 
-如果 Nginx 的 error log 出現大量 `limiting requests`，或學生看到 429，就把 `rate`、`burst` 調高。
-帳號本身另有密碼錯誤限制（每個帳號 15 分鐘 10 次）；Nginx 這層擋的是「同一個來源對大量帳號猜密碼」。
+1. 把上面的內容更新到 `/etc/nginx/sites-available/caat-oj`，網域與憑證路徑照舊。
+2. 執行 `sudo nginx -t && sudo systemctl reload nginx`。
+3. 執行 `sudo tail -3 /var/log/nginx/error.log`，**確認沒有 `[emerg]`**。有的話代表新設定沒有生效，網站還在用舊的：
+   把那一行訊息交給開發者。
 
 ### 前面還有一層代理時
 
@@ -303,3 +326,55 @@ real_ip_recursive on;
 3. 建一題並「儲存並驗證」，確認參考解 AC。
 4. 用一個學生帳號走完邀請、收信、測試、提交。
 5. 設定每天備份並複製到另一台機器（[備份與還原](./operations#備份與還原)），再看過[給學生使用前](./operations#給學生使用前)的注意事項。
+
+## 附錄：安裝腳本會問的項目 {#install-questions}
+
+`scripts/install.sh` 會先把下面的問題問完、列出摘要讓你確認，確認後才開始安裝。中途停掉再執行一次，已經完成的部分會沿用，不會重問設定檔裡已有的值。
+
+### 開始前先準備
+
+| 要準備的 | 什麼時候需要 | 去哪裡要 |
+|--|--|--|
+| 網域，且 DNS 已經指到這台主機 | 正式主機 | 學校計算機中心。電腦教室也可以請他們在校內 DNS 加一筆，就能改用正式主機模式 |
+| HTTPS 憑證檔（fullchain 與私鑰） | 正式主機、不用 Let's Encrypt 時 | 學校提供的憑證，很多學校有 `*.學校網域` 的萬用憑證 |
+| 寄信用的 SMTP 主機、帳號、密碼 | 正式主機、要寄邀請與重設密碼信 | 學校信箱管理者；Gmail 等要用「應用程式密碼」 |
+| 這台主機在教室網路的 IP | 電腦教室 | 在主機上執行 `hostname -I`；使用當天不能變 |
+| 之前匯出的 `.dump` 檔 | 重新安裝或搬家 | `scripts/export.sh` 或 `destroy.sh` 匯出的檔案 |
+| 第一個教師帳號的密碼 | 全新安裝 | 自己決定，至少 8 個字元 |
+
+### 問題與建議值
+
+| 問題 | 什麼時候問 | 說明 | 建議值 |
+|--|--|--|--|
+| 部署方式 | 一定問 | **正式主機**：用網域連線、正式憑證、可以寄信，長期使用。**電腦教室**：用區網 IP 連線、自簽憑證、不寄信，例如考試當天才開的伺服器 | 有網域就選正式主機 |
+| 資料 | 一定問 | 全新安裝，或還原之前匯出的資料 | 第一次裝選全新安裝 |
+| 匯出檔的路徑 | 選了還原 | 要還原的 `.dump` 檔 | 預設是 `~/caat-oj-backups` 裡最新的一個 |
+| 學生連線用的 IP | 電腦教室 | 學生在瀏覽器打的位址。畫面會列出這台主機所有的 IPv4 | 和學生電腦同一個網段的那個；虛擬機要用橋接網路的 IP |
+| 網站的網域 | 正式主機 | 學生連線用的網址，DNS 要已經指到這台主機，否則申請不到憑證 | 例如 `oj.cs.example.edu.tw` |
+| 學校信箱的網域 | 正式主機 | 學生註冊時驗證信寄到「學號@這個網域」。可以留空，之後在「系統設定」填 | 學生信箱 @ 後面那段，例如 `example.edu.tw` |
+| 現在設定 SMTP 嗎 | 正式主機 | 邀請學生、忘記密碼都要寄信。選「否」之後可以在「系統設定」填 | 資料備齊就選「是」 |
+| SMTP 主機 | 設定 SMTP 時 | 寄信伺服器的位址 | 學校提供的，例如 `smtp.example.edu.tw` |
+| SMTP 連接埠 | 設定 SMTP 時 | 587 是 STARTTLS，465 是 TLS | `587`，學校指定 465 才改 |
+| SMTP 帳號、密碼 | 設定 SMTP 時 | 登入寄信伺服器用的。不用登入就留空 | 專門寄信用的帳號，不要用個人帳號 |
+| 寄件者 | 設定 SMTP 時 | 信上顯示的寄件人。很多伺服器要求和 SMTP 帳號同一個信箱，不然會被擋或當成垃圾信 | `CAAT OJ <SMTP 帳號的信箱>` |
+| 同時評測幾份 | 全新安裝 | 同時評幾份提交。越多處理越快，但每份最多用 1 GB 記憶體，太多會讓網站變慢 | CPU 數減 1，記憶體每多 1 GB 才多 1 份（畫面上的預設值就是這樣算的） |
+| 第一個教師帳號 | 全新安裝 | 用來登入管理後台。之後可以再建立其他教師 | 用自己的帳號名稱 |
+| 教師密碼 | 全新安裝 | 8 到 256 個字元，要輸入兩次 | 長一點、不要和其他網站共用 |
+| HTTPS 憑證 | 正式主機 | 網站一定要走 HTTPS，不然登不進去。**Let's Encrypt**：免費、自動續期，但這台主機要能從網際網路用 80 port 連進來。**已有憑證檔**：學校提供的。**先跳過**：網站只在主機本身跑，之後照上面的 [HTTPS 與 Nginx](#nginx) 手動設定 | 主機對外開放就選 Let's Encrypt；只在校內就用學校的憑證檔 |
+| Let's Encrypt 的 email | 選 Let's Encrypt | 帳號的聯絡信箱，可以留空。憑證由 certbot 自動續期 | 管理者的信箱 |
+| 同意 Let's Encrypt 服務條款 | 選 Let's Encrypt | 不同意就申請不了 | 同意 |
+| 憑證檔、私鑰檔的路徑 | 選已有憑證檔 | 憑證要用含中繼憑證的 fullchain | 例如 `/etc/ssl/certs/oj.crt`、`/etc/ssl/private/oj.key` |
+| 要用 apt 安裝 nginx／certbot 嗎 | 主機上還沒有時 | 安裝腳本需要它們 | 是 |
+
+電腦教室模式不問寄信和憑證：自動產生給那個 IP 的自簽憑證，學生帳號由教師直接建立。
+
+### 執行時的選項
+
+| 選項 | 說明 |
+|--|--|
+| `--dry-run` | 只問問題、列出會做的步驟，什麼都不改。正式安裝前先跑一次確認答案 |
+| `--plain` | 不用選單畫面，改成一行一行輸入。透過某些遠端連線畫面亂掉時用 |
+| `INSTALL_DIR=…` | 安裝位置，預設 `/opt/caat-oj` |
+| `OJ_USER=…` | 執行網站的系統帳號，預設 `oj` |
+
+例如：`INSTALL_DIR=/srv/caat-oj scripts/install.sh --dry-run`。

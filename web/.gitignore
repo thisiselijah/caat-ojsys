@@ -20,6 +20,10 @@
 # production
 /build
 
+# the offline C/C++ reference: npm run cppreference (scripts/cppreference.ts)
+/public/cppreference/
+/public/cppreference.new/
+
 # misc
 .DS_Store
 *.pem

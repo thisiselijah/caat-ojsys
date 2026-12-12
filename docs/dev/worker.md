@@ -11,8 +11,14 @@
                                             go-judge（Docker，GCC、Python）
 ```
 
-- **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 取出最舊的 `PENDING`，
-  所以可以同時開多個 worker／多台機器。新提交由資料庫 trigger 發 `NOTIFY submissions` 立即喚醒 worker，另有 5 秒輪詢作為保險。
+- **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 取出最舊的 `PENDING`。
+  新提交由資料庫 trigger 發 `NOTIFY submissions` 立即喚醒 worker，另有 5 秒輪詢作為保險。
+- **一台 go-judge 只開一個 worker**，要同時評更多份就調高 `WORKER_CONCURRENCY`：worker 大多在等 go-judge，
+  真正花時間的是 go-judge 主機的 CPU，多開 worker 不會更快。go-judge 自己限制同時執行的程式數（`JUDGE_PARALLELISM`），
+  評測和網站的「測試」都排同一個隊伍，沒有優先順序。多個 worker 程序（例如多台 go-judge 主機各配一個）
+  在一般情況下也能正確分工，但資料庫斷線時的保證沒有驗證過：worker 查詢失敗後會暫緩收回逾時的租約，
+  這只在同一個程序裡有效，另一個程序可能把還在評的提交收回去重評（結果不會錯，但會重評，也可能多算一次嘗試次數）。
+  見[正規驗證](./testing#z3-檢查)。
 - **語言**（工具鏈裝在 `go-judge.Dockerfile` 的 sandbox image 裡，以 `python:3.12-slim-trixie` 為基底）：
 
   | 語言 | 編譯／檢查 | 執行 |
@@ -119,12 +125,26 @@ cp .env.example .env
 cargo run
 ```
 
+### 設定
+
 | 環境變數 | 預設 | 說明 |
 |---|---|---|
 | `DATABASE_URL` | （必填） | 與網站同一個資料庫；compose 中可用 `WORKER_DATABASE_URL` 覆蓋 |
 | `GO_JUDGE_URL` | `http://localhost:5050`（compose：`http://go-judge:5050`） | 後台「系統設定」的 go-judge 網址會覆蓋它 |
-| `WORKER_CONCURRENCY` | `2` | 同時評測幾份提交；所有 worker 合計不要超過 go-judge 主機的 CPU 數 |
+| `WORKER_CONCURRENCY` | `2`（安裝工具建議 CPU 數 − 1） | 同時評測幾份提交。和 go-judge 的 `JUDGE_PARALLELISM` 一樣最好：再多只是在 go-judge 裡排隊 |
+| `JUDGE_PARALLELISM` | CPU 數 − 1，每多 1 GB 記憶體才多 1 個，至少 1 | 給 go-judge（compose 的 `go-judge` 服務）：同時執行幾個程式，評測和網站的「測試」合計，其餘排隊。算法在 `go-judge.Dockerfile`；不能是 0（go-judge 會什麼都不跑） |
 | `RUST_LOG` | `info` | log 等級 |
+
+**同時評測數**：兩個數字管的東西不同。`WORKER_CONCURRENCY` 是 worker 同時處理幾份提交（各自讀測資、寫結果）；
+`JUDGE_PARALLELISM` 是 go-judge 同時跑幾個程式，編譯和執行都算，worker 的評測和網站的「測試」排同一個隊伍、沒有優先順序。
+兩個設成一樣：沒人按測試時評測可以用滿 go-judge，尖峰時「測試」排在後面，等超過 15 秒回「忙碌」（`src/lib/test-slots.ts`）。
+
+- **CPU 數 − 1**：留一顆給網站和資料庫。真實作業題的壓力測試（4 顆 CPU）：同時 1 份時 CPU 有 43% 閒著，
+  3 份時處理量約 1.9 倍（每分鐘 38 → 72 份）、排隊時間減半（[壓力測試](./testing#壓力測試)）。
+- **記憶體**：一次編譯最多用 1 GB，所以每多 1 GB 才多 1 個。
+- **不會因為搶 CPU 而誤判 TLE**：TLE 看的是 CPU 時間（上限 = 題目的時間限制），牆上時鐘的上限是它的 3 倍再加 1 秒。
+  滿載時 CPU 時間約多 10%（#161 的 AC 從 0.67 秒變 0.75 秒），時間限制很緊的題目要留意。
+- 2026-12 之前的安裝工具建議的是 CPU 數 ÷ 4（4 顆 CPU 只評 1 份）。
 
 > 用 compose 跑 worker 時，後台的 go-judge 網址請留空或填 `http://go-judge:5050`。
 > 容器裡的 `localhost` 是 worker 自己，填了會讓所有提交停在等待評測。

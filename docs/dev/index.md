@@ -11,6 +11,7 @@ npm run dev                  # 開發模式 http://localhost:3000
 npm run lint                 # ESLint
 npm run build                # 正式建置
 npm run start                # 執行正式建置結果
+npm run cppreference         # 選用：下載 C/C++ 參考文件到 public/cppreference（約 350 MB，git 不追蹤）
 ```
 
 技術棧：Next.js 16（App Router + Turbopack）、React 19、TypeScript、Tailwind CSS v4、PostgreSQL + Drizzle ORM。

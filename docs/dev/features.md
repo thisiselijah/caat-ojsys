@@ -53,6 +53,29 @@
 - 助教是 `course_members.role = 'ta'`，只在那門課有效；練習提交是 `submissions.practice`。
 - 合併前的 migration 0018 把舊的全域助教轉成一般帳號，**沒有**自動指派到任何課程。
 
+## 流量限制
+
+在 Nginx（`scripts/templates/nginx.conf`，安裝文件裡的設定檔是同一份），只算 POST：瀏覽頁面和輪詢提交結果不受影響。
+整間電腦教室常共用一個對外 IP（NAT），依 IP 計算會讓同一班互相拖累，所以登入後依帳號計算：
+
+| 隊伍（zone） | 計算單位 | 門檻 | 用在 |
+|--|--|--|--|
+| `oj_signin` | IP | 每秒 10 次，超過的排隊（最多 300 個） | 首頁的 POST：登入、忘記密碼、登出 |
+| `oj_user` | session cookie | 每秒 5 次，可瞬間 20 次 | 登入後的提交與各種表單 |
+| `oj_test` | session cookie | 每秒 2 次，可瞬間 10 次 | `/api/test`（「測試」），不吃提交的額度 |
+| `oj_guest` | IP | 每秒 10 次，可瞬間 100 次 | 沒登入的 POST（註冊、重設密碼） |
+| `oj_ip` | IP | 每秒 100 次，可瞬間 400 次 | 所有 POST 的總上限 |
+
+- **登入依 IP**：帳號在 POST 的內容裡，Nginx 看不到。猜密碼另有網站的依帳號限制（每個帳號 15 分鐘 10 次），
+  Nginx 這層擋的是「同一個來源對大量帳號猜」。100 人同時登入約 10 秒內完成。
+- **cookie 可以偽造**，用大量假 cookie 就能繞過依帳號的隊伍，所以每個 IP 另有 `oj_ip` 的總上限；教室正常使用碰不到。
+- 門檻用壓力測試估過（[壓力測試](./testing#壓力測試)：100 個學生、同一個 IP、截止前湧入，429 為 0）。
+  系統監控的「共用網路」列出最近有 5 個以上帳號在用的 IP（`src/lib/shared-networks.ts`，記在網站程序的記憶體裡）。
+- **改設定時注意**：同一個 zone 名稱換了計算單位（key）時，`nginx -s reload` 會失敗並繼續用舊設定，
+  但 `nginx -t` 通過、systemd 也說 "Reloaded"，只有 error log 有
+  `[emerg] limit_req "…" uses the "…" key while previously it used the "…" key`。換 key 時連 zone 名稱一起換
+  （舊的 `oj_login` 就是因此改名成 `oj_signin`）。
+
 ## 學生註冊
 
 - 邀請名單存在 `course_invitations`；邀請連結是 `/join/<token>`，驗證信的連結是 `/join/verify/<token>`。
@@ -77,6 +100,15 @@
 - 草稿依「帳號 × 題目 × 題型 × 語言」存在 `localStorage`；登出、閒置自動登出、每次出現登入畫面時全部清掉
   （`clearDrafts`，`src/lib/draft-key.ts`）。
 - 可拖曳的分隔線：`src/components/split.tsx`，比例存在瀏覽器。
+- **C/C++ 參考**：編輯器的語言旁邊有「C++ 參考」（C 是「C 參考」）連結，在新分頁開本站的 cppreference 離線版，考試時也能用。
+  - 來源是 [PeterFeicht/cppreference-doc](https://github.com/PeterFeicht/cppreference-doc) 的 release 檔 `html-book`：
+    它的 repo 只有產生文件的腳本，自己產生要逐頁抓整個 cppreference.com（README 請大家不要這樣做），所以不用 submodule。
+  - `web/scripts/cppreference.ts`（`npm run cppreference`）下載、比對 SHA-256、解開到 `public/cppreference/`（Next 當靜態檔提供，
+    網址 `/cppreference/`），並拿掉每頁都有的 Google Analytics：學生看了哪頁不該送到 Google。同版本已存在就略過。
+    更新版本：改腳本裡的 `VERSION` 與 `SHA256`。`deploy.sh` 每次部署都會執行，失敗只警告。
+  - 沒裝時不顯示連結（`src/lib/cppreference.ts` 每次顯示時檢查腳本最後寫的 `VERSION` 在不在）。路徑要寫死：
+    用變數組出來的話，Turbopack 會把底下兩萬多個檔案都當成相依。e2e 複製網站時跳過這個資料夾。
+  - 內容是 cppreference.com 的，採 CC-BY-SA 3.0 與 GFDL 授權；連結的提示文字標了出處與授權。
 
 ## 題目管理
 
@@ -150,8 +182,13 @@
 ## 系統監控
 
 - 後台：`src/app/dashboard/monitor/`。
-- worker：以 `pg_stat_activity` 中 `LISTEN "submissions"` 的連線判斷，代表「連著資料庫」，不代表一定 Judge 得動。
-  網站與 worker 用不同的資料庫帳號時，網站的帳號需要 `pg_monitor`。
+- worker：以 `pg_stat_activity` 中 `LISTEN "submissions"` 的連線判斷（sqlx 自己重新連線後是 `LISTEN "submissions";`，兩種都算），
+  代表「連著資料庫」，不代表一定 Judge 得動。網站與 worker 用不同的資料庫帳號時，網站的帳號需要 `pg_monitor`。
+- 24 小時的結果方格（`verdict-grid.tsx`）：200 筆以內一格一筆（5 筆 AC 就是 5 格，不會整片綠色）；
+  超過 200 筆改成 200 格、每格 0.5%，最大餘數法分配，出現過的結果至少一格（一筆 SE 也看得到）。方格下方寫著是哪一種。
+  圖都是 `aria-hidden`，數字與圖例才是內容。
+- 方格第一次出現時逐格淡入、比例變了慢慢轉色，只用 CSS（`globals.css` 的 `pop-in`），一律寫成 `motion-safe:`，
+  系統設定「減少動態效果」時靜止。
 - go-judge：由網站伺服器呼叫 `/version`；網站與 worker 用的網址可能不同（`GO_JUDGE_URL`）。
 - 佇列：worker 或 go-judge 掛掉時一律「停擺」；超過 30 秒沒人處理、租約過期時紅燈；等待超過 2 分鐘黃燈。
 - 資料庫停機時：這一頁不丟錯誤，改顯示「資料庫無法連線」與處理指令，並繼續每 5 秒重試（`isDatabaseUnavailable`，`src/db/errors.ts`）。

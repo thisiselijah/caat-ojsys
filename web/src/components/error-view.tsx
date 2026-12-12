@@ -15,7 +15,9 @@ const AUTO_MAX_S = 30;
 
 function autoDelay() {
   if (Date.now() - auto.last > 60_000) auto.count = 0;
-  return Math.min(AUTO_FIRST_S * 2 ** auto.count, AUTO_MAX_S);
+  // ±25 %: pages that failed together (the database came back) don't all retry in the same second.
+  const base = Math.min(AUTO_FIRST_S * 2 ** auto.count, AUTO_MAX_S);
+  return Math.max(1, Math.round(base * (0.75 + Math.random() * 0.5)));
 }
 
 /**
@@ -25,14 +27,14 @@ function autoDelay() {
 export function ErrorView({ error, retry }: { error: unknown; retry: () => void }) {
   const [retrying, startRetry] = useTransition();
   const [left, setLeft] = useState<number | null>(null);
-  // Whether the database is what's missing (src/app/api/health): then say so.
-  const [databaseDown, setDatabaseDown] = useState(false);
+  // Whether the database is what's missing, or the site is busy (src/app/api/health): then say so.
+  const [database, setDatabase] = useState<string | null>(null);
   useEffect(() => console.error(error), [error]);
   useEffect(() => {
     let cancelled = false;
     fetch("/api/health", { cache: "no-store" })
       .then((r) => r.json())
-      .then((h: { database?: string }) => !cancelled && setDatabaseDown(h.database === "down"))
+      .then((h: { database?: string }) => !cancelled && setDatabase(h.database ?? null))
       .catch(() => {});
     return () => {
       cancelled = true;
@@ -60,7 +62,11 @@ export function ErrorView({ error, retry }: { error: unknown; retry: () => void 
   return (
     <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-16 text-center">
       <h2 className="text-lg font-semibold">這一頁沒有載入成功</h2>
-      {databaseDown ? (
+      {database === "busy" ? (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          伺服器現在很忙，稍後會自己重試。已送出的提交不會遺失；這段時間按的提交存在這台電腦上，會自動送出。
+        </p>
+      ) : database === "down" ? (
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
           系統的資料庫暫時無法連線，恢復後這一頁會自己回來。已送出的提交不會遺失；這段時間按的提交存在這台電腦上，恢復後會自動送出。
         </p>

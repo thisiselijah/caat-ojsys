@@ -56,7 +56,8 @@ export function PendingSubmissions() {
       const results = await Promise.all(readPending().filter((p) => !sending.has(p.key)).map(send));
       running = false;
       delay = results.every(Boolean) ? FIRST_DELAY_MS : Math.min(delay * 2, MAX_DELAY_MS);
-      if (readPending().length > 0) timer = setTimeout(round, delay);
+      // ±50 %: browsers that failed together (an outage, a 429) don't all come back in the same second.
+      if (readPending().length > 0) timer = setTimeout(round, delay * (0.5 + Math.random()));
     };
 
     const soon = () => {

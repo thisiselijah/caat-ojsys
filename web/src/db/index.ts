@@ -11,10 +11,12 @@ const envMs = (name: string, fallback: number) => {
 /** Longest a single query may run, on the server. The web app has none that should come close. */
 const STATEMENT_TIMEOUT_MS = envMs("DATABASE_STATEMENT_TIMEOUT_MS", 30 * SECOND);
 
+const POOL_MAX = envMs("DATABASE_POOL_MAX", 10);
+
 function createPool() {
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    max: envMs("DATABASE_POOL_MAX", 10),
+    max: POOL_MAX,
     // Shown in pg_stat_activity, to tell the site's connections from the worker's.
     application_name: "caat-oj-web",
     // Waiting for a free connection, or for a new one to open: give up instead of hanging.
@@ -43,6 +45,15 @@ const pool = globalForDb.pool ?? createPool();
 if (process.env.NODE_ENV !== "production") globalForDb.pool = pool;
 
 export const db = drizzle({ client: pool });
+
+/**
+ * The site's connections right now. `waiting`: requests queued for one, all in use.
+ * With the database up, a request that waits too long fails like an outage does
+ * ("timeout exceeded when trying to connect"): this tells the two apart (src/db/health.ts).
+ */
+export function poolStats() {
+  return { max: POOL_MAX, open: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount };
+}
 
 /** A transaction, as db.transaction() hands it over. */
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];

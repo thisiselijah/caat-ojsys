@@ -145,7 +145,7 @@ sudo systemctl enable docker caat-oj    # 只設成開機啟動，網站由 depl
 ```
 
 用部署腳本完成第一次部署（之後每次更新也用它，見[日常維運](./operations)），再建立第一個教師帳號。
-要沿用之前匯出的資料（重新安裝、搬家）時改照[升級與搬家](./migrate#重新安裝後使用原本的資料)：先還原，再執行 `deploy.sh`。
+要沿用之前匯出的資料（重新安裝、搬家）時改照[搬家與重新安裝](./migrate#重新安裝後使用原本的資料)：先還原，再執行 `deploy.sh`。
 
 ```bash
 cd /opt/caat-oj

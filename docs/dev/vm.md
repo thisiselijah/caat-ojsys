@@ -143,7 +143,7 @@ Hyper-V 的 Default Switch 是 NAT，WSL2 預設開著 Hyper-V 防火牆。
 
 ## 測試更新
 
-改了程式之後，照[日常維運的「更新」](/deploy/operations#更新)走一遍，用 bundle 取代 `git pull` 的來源。
+改了程式之後，照[更新到新版](/deploy/update#更新到新版)走一遍，用 bundle 取代 `git pull` 的來源。
 在開發機 commit 後重新打包，照[把程式放進去](#把程式放進去)的方式複製到測試機，但放到 `/tmp`，再：
 
 ```bash

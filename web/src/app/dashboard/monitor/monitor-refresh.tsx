@@ -40,7 +40,8 @@ export function MonitorRefresh({ serverNow }: { serverNow: number | null }) {
   useEffect(() => {
     const reload = async () => {
       if (document.visibilityState !== "visible") return;
-      const reachable = await fetch("/favicon.ico", { method: "HEAD", cache: "no-store" }).then(
+      // Is the site there at all? /api/health answers whenever it is, the database down or not.
+      const reachable = await fetch("/api/health", { cache: "no-store" }).then(
         (r) => r.ok,
         () => false,
       );

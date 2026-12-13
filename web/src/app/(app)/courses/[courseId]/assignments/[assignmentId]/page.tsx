@@ -65,7 +65,7 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
           <StatusBadge status={assignment.status} />
         </div>
         <p className="text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
-          {dateTimeFormat.format(assignment.startsAt)} 至 {dateTimeFormat.format(assignment.endsAt)}
+          {dateTimeFormat.format(assignment.startsAt)} ~ {dateTimeFormat.format(assignment.endsAt)}
         </p>
         <p className="text-sm text-zinc-600 dark:text-zinc-300">
           計分：<span className="font-medium">{scoringLabels[assignment.scoring].label}</span>

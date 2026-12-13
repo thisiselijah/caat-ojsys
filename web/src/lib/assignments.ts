@@ -59,9 +59,13 @@ export function parseTaipeiInput(value: string): Date | null {
   return !Number.isNaN(date.getTime()) && toTaipeiInput(date) === value ? date : null;
 }
 
+// Zero-padded (2026/01/05 09:05): every date is as wide, so they line up in columns.
 export const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
-  dateStyle: "medium",
-  timeStyle: "short",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
   hourCycle: "h23",
   timeZone: "Asia/Taipei",
 });

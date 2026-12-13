@@ -38,7 +38,7 @@ export function AssignmentHeader({ data, tab }: { data: LoadedAssignment; tab: A
           </span>
         </div>
         <p className="text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
-          {dateTimeFormat.format(a.startsAt)} 至 {dateTimeFormat.format(a.endsAt)}
+          {dateTimeFormat.format(a.startsAt)} ~ {dateTimeFormat.format(a.endsAt)}
         </p>
       </header>
 

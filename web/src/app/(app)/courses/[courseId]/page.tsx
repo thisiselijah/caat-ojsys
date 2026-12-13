@@ -78,9 +78,11 @@ async function Course({ params }: { params: Promise<{ courseId: string }> }) {
                       </Link>
                     </td>
                     <td className="px-4 py-3 tabular-nums text-zinc-600 dark:text-zinc-300">
-                      {dateTimeFormat.format(a.startsAt)}
-                      <br />
-                      <span className="text-zinc-400">至</span> {dateTimeFormat.format(a.endsAt)}
+                      {/* 「~」 after the start, so the start and end times line up on the left. */}
+                      <div className="whitespace-nowrap">
+                        {dateTimeFormat.format(a.startsAt)} <span className="text-zinc-400">~</span>
+                      </div>
+                      <div className="whitespace-nowrap">{dateTimeFormat.format(a.endsAt)}</div>
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge status={a.status} />

@@ -5,7 +5,8 @@ import { canManageCourse, getCurrentUser } from "@/lib/auth";
 import { allowedHere, enforceExamLock } from "@/lib/exam";
 import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
 import { languageNames, sortLanguages } from "@/lib/languages";
-import { getAssignmentForViewer } from "@/lib/student";
+import { examStartsIn, getAssignmentForViewer } from "@/lib/student";
+import { RefreshAtExamStart } from "@/app/(app)/refresh-at-exam-start";
 import { countedRule, formatPoints, myGrades } from "@/lib/grades";
 import { Markdown } from "@/components/markdown";
 import { KindBadge, StatusBadge } from "../../../../assignment-badges";
@@ -52,6 +53,7 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
 
   return (
     <div className="flex flex-col gap-6">
+      <RefreshAtExamStart msUntil={examStartsIn([assignment])} />
       <Link href={`/courses/${course.id}`} className="self-start text-sm text-zinc-500 hover:underline">
         ← {course.nameZh}
       </Link>

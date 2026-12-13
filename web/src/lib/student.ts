@@ -25,7 +25,18 @@ const assignmentColumns = {
   startsAt: assignments.startsAt,
   endsAt: assignments.endsAt,
   status: assignmentStatusSql,
+  /** Until it starts, by the database's clock (negative once it has): see examStartsIn. */
+  msToStart: sql<number>`(extract(epoch from ${assignments.startsAt} - now()) * 1000)::float8`,
 };
+
+/**
+ * When the exams of a list start, for a page to fetch itself again then
+ * (src/app/(app)/refresh-at-exam-start.tsx). Homework starts quietly: its page is a
+ * reload away, and nothing locks.
+ */
+export function examStartsIn(list: { kind: string; msToStart: number }[]): number[] {
+  return list.filter((a) => a.kind === "exam" && a.msToStart > 0).map((a) => a.msToStart);
+}
 
 /**
  * The courses the viewer's lists show, newest term first, each with all its

@@ -3,7 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
 import { dateTimeFormat } from "@/lib/assignments";
-import { getCourseForViewer } from "@/lib/student";
+import { examStartsIn, getCourseForViewer } from "@/lib/student";
+import { RefreshAtExamStart } from "@/app/(app)/refresh-at-exam-start";
 import { semesterLabels } from "@/app/dashboard/courses/constants";
 import { KindBadge, StatusBadge } from "../../assignment-badges";
 import { Narrow } from "../../narrow";
@@ -33,6 +34,7 @@ async function Course({ params }: { params: Promise<{ courseId: string }> }) {
 
   return (
     <div className="flex flex-col gap-6">
+      <RefreshAtExamStart msUntil={examStartsIn(course.assignments)} />
       <header className="flex flex-col gap-1">
         <p className="text-sm text-zinc-500">
           {course.year} 學年度 {semesterLabels[course.semester]}

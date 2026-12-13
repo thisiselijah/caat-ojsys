@@ -192,6 +192,31 @@ describe("results wait for the release", () => {
   });
 });
 
+describe("pages fetch themselves again when an exam starts", () => {
+  // The refresher renders nothing; its props travel in the page's payload (escaped in a script).
+  const waits = (html) => {
+    const m = html.match(/msUntil\\?":\[([^\]]*)\]/);
+    return m ? m[1].split(",").filter(Boolean).map(Number) : null;
+  };
+
+  test("an exam that hasn't started: when, by the database's clock, on every page that shows it", async () => {
+    await db.rows("update assignments set starts_at = now() + interval '1 hour', ends_at = now() + interval '2 hours' where id = $1", [w.exam]);
+    // Homework starting later doesn't count: nothing locks, a reload is enough.
+    await db.rows("update assignments set starts_at = now() + interval '30 minutes' where id = $1", [w.hw]);
+    for (const path of ["/courses", `/courses/${w.course}`, w.examPage]) {
+      const ms = waits((await get(w.student, path)).html);
+      assert.equal(ms?.length, 1, path);
+      assert.ok(ms[0] > 59 * 60_000 && ms[0] <= 60 * 60_000, `${path}: ${ms[0]}`);
+    }
+  });
+
+  test("once it has started, nothing is waited for", async () => {
+    // The exam is open (the world's default): the student is in it, the countdown has the end.
+    assert.deepEqual(waits((await get(w.student, w.examPage)).html), []);
+    assert.match((await get(w.student, w.examPage)).html, /role="timer"/);
+  });
+});
+
 describe("one session", () => {
   test("during an exam only the latest login counts; otherwise all do", async () => {
     const first = { cookie: `session=${await token(w.student.id, randomUUID())}` };

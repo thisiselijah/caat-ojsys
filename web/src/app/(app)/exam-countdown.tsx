@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { examJitter } from "./refresh-at-exam-start";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -13,18 +14,20 @@ function format(ms: number): string {
 /**
  * Time left in the exam. `msLeft` comes from the database's clock and is counted
  * down from when the page arrived, so a wrong clock on the student's computer
- * doesn't matter. At zero the page is refreshed: the exam is over, the lock goes.
+ * doesn't matter. At zero the page is refreshed (a few seconds later, at random, so the
+ * whole class doesn't ask at once): the exam is over, the lock goes.
  */
 export function ExamCountdown({ msLeft }: { msLeft: number }) {
   const router = useRouter();
   const [left, setLeft] = useState(msLeft);
   useEffect(() => {
     const end = performance.now() + msLeft;
+    const refreshAt = -examJitter(); // ms past the end
     let refreshed = false;
     const tick = () => {
       const now = end - performance.now();
       setLeft(now);
-      if (now <= 0 && !refreshed) {
+      if (now <= refreshAt && !refreshed) {
         refreshed = true;
         router.refresh();
       }

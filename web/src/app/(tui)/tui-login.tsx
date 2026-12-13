@@ -196,7 +196,7 @@ export function TuiLogin() {
             )}
           </span>
         </form>
-        {pending && <p className="text-zinc-500">{isForgot ? "寄送中…" : "驗證中…"}</p>}
+        {pending && <p className="text-zinc-400">{isForgot ? "寄送中…" : "驗證中…"}</p>}
       </div>
     </TuiWindow>
   );

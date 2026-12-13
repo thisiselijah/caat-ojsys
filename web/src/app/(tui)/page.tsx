@@ -14,7 +14,7 @@ export default function Home() {
     <Suspense
       fallback={
         <TuiWindow>
-          <p className="text-zinc-500">載入中…</p>
+          <p className="text-zinc-400">載入中…</p>
         </TuiWindow>
       }
     >
@@ -79,12 +79,12 @@ function Announcements({ list }: { list: Announcement[] }) {
               {a.pinned && <span className="text-amber-300">[置頂] </span>}
               {a.title}
             </Link>
-            <span className="shrink-0 tabular-nums text-zinc-500">{announcementDateFormat.format(a.startsAt)}</span>
+            <span className="shrink-0 tabular-nums text-zinc-400">{announcementDateFormat.format(a.startsAt)}</span>
           </li>
         ))}
       </ul>
       {list.length > SHOWN && (
-        <Link href="/courses#announcements" className="mt-1 block text-zinc-500 underline-offset-4 hover:text-zinc-300 hover:underline">
+        <Link href="/courses#announcements" className="mt-1 block text-zinc-400 underline-offset-4 hover:text-zinc-300 hover:underline">
           還有 {list.length - SHOWN} 則 →
         </Link>
       )}

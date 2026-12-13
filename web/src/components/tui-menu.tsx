@@ -77,7 +77,7 @@ export function TuiMenu({ items }: { items: TuiMenuItem[] }) {
               <span aria-hidden className="w-3">
                 {active ? "▸" : ""}
               </span>
-              <span aria-hidden className={active ? "" : "text-zinc-500"}>
+              <span aria-hidden className={active ? "" : "text-zinc-400"}>
                 {i + 1}.
               </span>
               {item.label}

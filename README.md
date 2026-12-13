@@ -28,7 +28,7 @@ cd docs && npm ci && npm run dev   # http://localhost:5173
 
 ## Quick Start for Development
 
-需要 Docker 與 Node.js 22.18 以上（開發與測試用 26）。
+需要 Docker 與 Node.js 22.18 以上（開發與測試用 26）。逐步說明、匯入其他資料庫見 [`docs/dev/index.md`](docs/dev/index.md)。
 
 ```bash
 docker compose up -d --build       # PostgreSQL、Mailpit、go-judge、worker

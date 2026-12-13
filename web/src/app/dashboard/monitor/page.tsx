@@ -6,8 +6,8 @@ import { isDatabaseUnavailable } from "@/db/errors";
 import { databaseState } from "@/db/health";
 import { requireTeacher } from "@/lib/auth";
 import { getSession } from "@/lib/session";
-import { SHARED_MIN_ACCOUNTS, SHARED_WINDOW_MINUTES, sharedNetworks } from "@/lib/shared-networks";
-import { getMonitor, type HealthState, type Monitor, TIMELINE_MINUTES } from "./data";
+import { SHARED_MIN_ACCOUNTS, SHARED_WINDOW_MINUTES } from "@/lib/shared-networks";
+import { getMonitor, getSharedNetworks, type HealthState, type Monitor, TIMELINE_MINUTES } from "./data";
 import { MonitorRefresh } from "./monitor-refresh";
 import { UsageChart } from "./usage-chart";
 import { VerdictGrid } from "./verdict-grid";
@@ -40,9 +40,10 @@ function duration(seconds: number | null): string {
 
 async function MonitorView() {
   let monitor: Monitor;
+  let shared: Awaited<ReturnType<typeof getSharedNetworks>>;
   try {
     await requireTeacher();
-    monitor = await getMonitor();
+    [monitor, shared] = await Promise.all([getMonitor(), getSharedNetworks()]);
   } catch (err) {
     // The database is down: say so here, the page that is open when it matters, and
     // keep refreshing. Who is looking can't be checked now; this shows nothing but that.
@@ -50,7 +51,6 @@ async function MonitorView() {
     throw err;
   }
   const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams } = monitor;
-  const shared = sharedNetworks();
 
   return (
     <div className="flex flex-col gap-6">
@@ -166,11 +166,14 @@ async function MonitorView() {
           <Empty>沒有。</Empty>
         ) : (
           <>
-            <Table head={["IP", "帳號數"]}>
+            <Table head={["IP", "帳號數", "帳號"]}>
               {shared.map((n) => (
-                <tr key={n.ip}>
+                <tr key={n.ip} className="align-top">
                   <td className="px-4 py-2 font-mono">{n.ip}</td>
-                  <td className="px-4 py-2 tabular-nums">{n.accounts}</td>
+                  <td className="px-4 py-2 tabular-nums">{n.accounts.length}</td>
+                  <td className="px-4 py-2">
+                    <SharedAccounts accounts={n.accounts} />
+                  </td>
                 </tr>
               ))}
             </Table>
@@ -404,6 +407,24 @@ function Section({ title, note, children }: { title: string; note?: string; chil
       </h3>
       {children}
     </section>
+  );
+}
+
+/** A whole class can share one IP: the first few, the rest behind a toggle. */
+const SHARED_SHOWN = 8;
+function SharedAccounts({ accounts }: { accounts: string[] }) {
+  const list = (names: string[]) => <span className="font-mono text-xs leading-6">{names.join("、")}</span>;
+  if (accounts.length <= SHARED_SHOWN) return list(accounts);
+  return (
+    <details className="group">
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        {list(accounts.slice(0, SHARED_SHOWN))}
+        <span className="ml-2 text-xs text-zinc-500 underline-offset-4 hover:underline group-open:hidden dark:text-zinc-400">
+          另外 {accounts.length - SHARED_SHOWN} 個
+        </span>
+      </summary>
+      {list(accounts.slice(SHARED_SHOWN))}
+    </details>
   );
 }
 

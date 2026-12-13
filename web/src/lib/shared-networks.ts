@@ -27,13 +27,14 @@ export function noteClient(ip: string, userId: number) {
   if (seen.size > MAX_IPS) seen.delete(seen.keys().next().value!);
 }
 
-export function sharedNetworks(): { ip: string; accounts: number }[] {
+/** The IPs with enough accounts, most first, and those accounts' ids. */
+export function sharedNetworks(): { ip: string; userIds: number[] }[] {
   const since = Date.now() - WINDOW_MS;
   const shared = [];
   for (const [ip, accounts] of seen) {
     for (const [id, at] of accounts) if (at < since) accounts.delete(id);
     if (accounts.size === 0) seen.delete(ip);
-    else if (accounts.size >= SHARED_MIN_ACCOUNTS) shared.push({ ip, accounts: accounts.size });
+    else if (accounts.size >= SHARED_MIN_ACCOUNTS) shared.push({ ip, userIds: [...accounts.keys()] });
   }
-  return shared.sort((a, b) => b.accounts - a.accounts);
+  return shared.sort((a, b) => b.userIds.length - a.userIds.length);
 }

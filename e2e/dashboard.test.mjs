@@ -942,17 +942,35 @@ describe("monitor", () => {
   test("many accounts on one IP are listed as a shared network", async () => {
     // Nginx sets X-Real-IP (scripts/templates/nginx.conf); here nothing is in between.
     const from = async (ip, n) => {
+      const accounts = [];
       for (let i = 0; i < n; i++) {
         const s = await user("student");
         await fetch(`${base}/courses`, { headers: { Cookie: s.cookie, "X-Real-IP": ip } }).then((r) => r.text());
+        accounts.push(s.account);
       }
+      return accounts;
     };
-    await from("203.0.113.7", 5);
-    await from("198.51.100.9", 4);
+    const shared = await from("203.0.113.7", 5);
+    const few = await from("198.51.100.9", 4);
     const html = await page(teacher.cookie, "/dashboard/monitor");
     assert.match(html, /共用網路/);
     assert.match(html, /203\.0\.113\.7<\/td><td[^>]*>5</, "five accounts: listed");
+    assert.ok(html.includes(shared.join("、")), "by name, in order");
     assert.doesNotMatch(html, /198\.51\.100\.9/, "four: not yet");
+    for (const account of few) assert.ok(!html.includes(account), `${account}: not listed`);
+  });
+
+  test("a whole class on one IP: the first accounts, the rest behind a toggle", async () => {
+    const accounts = [];
+    for (let i = 0; i < 12; i++) {
+      const s = await user("student");
+      await fetch(`${base}/courses`, { headers: { Cookie: s.cookie, "X-Real-IP": "192.0.2.44" } }).then((r) => r.text());
+      accounts.push(s.account);
+    }
+    const html = await page(teacher.cookie, "/dashboard/monitor");
+    const row = html.slice(html.indexOf("192.0.2.44"), html.indexOf("</tr>", html.indexOf("192.0.2.44")));
+    assert.ok(row.includes(accounts.slice(0, 8).join("、")) && row.includes(accounts.slice(8).join("、")), "all twelve, in two parts");
+    assert.match(row, /<details[\s\S]*另外 (<!-- -->)?4(<!-- -->)? 個/);
   });
 
   test("students and visitors see none of it", async () => {

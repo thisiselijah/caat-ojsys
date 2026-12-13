@@ -1,8 +1,9 @@
 import "server-only";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { problems, submissions, type Verdict } from "@/db/schema";
+import { problems, submissions, users, type Verdict } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
+import { sharedNetworks } from "@/lib/shared-networks";
 
 /** A submission that is due and still waiting this long, with none being judged, means nobody takes them. */
 const STALLED_AFTER_SECONDS = 30;
@@ -288,4 +289,20 @@ function overall(parts: [name: string, health: Health][]): { state: HealthState;
     case "down":
       return { state: "down", text: `目前無法 Judge：${named("down").join("、")}` };
   }
+}
+
+/**
+ * The IPs many accounts use at once (src/lib/shared-networks.ts), with those accounts by
+ * name, in order. An account deleted since it was seen is left out.
+ */
+export async function getSharedNetworks(): Promise<{ ip: string; accounts: string[] }[]> {
+  const shared = sharedNetworks();
+  const ids = [...new Set(shared.flatMap((n) => n.userIds))];
+  if (ids.length === 0) return [];
+  const rows = await db.select({ id: users.id, account: users.account }).from(users).where(inArray(users.id, ids));
+  const names = new Map(rows.map((r) => [r.id, r.account]));
+  return shared.map((n) => ({
+    ip: n.ip,
+    accounts: n.userIds.flatMap((id) => names.get(id) ?? []).sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
+  }));
 }

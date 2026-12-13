@@ -13,7 +13,7 @@ import {
   type Problem,
   type ProblemMode,
 } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { requireProblemStaff } from "@/lib/auth";
 import type { DeleteResult } from "@/components/delete-button";
 import { getLanguage, languageNames, MAX_SOURCE_BYTES, type LanguageId } from "@/lib/languages";
 import { functionLanguages } from "@/lib/problem-templates";
@@ -91,7 +91,7 @@ function normalize(key: Field, value: string): string {
  * from; with `verify`, also queues a check of what is then stored.
  */
 export async function saveWorkbench(problemId: number, edits: Edits, verify: boolean): Promise<SaveResult> {
-  const user = await requireStaff();
+  const user = await requireProblemStaff(problemId);
   if (!isId(problemId) || typeof edits !== "object" || edits === null) return { ok: false, error: "參數錯誤" };
   const entries = Object.entries(edits) as [Field, { from: string; to: string }][];
   for (const [key, edit] of entries) {
@@ -251,7 +251,7 @@ export type SimpleResult = { error: string } | { message: string };
  * picked by the staff from a check, and checks again.
  */
 export async function acceptAnswers(problemId: number, checkId: number, testcaseIds: number[]): Promise<SimpleResult> {
-  const user = await requireStaff();
+  const user = await requireProblemStaff(problemId);
   if (!isId(problemId) || !isId(checkId) || !Array.isArray(testcaseIds)) return { error: "參數錯誤" };
   if (testcaseIds.length === 0 || testcaseIds.length > TESTCASES_MAX || !testcaseIds.every(isId)) {
     return { error: "請選擇要填入的答案" };
@@ -292,7 +292,7 @@ export async function acceptAnswers(problemId: number, checkId: number, testcase
 
 /** The whole output of a case in a check, to look at before accepting it. */
 export async function loadCheckOutput(problemId: number, checkId: number, position: number): Promise<string | null> {
-  await requireStaff();
+  await requireProblemStaff(problemId);
   if (!isId(problemId) || !isId(checkId) || !isId(position)) return null;
   const [row] = await db
     .select({ output: submissionResults.actualOutput })
@@ -314,7 +314,7 @@ export async function loadCheckOutput(problemId: number, checkId: number, positi
 const versionSql = sql<string>`md5(${testcases.input}) || coalesce(md5(${testcases.output}), '-')`;
 
 export async function loadTestcase(problemId: number, testcaseId: number) {
-  await requireStaff();
+  await requireProblemStaff(problemId);
   if (!isId(problemId) || !isId(testcaseId)) return null;
   const [row] = await db
     .select({ input: testcases.input, output: testcases.output, version: versionSql })
@@ -329,7 +329,7 @@ export async function updateTestcase(
   version: string,
   formData: FormData,
 ): Promise<SimpleResult> {
-  await requireStaff();
+  await requireProblemStaff(problemId);
   if (!isId(problemId) || !isId(testcaseId) || typeof version !== "string") return { error: "參數錯誤" };
   const input = await readSide(formData, "input");
   if (typeof input !== "string") return input;
@@ -375,7 +375,7 @@ export async function addTestcase(
   _prev: TestcaseFormState,
   formData: FormData,
 ): Promise<TestcaseFormState> {
-  await requireStaff();
+  await requireProblemStaff(problemId);
 
   const rawInput = String(formData.get("input") ?? "");
   const rawOutput = String(formData.get("output") ?? "");
@@ -419,7 +419,7 @@ export async function addTestcase(
 
 /** Bound: `deleteTestcase.bind(null, problemId, testcaseId)`. */
 export async function deleteTestcase(problemId: number, testcaseId: number): Promise<DeleteResult> {
-  await requireStaff();
+  await requireProblemStaff(problemId);
   if (!isId(problemId) || !isId(testcaseId)) return { error: "參數錯誤" };
   await db.transaction(async (tx) => {
     // Problem first: the revision trigger updates it.
@@ -437,7 +437,7 @@ export async function deleteTestcase(problemId: number, testcaseId: number): Pro
  * (verification/sample_toggle.py checks both against every interleaving).
  */
 export async function setSample(problemId: number, testcaseId: number, sample: boolean): Promise<DeleteResult> {
-  await requireStaff();
+  await requireProblemStaff(problemId);
   if (!isId(problemId) || !isId(testcaseId) || typeof sample !== "boolean") return { error: "參數錯誤" };
   await db
     .update(testcases)

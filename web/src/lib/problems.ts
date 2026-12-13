@@ -1,22 +1,26 @@
 import "server-only";
 import { problemLanguageListSql } from "@/lib/problem-languages";
-import { and, asc, desc, eq, exists, inArray, isNotNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, lte, not, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courseMembers, courses, problemLanguages, problems, testcases } from "@/db/schema";
 import { ALL_LANGUAGES, isLanguageId, sortLanguages } from "@/lib/languages";
-import { isStaff, type CurrentUser } from "@/lib/auth";
+import { isStaff, isTeacher, type CurrentUser } from "@/lib/auth";
+import { heldBackSql } from "@/lib/exam";
 
 type Viewer = CurrentUser;
 
 /**
  * Who can see a problem:
- * - teachers, and TAs of any course: every problem (the bank is shared);
+ * - teachers: every problem;
+ * - TAs of any course: every problem (the bank is shared), but those of exams not yet
+ *   started in a course where they are a student (heldBackSql);
  * - students: problems in an assignment of a course they belong to, once
  *   that assignment has started (so exam problems don't leak early).
- * Returns undefined (no filter) for staff.
+ * Returns undefined (no filter) for teachers.
  */
 function visibleTo(viewer: Viewer): SQL | undefined {
-  if (isStaff(viewer)) return undefined;
+  if (isTeacher(viewer)) return undefined;
+  if (isStaff(viewer)) return not(heldBackSql(viewer.id));
   return exists(
     db
       .select({ one: sql`1` })

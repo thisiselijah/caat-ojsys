@@ -17,6 +17,7 @@ import {
   type ScoringMode,
 } from "@/db/schema";
 import { isTeacher, requireAssignmentManager, requireCourseManager } from "@/lib/auth";
+import { problemHeldBack } from "@/lib/exam";
 import { deleteAllSubmissions, HAS_SUBMISSIONS, hasKeptSubmissions, isKept, TEACHER_ONLY } from "@/lib/deletion";
 import { parseIpRules } from "@/lib/exam";
 import { ALL_LANGUAGES, languageNames, sortLanguages, type LanguageId } from "@/lib/languages";
@@ -288,7 +289,7 @@ export async function addAssignmentProblem(
   _prev: AddProblemState,
   formData: FormData,
 ): Promise<AddProblemState> {
-  await requireAssignmentManager(assignmentId);
+  const user = await requireAssignmentManager(assignmentId);
 
   const problemIdRaw = String(formData.get("problemId") ?? "");
   const scoreRaw = String(formData.get("score") ?? "").trim();
@@ -298,6 +299,8 @@ export async function addAssignmentProblem(
   if (!Number.isInteger(assignmentId)) return fail("參數錯誤");
   const problemId = Number(problemIdRaw);
   if (!problemIdRaw || !Number.isInteger(problemId)) return fail("請選擇題目");
+  // Held back from this TA (an exam not yet started in a course they take): as if missing.
+  if (!isTeacher(user) && (await problemHeldBack(user.id, problemId))) return fail("題目或作業不存在，可能已被刪除");
   const score = Number(scoreRaw);
   if (!scoreRaw || !Number.isInteger(score) || score < 0 || score > SCORE_MAX) {
     return fail(`配分需為 0–${SCORE_MAX} 的整數`);

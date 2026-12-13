@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { isTeacher, requireStaff } from "@/lib/auth";
+import { problemHeldBack } from "@/lib/exam";
 import { getWorkbench } from "./data";
 import { BackToBank } from "./ui";
 import { Workbench } from "./workbench";
@@ -40,6 +41,8 @@ async function Editor({ params }: { params: Promise<{ id: string }> }) {
 
   const problemId = Number((await params).id);
   if (!Number.isInteger(problemId) || problemId <= 0) notFound();
+  // Held back from this TA (an exam not yet started in a course they take): as if missing.
+  if (!isTeacher(user) && (await problemHeldBack(user.id, problemId))) notFound();
   const data = await getWorkbench(problemId);
   if (!data) notFound();
 

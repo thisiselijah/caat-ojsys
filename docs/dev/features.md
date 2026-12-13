@@ -51,6 +51,11 @@
 
 - 判斷都在 `src/lib/auth.ts`；每個頁面與 Server Action 各自檢查。`e2e/permissions.test.mjs` 逐一測試，新增的 action 沒有歸類時測試會失敗。
 - 助教是 `course_members.role = 'ta'`，只在那門課有效；練習提交是 `submissions.practice`。
+- 題庫是共用的：任何一門課的助教都看得到所有題目，**但他自己當學生的課，還沒開始的考試題目除外**
+  （`src/lib/exam.ts` 的 `heldBackSql`；作業不算，題庫的題目常被重複使用）。題目頁、後台題庫、後台題目頁與它的 action
+  （`requireProblemStaff`）、加題目到作業、練習提交都照這個規則。這門課的考試進行中，他就是被鎖住的學生：
+  `requireStaff`、`requireCourseManager` 會把他送回考試，後台和考場 IP 限制都繞不過。
+  對應的 TLA+ 模型與反例見[身分改變時誰看得到考題](./testing#身分改變時誰看得到考題)。
 - 合併前的 migration 0018 把舊的全域助教轉成一般帳號，**沒有**自動指派到任何課程。
 
 ## 流量限制

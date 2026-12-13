@@ -1,10 +1,11 @@
 import Link from "next/link";
 import Form from "next/form";
 import { Suspense } from "react";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, not, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courses, problemLanguages, problems, testcases, users, type Verdict } from "@/db/schema";
-import { requireStaff } from "@/lib/auth";
+import { isTeacher, requireStaff } from "@/lib/auth";
+import { heldBackSql } from "@/lib/exam";
 import { assignmentStatusSql } from "@/lib/assignment-status";
 import { kindLabels, statusLabels } from "@/lib/assignments";
 import { languageLabel, languageNames, sortLanguages } from "@/lib/languages";
@@ -40,7 +41,7 @@ export default function ProblemsPage(props: PageProps<"/dashboard/problems">) {
 const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : "");
 
 async function ProblemTable({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await requireStaff(); // reads the session, so everything below is request-time
+  const user = await requireStaff(); // reads the session, so everything below is request-time
   const params = await searchParams;
   const q = one(params.q).trim();
   const show: Show = one(params.show) in shows ? (one(params.show) as Show) : "all";
@@ -62,6 +63,8 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
     })
     .from(problems)
     .leftJoin(users, eq(problems.createdBy, users.id))
+    // Not those held back from this TA: an exam not yet started in a course they take.
+    .where(isTeacher(user) ? undefined : not(heldBackSql(user.id)))
     .orderBy(desc(problems.id));
 
   // The latest check of each problem's reference, in each language (submissions_check_idx).

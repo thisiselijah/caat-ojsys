@@ -286,3 +286,84 @@ describe("allowed IPs", () => {
   });
 });
 
+
+// A student of the exam's course who is also a TA of another course sees the shared bank,
+// but the exam's problems only as a student: verification/ExamVisibility.tla, whose
+// counterexamples these were before the fix.
+describe("a TA of another course who takes the exam", () => {
+  const STATEMENT = "EXAM_STATEMENT_TEXT";
+  let both, otherTa, other, otherHw, bankOnly, hidden;
+
+  beforeEach(async () => {
+    await db.rows("update problems set description = $1 where id = $2", [STATEMENT, w.inExam]);
+    other = await id("insert into courses (name_zh, name_en, year, semester) values ('資料結構', 'DS', 115, 1)");
+    otherHw = await id("insert into assignments (course_id, title, starts_at, ends_at) values ($1, '資結作業', now() + interval '1 day', now() + interval '2 days')", [other]);
+    bankOnly = await id("insert into problems (title) values ($1)", [`題庫題${serial}`]);
+    both = await user();
+    otherTa = await user();
+    await db.rows("insert into course_members (course_id, user_id, role) values ($1, $2, 'student'), ($3, $2, 'ta'), ($3, $4, 'ta')", [w.course, both.id, other, otherTa.id]);
+    hidden = (await db.one("select id from testcases where problem_id = $1 and not is_sample", [w.inExam])).id;
+  });
+
+  const shows = (html) => html.includes(STATEMENT) || html.includes("HIDDEN_INPUT");
+  const notYet = () => db.rows("update assignments set starts_at = now() + interval '1 day', ends_at = now() + interval '2 days' where id = $1", [w.exam]);
+
+  test("before the exam: kept from them, everywhere a TA could read it", async () => {
+    await notYet();
+    assert.ok(!shows((await get(both, `/problems/${w.inExam}`)).html), "the problem page");
+    assert.ok(!shows((await get(both, `/dashboard/problems/${w.inExam}`)).html), "the workbench");
+    const bank = (await get(both, "/dashboard/problems")).html;
+    const { title } = await db.one("select title from problems where id = $1", [w.inExam]);
+    const bankTitle = (await db.one("select title from problems where id = $1", [bankOnly])).title;
+    assert.ok(bank.includes(bankTitle) && !bank.includes(`>${title}<`), "the bank lists the rest, not it");
+    // Its test data through the workbench's actions, and into an assignment of their own course.
+    assert.equal((await act(both, `/dashboard/problems/${w.inExam}`, "loadTestcase", [w.inExam, hidden])).location, "/");
+    assert.equal((await act(both, `/dashboard/problems/${bankOnly}`, "loadTestcase", [bankOnly, hidden])).location, null, "other problems: as before");
+    const add = await act(both, `/dashboard/courses/${other}/assignments/${otherHw}`, "addAssignmentProblem", [otherHw, undefined, form({ problemId: String(w.inExam), score: "10" })]);
+    assert.equal(add.value.status, "error");
+    assert.equal((await db.one("select count(*)::int as n from assignment_problems where assignment_id = $1", [otherHw])).n, 0);
+    const named = new RegExp(`${title}(?!\\d)`);
+    assert.doesNotMatch((await get(both, `/dashboard/courses/${other}/assignments/${otherHw}`)).html, named, "not offered for their assignment");
+    // Nor judged as practice: the verdicts would tell about its hidden test data.
+    const practice = await act(both, `/problems/${w.inExam}`, "submitSolution", [{ key: randomUUID(), problemId: w.inExam, assignmentId: null, language: "cpp", code: "int main(){}" }]);
+    assert.equal(practice.value.ok, false);
+    assert.equal((await db.one("select count(*)::int as n from submissions where user_id = $1", [both.id])).n, 0);
+    // A TA who doesn't take the course still sees the whole bank.
+    assert.ok((await get(otherTa, `/problems/${w.inExam}`)).html.includes(STATEMENT));
+    assert.ok(shows((await get(otherTa, `/dashboard/problems/${w.inExam}`)).html));
+  });
+
+  test("during the exam: no dashboard, and the problem only from the allowed IPs", async () => {
+    await db.rows("update assignments set allowed_ips = '10.1.0.0/16' where id = $1", [w.exam]);
+    const outside = { "X-Real-IP": "192.0.2.1" };
+    for (const path of ["/dashboard/courses", "/dashboard/problems", `/dashboard/problems/${w.inExam}`, `/dashboard/courses/${other}/members`]) {
+      const res = await get(both, path, outside);
+      assert.equal(res.to, w.examPage, path);
+      assert.ok(!shows(res.html), path);
+    }
+    assert.equal((await act(both, `/dashboard/problems/${w.inExam}`, "loadTestcase", [w.inExam, hidden], outside)).location, w.examPage);
+    assert.ok(!shows((await get(both, `/problems/${w.inExam}`, outside)).html), "outside the room");
+    const inside = await get(both, `/problems/${w.inExam}`, { "X-Real-IP": "10.1.2.3" });
+    assert.ok(inside.html.includes(STATEMENT), "in the room, as a student");
+    assert.ok(!inside.html.includes("管理後台"), "the sidebar doesn't lead away from the exam");
+  });
+
+  test("after the exam: the bank and the dashboard as before", async () => {
+    await db.rows("update assignments set ends_at = now() - interval '1 second' where id = $1", [w.exam]);
+    assert.ok((await get(both, `/problems/${w.inExam}`)).html.includes(STATEMENT));
+    assert.equal((await get(both, `/dashboard/problems/${w.inExam}`)).to, null);
+  });
+});
+
+describe("a TA made a student of the course", () => {
+  test("the next request goes by the new role", async () => {
+    await db.rows("update problems set description = 'EXAM_STATEMENT_TEXT' where id = $1", [w.inExam]);
+    await db.rows("update assignments set starts_at = now() + interval '1 day', ends_at = now() + interval '2 days' where id = $1", [w.exam]);
+    assert.ok((await get(w.ta, `/problems/${w.inExam}`)).html.includes("EXAM_STATEMENT_TEXT"), "as a TA");
+    await db.rows("update course_members set role = 'student' where course_id = $1 and user_id = $2", [w.course, w.ta.id]);
+    assert.ok(!(await get(w.ta, `/problems/${w.inExam}`)).html.includes("EXAM_STATEMENT_TEXT"), "as a student");
+    const bench = await get(w.ta, `/dashboard/problems/${w.inExam}`);
+    assert.equal(bench.to, "/");
+    assert.ok(!bench.html.includes("HIDDEN_INPUT"));
+  });
+});

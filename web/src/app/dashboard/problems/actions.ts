@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { assignmentProblems, problems, submissions } from "@/db/schema";
-import { isTeacher, requireStaff } from "@/lib/auth";
+import { isTeacher, requireProblemStaff, requireStaff } from "@/lib/auth";
 import {
   deleteAllSubmissions,
   deleteDisposableSubmissions,
@@ -86,7 +86,7 @@ export async function createProblem(_prev: ProblemFormState, formData: FormData)
  * an assignment, no student's submission.
  */
 export async function deleteProblem(problemId: number): Promise<DeleteResult> {
-  const user = await requireStaff();
+  const user = await requireProblemStaff(problemId);
   // Bound arguments come back from the client, so don't trust their type.
   if (!isId(problemId)) return { error: "參數錯誤" };
   const teacher = isTeacher(user);

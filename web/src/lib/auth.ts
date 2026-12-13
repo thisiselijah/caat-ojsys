@@ -5,7 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignments, revokedSessions, users, type Identity } from "@/db/schema";
 import { clientIp } from "@/lib/client-ip";
-import { openExamsFor } from "@/lib/exam";
+import { examLock, openExamsFor, problemHeldBack } from "@/lib/exam";
 import { noteClient } from "@/lib/shared-networks";
 import { getSession } from "@/lib/session";
 
@@ -89,10 +89,32 @@ export function userLabel(user: Roles): string {
 // Use one of these at the top of every dashboard page and action.
 // Whoever isn't allowed goes to / (the menu, or the login when logged out).
 
+/**
+ * A TA who is a student of a course whose exam is going on is that student first: no
+ * dashboard until it ends, so neither the bank nor the allowed IPs can be gone around
+ * (verification/ExamVisibility.tla). Teachers are never locked.
+ */
+async function outsideExam(user: CurrentUser) {
+  if (isTeacher(user)) return;
+  const lock = await examLock(user.id);
+  if (lock) redirect(lock.home);
+}
+
 /** For what all staff share: the course list and the problem bank. */
 export async function requireStaff() {
   const user = await getCurrentUser();
   if (!user || !isStaff(user)) redirect("/");
+  await outsideExam(user);
+  return user;
+}
+
+/**
+ * For one problem of the bank: staff, and not a problem held back from them (an exam
+ * not yet started, of a course where they are a student: src/lib/exam.ts heldBackSql).
+ */
+export async function requireProblemStaff(problemId: number) {
+  const user = await requireStaff();
+  if (!isTeacher(user) && (!Number.isInteger(problemId) || (await problemHeldBack(user.id, problemId)))) redirect("/");
   return user;
 }
 
@@ -106,6 +128,7 @@ export async function requireTeacher() {
 export async function requireCourseManager(courseId: number) {
   const user = await getCurrentUser();
   if (!user || !canManageCourse(user, courseId)) redirect("/");
+  await outsideExam(user);
   return user;
 }
 

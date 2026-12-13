@@ -14,6 +14,7 @@ import {
   type Verdict,
 } from "@/db/schema";
 import { canManageCourse, isStaff, isTeacher, type CurrentUser } from "@/lib/auth";
+import { problemHeldBack } from "@/lib/exam";
 import { assignmentStatusSql, resultsHiddenSql } from "@/lib/assignment-status";
 import type { AssignmentStatus } from "@/lib/assignments";
 import { sortLanguages, type LanguageId } from "@/lib/languages";
@@ -34,7 +35,8 @@ export type SubmitTarget = {
  * Where the viewer may submit this problem:
  * - members of a course, its TAs included: its assignments that contain it (only
  *   `open` ones accept submissions; the others are listed so the UI can say why);
- * - staff: also practice submissions (no assignment), for checking the problem.
+ * - staff: also practice submissions (no assignment), for checking the problem; not on
+ *   one held back from them (src/lib/exam.ts heldBackSql).
  */
 export async function getSubmitTargets(viewer: Viewer, problemId: number) {
   if (isTeacher(viewer)) return { targets: [] as SubmitTarget[], practice: true };
@@ -68,7 +70,9 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
         languages: sortLanguages(r.languages),
       }),
     ),
-    practice: isStaff(viewer),
+    // Not on a problem held back from them (an exam not yet started in a course they
+    // take): its verdicts would tell about its hidden test data.
+    practice: isStaff(viewer) && !(await problemHeldBack(viewer.id, problemId)),
   };
 }
 

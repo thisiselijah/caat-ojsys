@@ -71,13 +71,13 @@ export function TuiMenu({ items }: { items: TuiMenuItem[] }) {
           const active = i === selected;
           const className =
             "flex w-full items-center gap-2 px-2 py-1 text-left outline-none " +
-            (active ? "bg-green-400 text-zinc-950" : "text-zinc-200 hover:text-white");
+            (active ? "bg-term-accent text-zinc-950" : "text-zinc-200 hover:text-white");
           const content = (
             <>
               <span aria-hidden className="w-3">
                 {active ? "▸" : ""}
               </span>
-              <span aria-hidden className={active ? "" : "text-zinc-500"}>
+              <span aria-hidden className={active ? "" : "text-zinc-400"}>
                 {i + 1}.
               </span>
               {item.label}

@@ -85,11 +85,11 @@ export function TuiLogin() {
 
   // A done-and-dusted step fades; why you were logged out stays, for whoever comes back to it.
   const notice = (joined || reset) ? (
-    <Flash of={params} tone="success" color="text-green-400" className="mb-4">
+    <Flash of={params} tone="success" color="text-term-green" className="mb-4">
       {joined ? "✓ 已加入課程，請用原本的密碼登入。" : "✓ 已設定新密碼，請重新登入。"}
     </Flash>
   ) : idle ? (
-    <p role="status" className="mb-4 text-amber-400">
+    <p role="status" className="mb-4 text-term-orange">
       已超過 10 分鐘沒有操作，為了安全已自動登出，請重新登入。
     </p>
   ) : null;
@@ -99,7 +99,7 @@ export function TuiLogin() {
       <TuiWindow footer={<TuiMenuHint />}>
         {term.lines.length === 0 && notice}
         {term.lines.map((line, i) => (
-          <Flash key={i} of={term} tone="success" color="text-green-400" className="mb-4">
+          <Flash key={i} of={term} tone="success" color="text-term-green" className="mb-4">
             {line.text}
           </Flash>
         ))}
@@ -136,11 +136,11 @@ export function TuiLogin() {
         {term.lines.map((line, i) => (
           <p
             key={i}
-            className={line.tone === "error" ? "text-red-400" : "text-zinc-300"}
+            className={line.tone === "error" ? "text-term-red" : "text-zinc-300"}
           >
             {line.text.startsWith("$ ") ? (
               <>
-                <span className="text-green-400">$</span>
+                <span className="text-term-accent">$</span>
                 {line.text.slice(1)}
               </>
             ) : (
@@ -183,20 +183,20 @@ export function TuiLogin() {
               className={
                 "peer w-full bg-transparent p-0 outline-none " +
                 // Like a real terminal, the password isn't echoed at all.
-                (isPassword ? "text-transparent caret-transparent" : "text-zinc-100 caret-green-400")
+                (isPassword ? "text-transparent caret-transparent" : "text-zinc-100 caret-term-accent")
               }
             />
             {isPassword && (
               <span
                 aria-hidden
-                className="pointer-events-none absolute top-0 left-0 hidden animate-pulse text-green-400 peer-focus:inline"
+                className="pointer-events-none absolute top-0 left-0 hidden animate-pulse text-term-accent peer-focus:inline"
               >
                 █
               </span>
             )}
           </span>
         </form>
-        {pending && <p className="text-zinc-500">{isForgot ? "寄送中…" : "驗證中…"}</p>}
+        {pending && <p className="text-zinc-400">{isForgot ? "寄送中…" : "驗證中…"}</p>}
       </div>
     </TuiWindow>
   );

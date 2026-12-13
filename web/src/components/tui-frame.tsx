@@ -30,7 +30,7 @@ export function TuiWindow({ title, status, children, footer, className = "" }: W
       }
     >
       {title && (
-        <h2 className="absolute -top-2.5 left-4 bg-zinc-950 px-2 text-sm leading-5 font-semibold text-green-400">
+        <h2 className="absolute -top-2.5 left-4 bg-zinc-950 px-2 text-sm leading-5 font-semibold text-term-accent">
           {title}
         </h2>
       )}
@@ -41,7 +41,7 @@ export function TuiWindow({ title, status, children, footer, className = "" }: W
       )}
       <div className="min-h-0 flex-1 overflow-y-auto break-words">{children}</div>
       {footer && (
-        <div className="mt-4 shrink-0 border-t border-dashed border-zinc-700 pt-3 text-xs text-zinc-500">
+        <div className="mt-4 shrink-0 border-t border-dashed border-zinc-700 pt-3 text-xs text-zinc-400">
           {footer}
         </div>
       )}

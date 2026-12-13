@@ -14,7 +14,7 @@ export default function Home() {
     <Suspense
       fallback={
         <TuiWindow>
-          <p className="text-zinc-500">載入中…</p>
+          <p className="text-zinc-400">載入中…</p>
         </TuiWindow>
       }
     >
@@ -50,7 +50,7 @@ async function HomeMenu() {
   return (
     <TuiWindow footer={<TuiMenuHint />}>
       <p className="mb-4 text-zinc-400">
-        <span className="text-green-400">{user.account}</span> $
+        <span className="text-term-accent">{user.account}</span> $
       </p>
       <Announcements list={announcements} />
       <TuiMenu items={items} />
@@ -76,15 +76,15 @@ function Announcements({ list }: { list: Announcement[] }) {
               href={`/courses#announcement-${a.id}`}
               className="min-w-0 flex-1 truncate text-zinc-200 underline-offset-4 hover:text-white hover:underline"
             >
-              {a.pinned && <span className="text-amber-300">[置頂] </span>}
+              {a.pinned && <span className="text-term-yellow">[置頂] </span>}
               {a.title}
             </Link>
-            <span className="shrink-0 tabular-nums text-zinc-500">{announcementDateFormat.format(a.startsAt)}</span>
+            <span className="shrink-0 tabular-nums text-zinc-400">{announcementDateFormat.format(a.startsAt)}</span>
           </li>
         ))}
       </ul>
       {list.length > SHOWN && (
-        <Link href="/courses#announcements" className="mt-1 block text-zinc-500 underline-offset-4 hover:text-zinc-300 hover:underline">
+        <Link href="/courses#announcements" className="mt-1 block text-zinc-400 underline-offset-4 hover:text-zinc-300 hover:underline">
           還有 {list.length - SHOWN} 則 →
         </Link>
       )}

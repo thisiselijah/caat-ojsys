@@ -14,6 +14,21 @@
   }
 }
 
+/*
+ * The terminal window of the TUI pages (/, src/components/tui-frame.tsx) is dark in both colour
+ * schemes, so its colours don't switch: the dark steps of Flexoki. Purple 400 is its accent (the
+ * prompt, the cursor, the selected row); the rest are the status colours below as they are in the
+ * dark (green 400, orange 400, red 300), and yellow 400 for a pinned announcement. Each is 5:1 or
+ * more on the window, in either scheme; so is zinc-950 on purple.
+ */
+@theme {
+  --color-term-accent: #8b7ec8;
+  --color-term-green: #879a39;
+  --color-term-yellow: #d0a215;
+  --color-term-orange: #da702c;
+  --color-term-red: #e8705f;
+}
+
 :root {
   /* White, but not #fff: pure white glares (the light greys are set to it below). */
   --background: #f9f9f8;

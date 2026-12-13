@@ -1,8 +1,8 @@
--- Baseline: the whole schema in one file. It replaces the old migrations 0000–0025
--- and the two after them (announcements; testcases.group_name and name). Their
--- history is in git: git log -- web/drizzle. scripts/deploy.sh brings a database
--- built by those old migrations up to this baseline (scripts/sql/upgrade-to-baseline.sql)
--- and stops on databases older than 0025.
+-- Baseline: the whole schema in one file. It replaces the old migrations 0000–0025,
+-- the two after them (announcements; testcases.group_name and name), and
+-- 0001_submit_keys after the first baseline, whose timestamp it keeps. Their history
+-- is in git: git log -- web/drizzle. scripts/deploy.sh stops on a database built by
+-- older migrations: v0.1.1 brings one up to this baseline.
 --
 -- The functions and triggers are written by hand: drizzle-kit doesn't generate them
 -- from src/db/schema.ts. The functions come first (a column default calls
@@ -325,3 +325,15 @@ CREATE TRIGGER submissions_notify_insert AFTER INSERT ON public.submissions FOR 
 CREATE TRIGGER submissions_notify_requeue AFTER UPDATE OF verdict ON public.submissions FOR EACH ROW WHEN (((new.verdict = 'PENDING'::public.verdict) AND (old.verdict IS DISTINCT FROM 'PENDING'::public.verdict))) EXECUTE FUNCTION public.notify_submission_pending();
 --> statement-breakpoint
 CREATE TRIGGER testcases_bump_revision AFTER INSERT OR DELETE OR UPDATE ON public.testcases FOR EACH ROW EXECUTE FUNCTION public.bump_revision_for_testcase();
+--> statement-breakpoint
+CREATE TABLE "submit_keys" (
+	"key" uuid PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"submission_id" integer,
+	"error" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "submit_keys" ADD CONSTRAINT "submit_keys_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "submit_keys" ADD CONSTRAINT "submit_keys_submission_id_submissions_id_fk" FOREIGN KEY ("submission_id") REFERENCES "public"."submissions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "submit_keys_created_at_idx" ON "submit_keys" USING btree ("created_at");

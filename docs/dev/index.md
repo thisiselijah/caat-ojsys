@@ -1,12 +1,41 @@
 # 開發環境
 
-## 網站
+## 第一次建立
 
-需要 Node.js 22.18 以上（`web/package.json` 的 `engines`；開發與測試用 26）。指令都在 `web/` 執行：
+需要：
+
+- Git 與 Docker（Mac 用 Docker Desktop 或 OrbStack；Windows 用 Docker Desktop 加 WSL 2，repo 放在 WSL 的 Ubuntu 裡、指令也在那裡執行）。
+- Node.js 22.18 以上（`web/package.json` 的 `engines`；開發與測試用 26）。
+- 選用：`cargo`（[e2e 測試](./testing)）；Java 11 以上與 z3（[形式化驗證](./testing#z3-檢查)）。
 
 ```bash
+# 1. 取得原始碼：repo 是私人的，用有權限的 GitHub 帳號（例如先 gh auth login）
+git clone https://github.com/thisiselijah/caat-ojsys.git
+cd caat-ojsys                # go-judge submodule 不用抓，映像直接下載官方版本
+
+# 2. 背景服務：PostgreSQL、Mailpit、go-judge、worker（第一次要建置映像，要幾分鐘）
+docker compose up -d --build
+
+# 3. 網站
+cd web
 npm install
-# 先建立 .env.local，內容見下方「環境變數」
+# 建立 .env.local，內容見下方「環境變數」
+npm run db:migrate                     # 建立資料表
+npm run user:create -- <帳號> teacher  # 第一個教師帳號，密碼在提示時輸入（至少 8 個字元）
+npm run dev                            # http://localhost:3000
+```
+
+- 網站寄的信都由 Mailpit 收下，不會真的寄出：<http://localhost:8025>。
+- 服務都只綁在本機：PostgreSQL 5432、go-judge 5050、Mailpit 8025（網頁）與 1025（SMTP）。
+- 想沿用別處的資料（題目、帳號），照[匯入其他資料庫](#匯入其他資料庫)做，不用 `user:create`。
+- 之後每次開發只要 `npm run dev`：背景服務設成 `restart: unless-stopped`，Docker 啟動時會跟著啟動。
+  `git pull` 帶來新的 migration（`web/drizzle/`）時，先跑一次 `npm run db:migrate`。
+
+## 網站
+
+指令都在 `web/` 執行：
+
+```bash
 npm run dev                  # 開發模式 http://localhost:3000
 npm run lint                 # ESLint
 npm run build                # 正式建置
@@ -64,3 +93,39 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 
 程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。它每次都查 DB、刻意不快取（見 [Next.js 快速複習的「快取」](./nextjs#cache)）。
 `DATABASE_URL`、`SESSION_SECRET` 刻意不開放在網頁修改：前者是讀設定本身的前提，後者外流就能偽造任何人的登入。
+
+## 匯入其他資料庫
+
+把另一份 caat-ojsys 的資料（`scripts/export.sh` 匯出的檔案，見[備份與還原](/deploy/operations#備份與還原)）匯入開發環境，
+**蓋掉**現在的開發資料庫。在 repo 根目錄執行：
+
+```bash
+# 0.（選用）先備份現在的開發資料庫
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > ~/caat-oj-dev-before-import.dump
+
+# 1. 停掉 npm run dev（Ctrl+C）和 worker
+docker compose stop worker
+
+# 2. 刪掉資料庫，建一個空的
+docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+
+# 3. 匯入
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction' < <匯出檔>.dump
+
+# 4. 補上匯出檔之後新增的 migration，再啟動
+(cd web && npm run db:migrate)
+docker compose start worker
+cd web && npm run dev
+```
+
+- `--sql` 匯出的 SQL 檔，第 3 步改用 `psql`：
+  `docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < <檔案>.sql`。
+- **先刪再建**，而不是直接 `pg_restore --clean`：`--clean` 只刪匯出檔裡有的東西。開發資料庫比匯出檔新時，較新的 migration 建的表會留著，
+  匯入的 migration 紀錄卻說它們還沒跑過，第 4 步就會在已經存在的表上重建而失敗。
+- 版本：匯出檔比程式舊沒關係，第 4 步會補齊；比程式新（有程式還不認得的 migration）就先 `git pull`。
+  正式主機和開發環境都是 PostgreSQL 17，彼此的匯出檔可以直接用。
+- **匯入的是整個系統**：帳號和密碼換成匯出檔裡的（用那邊的帳號登入，不用 `user:create`），[系統設定](#環境變數)也是。
+  從正式主機匯入時，先用教師帳號到 `/dashboard/settings` 把 SMTP、網站網址、go-judge 網址**清空**，改用 `.env.local` 的值；
+  不然開發機寄的信（例如忘記密碼）會用正式的 SMTP 真的寄到學生信箱。
+- 做壞了：重做第 2 步，第 3 步改匯入第 0 步的備份。
+- e2e 測試不受影響：它每次都自己建一個暫時的資料庫。

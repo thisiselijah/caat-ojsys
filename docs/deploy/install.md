@@ -3,7 +3,7 @@
 ## 用安裝工具
 
 `scripts/install.sh` 會一步步問網域、寄信設定、教師帳號與憑證，確認後照下面的步驟自動裝好。
-先裝好[需要準備](./#需要準備)的軟體，再用可以 sudo 的管理員帳號執行：
+用可以 sudo 的管理員帳號執行（主機只要有 Git 就能開始，其他軟體缺的話工具會問要不要幫你裝）：
 
 ```bash
 git clone https://github.com/thisiselijah/caat-ojsys.git    # clone 到哪裡都可以，例如管理員的家目錄
@@ -13,6 +13,9 @@ caat-ojsys/scripts/install.sh
 
 要裝 `main` 以外的分支時，clone 加上 `-b <分支>`。
 
+- 開始前會檢查[需要準備](./#需要準備)的軟體。缺 Docker、Node.js、Git、curl、OpenSSL 時會列出來，問要不要用 apt 安裝：
+  Docker 用 Docker 官方的套件庫，Node.js 用 NodeSource 的套件庫，其他用 Ubuntu 內建的。只支援 Ubuntu、Debian；
+  已經有別的方式裝的 Docker（例如 snap）不會去動，請自己補上 Compose。
 - 程式會從這個 clone 複製到 `/opt/caat-oj`，跑網站的 `oj` 不需要 repo 的權限。裝的是目前分支已經 commit 的版本。
 - 問完所有問題、看過摘要後才開始；中途失敗時修好再執行一次，已完成的步驟會跳過，已產生的設定與密碼會保留。
 - 可以選擇還原之前匯出的資料（重新安裝、搬家），這時不會建立新的教師帳號。
@@ -346,9 +349,10 @@ real_ip_recursive on;
 
 | 問題 | 什麼時候問 | 說明 | 建議值 |
 |--|--|--|--|
+| 要用 apt 安裝缺少的軟體嗎 | 主機缺 Docker、Node.js 等時 | 列出缺的軟體和會加入的套件庫（Docker、NodeSource）。選「否」就停下，自己裝好再執行 | 是 |
 | 部署方式 | 一定問 | **正式主機**：用網域連線、正式憑證、可以寄信，長期使用。**電腦教室**：用區網 IP 連線、自簽憑證、不寄信，例如考試當天才開的伺服器 | 有網域就選正式主機 |
 | 資料 | 一定問 | 全新安裝，或還原之前匯出的資料 | 第一次裝選全新安裝 |
-| 匯出檔的路徑 | 選了還原 | 要還原的 `.dump` 檔 | 預設是 `~/caat-oj-backups` 裡最新的一個 |
+| 匯出檔的路徑 | 選了還原 | 要還原的 `.dump` 檔，要在這台主機上（在別台電腦的先用 `scp` 傳過來）。可以用 `~` 開頭、加引號，或直接把檔案拖進終端機 | 預設是 `~/caat-oj-backups` 裡最新的一個：檔案放那裡就直接按 Enter |
 | 學生連線用的 IP | 電腦教室 | 學生在瀏覽器打的位址。畫面會列出這台主機所有的 IPv4 | 和學生電腦同一個網段的那個；虛擬機要用橋接網路的 IP |
 | 網站的網域 | 正式主機 | 學生連線用的網址，DNS 要已經指到這台主機，否則申請不到憑證 | 例如 `oj.cs.example.edu.tw` |
 | 學校信箱的網域 | 正式主機 | 學生註冊時驗證信寄到「學號@這個網域」。可以留空，之後在「系統設定」填 | 學生信箱 @ 後面那段，例如 `example.edu.tw` |
@@ -363,7 +367,7 @@ real_ip_recursive on;
 | HTTPS 憑證 | 正式主機 | 網站一定要走 HTTPS，不然登不進去。**Let's Encrypt**：免費、自動續期，但這台主機要能從網際網路用 80 port 連進來。**已有憑證檔**：學校提供的。**先跳過**：網站只在主機本身跑，之後照上面的 [HTTPS 與 Nginx](#nginx) 手動設定 | 主機對外開放就選 Let's Encrypt；只在校內就用學校的憑證檔 |
 | Let's Encrypt 的 email | 選 Let's Encrypt | 帳號的聯絡信箱，可以留空。憑證由 certbot 自動續期 | 管理者的信箱 |
 | 同意 Let's Encrypt 服務條款 | 選 Let's Encrypt | 不同意就申請不了 | 同意 |
-| 憑證檔、私鑰檔的路徑 | 選已有憑證檔 | 憑證要用含中繼憑證的 fullchain | 例如 `/etc/ssl/certs/oj.crt`、`/etc/ssl/private/oj.key` |
+| 憑證檔、私鑰檔的路徑 | 選已有憑證檔 | 憑證要用含中繼憑證的 fullchain。路徑的寫法和匯出檔一樣 | 例如 `/etc/ssl/certs/oj.crt`、`/etc/ssl/private/oj.key` |
 | 要用 apt 安裝 nginx／certbot 嗎 | 主機上還沒有時 | 安裝腳本需要它們 | 是 |
 
 電腦教室模式不問寄信和憑證：自動產生給那個 IP 的自簽憑證，學生帳號由教師直接建立。

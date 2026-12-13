@@ -70,7 +70,8 @@
   Nginx 這層擋的是「同一個來源對大量帳號猜」。100 人同時登入約 10 秒內完成。
 - **cookie 可以偽造**，用大量假 cookie 就能繞過依帳號的隊伍，所以每個 IP 另有 `oj_ip` 的總上限；教室正常使用碰不到。
 - 門檻用壓力測試估過（[壓力測試](./testing#壓力測試)：100 個學生、同一個 IP、截止前湧入，429 為 0）。
-  系統監控的「共用網路」列出最近有 5 個以上帳號在用的 IP（`src/lib/shared-networks.ts`，記在網站程序的記憶體裡）。
+  系統監控的「共用網路」列出最近有 5 個以上帳號在用的 IP 與那些帳號（`src/lib/shared-networks.ts` 記帳號 id，在網站程序的記憶體裡；
+  帳號名稱在顯示時才查，`getSharedNetworks`）。
 - **改設定時注意**：同一個 zone 名稱換了計算單位（key）時，`nginx -s reload` 會失敗並繼續用舊設定，
   但 `nginx -t` 通過、systemd 也說 "Reloaded"，只有 error log 有
   `[emerg] limit_req "…" uses the "…" key while previously it used the "…" key`。換 key 時連 zone 名稱一起換

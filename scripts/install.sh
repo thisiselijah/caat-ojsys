@@ -45,7 +45,11 @@ if [ "$plain" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v whiptail >/dev/null 
 TITLE="CAAT OJ 安裝"
 W=76
 
-cancelled() { clear 2>/dev/null || true; die "已取消，什麼都沒改"; }
+software_added=0 # set once apt installed what was missing: then not quite nothing changed
+cancelled() {
+  clear 2>/dev/null || true
+  if [ "$software_added" -eq 1 ]; then die "已取消：只裝了缺少的軟體，其他什麼都沒改"; else die "已取消，什麼都沒改"; fi
+}
 lines_of() { printf '%s\n' "$1" | wc -l | tr -d ' '; }
 
 ui_msg() { # ui_msg TEXT
@@ -119,11 +123,32 @@ ui_menu() { # ui_menu VAR TEXT TAG ITEM [TAG ITEM …]
   printf -v "$var" '%s' "$__r"
 }
 
+# A path as a shell would read it: spaces around it trimmed, then quotes around it
+# ('…' or "…") or a terminal's drag-and-drop escapes (My\ Drive) undone, and a leading
+# ~ made the home directory. The answer is never run through a shell, so these would
+# otherwise stay in the name.
+clean_path() {
+  local p="$1"
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  if [[ "$p" =~ ^\"(.*)\"$ || "$p" =~ ^\'(.*)\'$ ]]; then
+    p="${BASH_REMATCH[1]}"
+  else
+    p="$(printf '%s' "$p" | sed 's/\\\(.\)/\1/g')"
+  fi
+  case "$p" in
+    "~") p="$HOME" ;;
+    "~/"*) p="$HOME/${p#"~/"}" ;;
+  esac
+  printf '%s' "$p"
+}
+
 # Asks until CHECK (a function: value → error message, or nothing) passes.
 ask() { # ask VAR CHECK TEXT [DEFAULT]
   local var="$1" check="$2" text="$3" default="${4:-}" __a err
   while :; do
     ui_input __a "$text" "$default"
+    case "$check" in check_file | check_dump) __a="$(clean_path "$__a")" ;; esac
     err="$($check "$__a")"
     [ -z "$err" ] && break
     ui_msg "$err"
@@ -203,32 +228,112 @@ ui_msg "這個工具會在這台主機安裝 CAAT OJ（分支 ${branch}，版本
 先問完所有問題、確認後才開始，中途可以按 Esc 取消。$([ "$dry" -eq 1 ] && printf '\n\n（--dry-run：只列出步驟，不會改任何東西）')"
 
 
-missing=()
-for c in git curl openssl; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
-command -v systemctl >/dev/null 2>&1 || [ "$dry" -eq 1 ] || missing+=("systemd")
-$DOCKER compose version >/dev/null 2>&1 || missing+=("Docker Engine 與 Compose v2（https://docs.docker.com/engine/install/ubuntu/）")
-if ! command -v node >/dev/null 2>&1; then
-  missing+=("Node.js $(sed -n 's/.*"node": *">=\([0-9.]*\)".*/\1/p' "$SRC/web/package.json") 以上（NodeSource 的 apt 套件）")
-else
-  node_path="$(command -v node)"
-  # Same check as deploy.sh: web/package.json "engines".
-  node_min="$(node -e '
-    const want = require(process.argv[1]).engines.node.replace(/^>=\s*/, "").split(".").map(Number);
-    const have = process.versions.node.split(".").map(Number);
-    for (let i = 0; i < want.length; i++) {
-      if ((have[i] ?? 0) !== want[i]) {
-        if ((have[i] ?? 0) < want[i]) { console.log(want.join(".")); process.exit(1); }
-        break;
-      }
-    }' "$SRC/web/package.json")" || missing+=("Node.js ${node_min} 以上（現在是 $(node -v)；NodeSource 的 apt 套件）")
-  case "$node_path" in
-    /home/* | /root/*) missing+=("裝在系統路徑的 Node.js（現在的 ${node_path} 在家目錄裡，${OJ} 用不到；用 NodeSource 的 apt 套件）") ;;
-  esac
+# What this host lacks. apt can add most of it, from the same places the manual install
+# (docs/deploy/install.md) uses: Ubuntu's own packages, then Docker's and NodeSource's
+# repositories. What it can't is only listed.
+node_want="$(sed -n 's/.*"node": *">=\([0-9.]*\)".*/\1/p' "$SRC/web/package.json")"
+apt_updated=0
+apt_install() { # apt_install PACKAGE… — the package lists fetched once (a fresh cloud image has none)
+  if [ "$apt_updated" -eq 0 ]; then run $SUDO apt-get update -q; apt_updated=1; fi
+  run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
+}
+add_apt_repo() { # add_apt_repo NAME KEY_URL SOURCE_LINE (signed by /etc/apt/keyrings/NAME.asc)
+  run $SUDO install -m 0755 -d /etc/apt/keyrings
+  run $SUDO curl -fsSL "$2" -o "/etc/apt/keyrings/$1.asc"
+  run $SUDO chmod a+r "/etc/apt/keyrings/$1.asc"
+  run $SUDO sh -c 'printf "%s\n" "$1" > "$2"' sh "$3" "/etc/apt/sources.list.d/$1.list"
+  apt_updated=0
+}
+check_software() {
+  missing=()  # what to tell
+  manual=()   # of those, what this script can't install
+  apt_pkgs=()
+  need_docker=0
+  need_node=0
+  for c in git curl openssl; do command -v "$c" >/dev/null 2>&1 || { missing+=("$c"); apt_pkgs+=("$c"); }; done
+  command -v systemctl >/dev/null 2>&1 || [ "$dry" -eq 1 ] || { missing+=("systemd"); manual+=("systemd"); }
+  if ! $DOCKER compose version >/dev/null 2>&1; then
+    if command -v docker >/dev/null 2>&1; then
+      # A Docker from elsewhere (Ubuntu's docker.io, a snap): left alone, Docker's own
+      # packages would fight with it.
+      missing+=("Docker Compose v2（這台已經有 Docker，但沒有 compose）")
+      manual+=("Docker Compose v2：https://docs.docker.com/compose/install/linux/")
+    else
+      missing+=("Docker Engine 與 Compose v2")
+      need_docker=1
+    fi
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    missing+=("Node.js ${node_want} 以上")
+    need_node=1
+  else
+    local node_path node_min
+    node_path="$(command -v node)"
+    case "$node_path" in
+      /home/* | /root/*)
+        # nvm and the like: the oj account can't use it, and it comes first on this PATH.
+        missing+=("裝在系統路徑的 Node.js（現在的 ${node_path} 在家目錄裡，${OJ} 用不到）")
+        manual+=("系統的 Node.js：先移除家目錄裡的 Node.js（例如 nvm），或讓 /usr/bin 排在 PATH 前面，再執行一次")
+        return ;;
+    esac
+    # Same check as deploy.sh: web/package.json "engines".
+    node_min="$(node -e '
+      const want = require(process.argv[1]).engines.node.replace(/^>=\s*/, "").split(".").map(Number);
+      const have = process.versions.node.split(".").map(Number);
+      for (let i = 0; i < want.length; i++) {
+        if ((have[i] ?? 0) !== want[i]) {
+          if ((have[i] ?? 0) < want[i]) { console.log(want.join(".")); process.exit(1); }
+          break;
+        }
+      }' "$SRC/web/package.json")" || { missing+=("Node.js ${node_min} 以上（現在是 $(node -v)）"); need_node=1; }
+  fi
+}
+check_software
+
+# Docker's and NodeSource's repositories are for Debian and Ubuntu (and what is built on
+# Ubuntu, such as Mint, by its Ubuntu release).
+os_id=""
+os_codename=""
+if [ -r /etc/os-release ]; then
+  os_id="$(. /etc/os-release; [ -n "${UBUNTU_CODENAME:-}" ] && echo ubuntu || echo "${ID:-}")"
+  os_codename="$(. /etc/os-release; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"
 fi
-if [ ${#missing[@]} -gt 0 ]; then
-  ui_msg "這台主機還缺：
+if [ ${#missing[@]} -gt 0 ] && [ ${#manual[@]} -eq 0 ] && command -v apt-get >/dev/null 2>&1 &&
+  { [ "$need_docker" -eq 0 ] || { [[ "$os_id" =~ ^(ubuntu|debian)$ ]] && [ -n "$os_codename" ]; }; }; then
+  ui_yesno "這台主機還缺：
 
 $(printf '  - %s\n' "${missing[@]}")
+
+現在用 apt 安裝嗎？$([ "$need_docker" -eq 1 ] && printf '\n  Docker：加入 Docker 官方的 apt 套件庫（download.docker.com）')$([ "$need_node" -eq 1 ] && printf '\n  Node.js：加入 NodeSource 的 apt 套件庫（deb.nodesource.com），裝 %s 版' "${node_want%%.*}")
+選「否」就停在這裡，自己裝好後再執行一次。" || die "缺少必要的軟體：$(IFS=、; echo "${missing[*]}")"
+  [ "$need_docker" -eq 0 ] && [ "$need_node" -eq 0 ] || apt_pkgs+=(ca-certificates curl)
+  [ ${#apt_pkgs[@]} -eq 0 ] || apt_install "${apt_pkgs[@]}"
+  if [ "$need_docker" -eq 1 ]; then
+    add_apt_repo docker "https://download.docker.com/linux/${os_id}/gpg" \
+      "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${os_id} ${os_codename} stable"
+  fi
+  if [ "$need_node" -eq 1 ]; then
+    add_apt_repo nodesource https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+      "deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_${node_want%%.*}.x nodistro main"
+  fi
+  pkgs=()
+  [ "$need_docker" -eq 0 ] || pkgs+=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
+  [ "$need_node" -eq 0 ] || pkgs+=(nodejs)
+  [ ${#pkgs[@]} -eq 0 ] || apt_install "${pkgs[@]}"
+  if [ "$dry" -eq 0 ]; then
+    software_added=1
+    hash -r
+    check_software # what apt couldn't fix is listed below
+  else
+    missing=()
+  fi
+fi
+if [ ${#missing[@]} -gt 0 ]; then
+  own=""
+  [ ${#manual[@]} -eq 0 ] || own="$(printf '\n\n要自己處理的：\n'; printf '  - %s\n' "${manual[@]}")"
+  ui_msg "這台主機還缺：
+
+$(printf '  - %s\n' "${missing[@]}")${own}
 
 裝好後再執行一次。需求見 docs/deploy/index.md「需要準備」。"
   die "缺少必要的軟體"
@@ -364,7 +469,7 @@ if [ "$tls" != skip ]; then
     if [ "$dry" -eq 1 ]; then
       warn "還沒有 ${c}：實際安裝時會問要不要用 apt 安裝"
     elif command -v apt-get >/dev/null 2>&1 && ui_yesno "還沒有 ${c}，現在用 apt 安裝嗎？"; then
-      run $SUDO apt-get install -y "$c"
+      apt_install "$c"
     else
       die "需要 ${c}"
     fi

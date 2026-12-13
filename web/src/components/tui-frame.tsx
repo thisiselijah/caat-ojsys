@@ -30,7 +30,7 @@ export function TuiWindow({ title, status, children, footer, className = "" }: W
       }
     >
       {title && (
-        <h2 className="absolute -top-2.5 left-4 bg-zinc-950 px-2 text-sm leading-5 font-semibold text-green-400">
+        <h2 className="absolute -top-2.5 left-4 bg-zinc-950 px-2 text-sm leading-5 font-semibold text-term-accent">
           {title}
         </h2>
       )}

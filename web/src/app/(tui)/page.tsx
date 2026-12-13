@@ -50,7 +50,7 @@ async function HomeMenu() {
   return (
     <TuiWindow footer={<TuiMenuHint />}>
       <p className="mb-4 text-zinc-400">
-        <span className="text-green-400">{user.account}</span> $
+        <span className="text-term-accent">{user.account}</span> $
       </p>
       <Announcements list={announcements} />
       <TuiMenu items={items} />
@@ -76,7 +76,7 @@ function Announcements({ list }: { list: Announcement[] }) {
               href={`/courses#announcement-${a.id}`}
               className="min-w-0 flex-1 truncate text-zinc-200 underline-offset-4 hover:text-white hover:underline"
             >
-              {a.pinned && <span className="text-amber-300">[置頂] </span>}
+              {a.pinned && <span className="text-term-yellow">[置頂] </span>}
               {a.title}
             </Link>
             <span className="shrink-0 tabular-nums text-zinc-400">{announcementDateFormat.format(a.startsAt)}</span>

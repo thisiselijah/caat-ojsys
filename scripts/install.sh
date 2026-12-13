@@ -119,11 +119,32 @@ ui_menu() { # ui_menu VAR TEXT TAG ITEM [TAG ITEM …]
   printf -v "$var" '%s' "$__r"
 }
 
+# A path as a shell would read it: spaces around it trimmed, then quotes around it
+# ('…' or "…") or a terminal's drag-and-drop escapes (My\ Drive) undone, and a leading
+# ~ made the home directory. The answer is never run through a shell, so these would
+# otherwise stay in the name.
+clean_path() {
+  local p="$1"
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  if [[ "$p" =~ ^\"(.*)\"$ || "$p" =~ ^\'(.*)\'$ ]]; then
+    p="${BASH_REMATCH[1]}"
+  else
+    p="$(printf '%s' "$p" | sed 's/\\\(.\)/\1/g')"
+  fi
+  case "$p" in
+    "~") p="$HOME" ;;
+    "~/"*) p="$HOME/${p#"~/"}" ;;
+  esac
+  printf '%s' "$p"
+}
+
 # Asks until CHECK (a function: value → error message, or nothing) passes.
 ask() { # ask VAR CHECK TEXT [DEFAULT]
   local var="$1" check="$2" text="$3" default="${4:-}" __a err
   while :; do
     ui_input __a "$text" "$default"
+    case "$check" in check_file | check_dump) __a="$(clean_path "$__a")" ;; esac
     err="$($check "$__a")"
     [ -z "$err" ] && break
     ui_msg "$err"

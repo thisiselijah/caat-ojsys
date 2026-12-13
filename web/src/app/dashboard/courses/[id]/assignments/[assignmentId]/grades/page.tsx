@@ -55,7 +55,28 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
 
       {a.kind === "exam" && (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
-          {a.resultsReleasedAt ? (
+          {a.resultsReleasedAt && data.releaseScheduled ? (
+            <>
+              <p>
+                <span className="font-medium">截止時自動公布成績</span>
+                <span className="text-zinc-500">（{dateTimeFormat.format(a.resultsReleasedAt)}）：在那之前學生只看得到「已 Judge」。</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <ActionButton
+                  key="release-now"
+                  action={setResultsReleased.bind(null, a.id, true)}
+                  label="現在公布"
+                  confirmText={data.status === "open" ? "考試還在進行中，現在公布嗎？" : "學生將看到自己的結果與分數，確定公布？"}
+                />
+                <ActionButton
+                  key="unschedule"
+                  action={setResultsReleased.bind(null, a.id, false)}
+                  label="不要自動公布"
+                  confirmText="截止時將不會公布，要你之後手動公布，確定？"
+                />
+              </div>
+            </>
+          ) : a.resultsReleasedAt ? (
             <>
               <p>
                 <span className="font-medium text-success">已公布成績</span>

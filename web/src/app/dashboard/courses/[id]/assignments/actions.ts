@@ -30,6 +30,7 @@ import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, parseTaipeiInput, toTaipeiInput 
 // scoring "" (not sent): proportional when creating, unchanged when editing.
 // allowedIps null (not sent): none when creating, unchanged when editing.
 // languages null (not sent): all when creating, unchanged when editing.
+// autoRelease null (not sent: not an exam, or its results are already out): none when creating, unchanged when editing.
 type AssignmentInput = {
   kind: string;
   scoring: string;
@@ -39,6 +40,7 @@ type AssignmentInput = {
   startsAt: string;
   endsAt: string;
   allowedIps: string | null;
+  autoRelease: boolean | null;
 };
 
 /** The form field an error is about, to show it there; none = about the whole form. */
@@ -71,6 +73,8 @@ function readAssignment(formData: FormData): AssignmentInput {
           .filter(Boolean)
           .join("\n")
       : null,
+    // Unticked sends nothing: `autoReleaseShown` tells "unticked" from "not in the form".
+    autoRelease: formData.has("autoReleaseShown") ? formData.get("autoRelease") === "1" : null,
   };
 }
 
@@ -132,6 +136,8 @@ export async function createAssignment(
       description,
       startsAt: start,
       endsAt: end,
+      // Released at the end: hidden until then (src/lib/assignment-status.ts resultsHiddenSql).
+      resultsReleasedAt: kind === "exam" && input.autoRelease ? end : null,
       createdBy: user.id,
     }).returning({ id: assignments.id });
   } catch (err) {
@@ -193,9 +199,18 @@ export async function updateAssignment(
       if (submitted) return { field: "startsAt", message: "已有提交，開始時間不能改到未來（學生會看不到題目）" };
     }
 
+    // 「截止時自動公布成績」: released at the (new) end, or not scheduled. Results already out
+    // (by the database's clock) stay out: taking them back is 取消公布 on the grades page.
+    const scheduled = input.autoRelease ? sql`${end.toISOString()}::timestamptz` : sql`NULL::timestamptz`;
+    const resultsReleasedAt =
+      input.kind === "exam" && input.autoRelease !== null
+        ? sql`CASE WHEN ${assignments.resultsReleasedAt} <= now() THEN ${assignments.resultsReleasedAt} ELSE ${scheduled} END`
+        : undefined;
+
     await tx
       .update(assignments)
       .set({
+        resultsReleasedAt,
         kind: input.kind as AssignmentKind,
         scoring: (input.scoring || current.scoring) as ScoringMode,
         languages,

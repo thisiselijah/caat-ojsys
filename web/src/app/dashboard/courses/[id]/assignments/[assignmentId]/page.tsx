@@ -112,11 +112,13 @@ async function Assignment({
         version={a.updatedAt.toISOString()}
         hasSubmissions={submitted.size > 0}
         myNetwork={await currentNetwork()}
+        released={a.resultsReleasedAt !== null && !data.releaseScheduled}
         values={{
           kind: a.kind,
           scoring: a.scoring,
           languages: a.languages,
           allowedIps: a.allowedIps,
+          autoRelease: data.releaseScheduled,
           title: a.title,
           description: a.description,
           startsAt: toTaipeiInput(a.startsAt),

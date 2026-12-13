@@ -140,6 +140,9 @@
 
 - 限制的判斷：`src/lib/exam.ts`。
 - 公布成績：`assignments.results_released_at`。合併前的 migration 0021 把當時已結束的考試設為已公布。
+  - 「截止時自動公布成績」不另開欄位：把 `results_released_at` 設成 `ends_at`，`resultsHiddenSql` 把未來的時間當成還沒公布，到了就公布，不用排程。
+  - 編輯時勾著就跟著新的截止時間；取消勾選設回 NULL。已經公布（時間已過，以資料庫時鐘判斷）就不再提供這個選項，存檔也不會收回，要收回用成績頁的「取消公布」。
+  - 後台用「`results_released_at` 在未來」判斷是不是排定自動公布（`data.ts` 的 `releaseScheduled`）：手動公布一律是 `now()`，不會在未來。
 - 開考與結束時頁面自己重抓（`router.refresh()`，不是整頁重新載入），都多等隨機 0–2 秒（`EXAM_REFRESH_JITTER_MS`），全班才不會同一秒打進來：
   - 開考：顯示未開始考試的總覽、課程頁、考試頁放了 `src/app/(app)/refresh-at-exam-start.tsx`，
     到最早那場考試的開始時間才重抓一次，中間不問伺服器。剩餘時間由資料庫的時鐘算（`student.ts` 的 `msToStart`），不看學生電腦的時鐘。作業開始不重抓。

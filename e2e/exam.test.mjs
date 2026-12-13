@@ -312,6 +312,77 @@ describe("allowed IPs", () => {
 });
 
 
+describe("截止時自動公布成績", () => {
+  const taipei = (d) => new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 16);
+  const settings = () => `/dashboard/courses/${w.course}/assignments/${w.exam}`;
+  const row = () => db.one("select ends_at, results_released_at from assignments where id = $1", [w.exam]);
+  /** Saves the exam's form as it is, with these changes; autoRelease: true/false ticks or not, undefined leaves it out. */
+  const save = async ({ autoRelease, endsAt } = {}) => {
+    const a = await db.one("select * from assignments where id = $1", [w.exam]);
+    const fields = { kind: "exam", title: a.title, description: "", startsAt: taipei(a.starts_at), endsAt: endsAt ?? taipei(a.ends_at), version: a.updated_at.toISOString() };
+    if (autoRelease !== undefined) Object.assign(fields, { autoReleaseShown: "1" }, autoRelease && { autoRelease: "1" });
+    return (await act(w.teacher, settings(), "updateAssignment", [w.course, w.exam, undefined, form(fields)])).value;
+  };
+
+  test("creating with the box: released at the end; without: not", async () => {
+    const make = async (title, extra) => {
+      await act(w.teacher, `/dashboard/courses/${w.course}/assignments`, "createAssignment", [
+        w.course, undefined, form({ kind: "exam", title, description: "", startsAt: "2030-01-01T09:00", endsAt: "2030-01-01T12:00", ...extra }),
+      ]);
+      return db.one("select ends_at, results_released_at from assignments where title = $1", [title]);
+    };
+    const auto = await make("auto", { autoReleaseShown: "1", autoRelease: "1" });
+    assert.equal(auto.results_released_at?.getTime(), auto.ends_at.getTime());
+    assert.equal((await make("manual", { autoReleaseShown: "1" })).results_released_at, null);
+    // Homework never hides results: nothing to schedule.
+    const hw = await make("hw", { kind: "homework", autoReleaseShown: "1", autoRelease: "1" });
+    assert.equal(hw.results_released_at, null);
+  });
+
+  test("hidden until the end, then out without anyone releasing them", async () => {
+    const wa = await judged(w.student, w.inExam, w.exam, "WA", ["AC", "WA"]);
+    assert.equal((await save({ autoRelease: true })).status, "success");
+    const r = await row();
+    assert.equal(r.results_released_at.getTime(), r.ends_at.getTime(), "the end, to the second");
+    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("分數與每筆測資的結果於成績公布後顯示"));
+    const grades = (await get(w.teacher, `${settings()}/grades`)).html;
+    assert.ok(grades.includes("截止時自動公布成績") && grades.includes("不要自動公布"));
+    assert.match((await get(w.teacher, settings())).html, /name="autoRelease"[^>]*checked/);
+
+    // The end comes.
+    await db.rows("update assignments set ends_at = now() - interval '1 second', results_released_at = now() - interval '1 second' where id = $1", [w.exam]);
+    assert.ok((await get(w.student, `/submissions/${wa}`)).html.includes("50／100 分"));
+    assert.ok((await get(w.teacher, `${settings()}/grades`)).html.includes("已公布成績"));
+    // Out already: the form doesn't offer it, and saving leaves it out.
+    assert.ok((await get(w.teacher, settings())).html.includes("成績已公布。要收回"));
+    const before = (await row()).results_released_at.getTime();
+    assert.equal((await save({ autoRelease: false })).status, "success");
+    assert.equal((await row()).results_released_at?.getTime(), before, "unticking can't take back released results");
+  });
+
+  test("extending the end moves the release; unticking cancels it; leaving it out keeps it", async () => {
+    await save({ autoRelease: true });
+    const later = new Date(Date.now() + 3 * 3600_000);
+    assert.equal((await save({ autoRelease: true, endsAt: taipei(later) })).status, "success");
+    let r = await row();
+    assert.equal(r.results_released_at.getTime(), r.ends_at.getTime());
+    assert.equal(taipei(r.ends_at), taipei(later));
+    await save(); // not in the form (an old page, or the kind switched)
+    assert.equal((await row()).results_released_at?.getTime(), r.ends_at.getTime());
+    await save({ autoRelease: false });
+    assert.equal((await row()).results_released_at, null);
+
+    // 不要自動公布 and 現在公布 on the grades page.
+    await save({ autoRelease: true });
+    await act(w.ta, `${settings()}/grades`, "setResultsReleased", [w.exam, false]);
+    assert.equal((await row()).results_released_at, null);
+    await save({ autoRelease: true });
+    await act(w.ta, `${settings()}/grades`, "setResultsReleased", [w.exam, true]);
+    r = await row();
+    assert.ok(r.results_released_at.getTime() <= Date.now() + 1000 && r.results_released_at < r.ends_at, "now, not at the end");
+  });
+});
+
 // A student of the exam's course who is also a TA of another course sees the shared bank,
 // but the exam's problems only as a student: verification/ExamVisibility.tla, whose
 // counterexamples these were before the fix.

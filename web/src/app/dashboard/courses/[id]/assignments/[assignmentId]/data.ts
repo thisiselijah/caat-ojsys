@@ -1,6 +1,6 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignments, courses } from "@/db/schema";
 import { requireCourseManager } from "@/lib/auth";
@@ -19,7 +19,13 @@ export async function loadAssignment(params: Promise<{ id: string; assignmentId:
   if (!Number.isInteger(assignmentId) || assignmentId <= 0) notFound();
 
   const [row] = await db
-    .select({ assignment: assignments, status: assignmentStatusSql, course: courses })
+    .select({
+      assignment: assignments,
+      status: assignmentStatusSql,
+      course: courses,
+      // Results to be released later, by the database's clock: set to come out at the end (「截止時自動公布成績」).
+      releaseScheduled: sql<boolean>`coalesce(${assignments.resultsReleasedAt} > now(), false)`,
+    })
     .from(assignments)
     .innerJoin(courses, eq(assignments.courseId, courses.id))
     .where(and(eq(assignments.id, assignmentId), eq(assignments.courseId, courseId)))

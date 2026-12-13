@@ -30,6 +30,8 @@ export type AssignmentValues = {
   startsAt: string;
   endsAt: string;
   allowedIps: string | null;
+  /** 「截止時自動公布成績」; null: not sent back (not an exam, or already released). */
+  autoRelease: boolean | null;
 };
 
 const kindChoices: { value: AssignmentKind; summary: string }[] = [
@@ -65,6 +67,7 @@ export function AssignmentFields({
   myNetwork,
   error,
   defaults,
+  released = false,
   autoFocus = false,
 }: {
   /** Where the form was opened from, for 「使用我目前的網路」 (src/lib/exam.ts currentNetwork). */
@@ -73,6 +76,8 @@ export function AssignmentFields({
   /** The latest rejection; one about a field is shown, and focused, there. */
   error?: { field?: AssignmentField; message: string };
   defaults?: Record<AssignmentKind, Schedule>;
+  /** Editing an exam whose results are already out: no 「截止時自動公布成績」 to choose. */
+  released?: boolean;
   autoFocus?: boolean;
 }) {
   const startRef = useRef<HTMLInputElement>(null);
@@ -145,7 +150,7 @@ export function AssignmentFields({
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             <li>登入後只能看到這場考試；其他課程、題庫和以前的提交都打不開，題目還沒加好也一樣。</li>
             <li>同一個帳號只能在一處登入；設了考場 IP 的話，只能從考場作答。</li>
-            <li>看不到自己的成績，要等你在「成績」頁公布。</li>
+            <li>看不到自己的成績，要等你在「成績」頁公布，或勾選下面的「截止時自動公布成績」。</li>
           </ul>
           <p className="mt-1">助教與教師不受影響。</p>
         </div>
@@ -290,6 +295,30 @@ export function AssignmentFields({
         {errorText("allowedIps")}
         <UseNetworkButton mine={myNetwork} />
       </label>
+
+      {/* Exams only, like 考場 IP: disabled otherwise, so it isn't sent and nothing changes. */}
+      {exam && released ? (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">成績已公布。要收回，到「成績」頁按「取消公布」。</p>
+      ) : (
+        <label className="flex items-start gap-2 text-sm" hidden={!exam}>
+          {/* Unticked boxes send nothing: this tells the server the field was in the form. */}
+          <input type="hidden" name="autoReleaseShown" value="1" disabled={!exam} />
+          <input
+            type="checkbox"
+            name="autoRelease"
+            value="1"
+            disabled={!exam}
+            defaultChecked={values.autoRelease ?? false}
+            className="mt-0.5 size-4 accent-zinc-900 dark:accent-zinc-100"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span>截止時自動公布成績</span>
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              考試一截止，學生就看得到自己的結果與分數，不用再到「成績」頁按公布；之後仍可在那裡取消。延長截止時間，公布也跟著延後。
+            </span>
+          </span>
+        </label>
+      )}
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span>

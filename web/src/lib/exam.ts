@@ -2,10 +2,10 @@ import "server-only";
 import { BlockList, isIP } from "node:net";
 import { redirect } from "next/navigation";
 import { cache } from "react";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { clientIp } from "@/lib/client-ip";
-import { assignmentProblems, assignments, courseMembers, courses } from "@/db/schema";
+import { assignmentProblems, assignments, courseMembers, courses, problems } from "@/db/schema";
 
 // Exam mode. While an exam of one of their courses is open (starts_at <= now <
 // ends_at), a student — someone whose role in that course is "student" — is
@@ -88,6 +88,39 @@ export async function enforceExamLock(userId: number, place: ExamPlace): Promise
   const lock = await examLock(userId);
   if (lock && !allowedDuringExam(lock, place)) redirect(lock.home);
   return lock;
+}
+
+// ── Before the exam ───────────────────────────────────────────────────────────
+
+/**
+ * SQL on `problems`: the problem is in an exam that hasn't started, of a course where
+ * `userId` is a student. Kept from them as from any student of that course, even when
+ * they are a TA of another course and so see the shared bank otherwise
+ * (verification/ExamVisibility.tla). Homework isn't held back: bank problems are often
+ * reused, and a TA would lose the ones of their own course until it opens.
+ */
+export function heldBackSql(userId: number): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(assignmentProblems)
+      .innerJoin(assignments, eq(assignments.id, assignmentProblems.assignmentId))
+      .innerJoin(
+        courseMembers,
+        and(eq(courseMembers.courseId, assignments.courseId), eq(courseMembers.userId, userId), eq(courseMembers.role, "student")),
+      )
+      .where(and(eq(assignmentProblems.problemId, problems.id), eq(assignments.kind, "exam"), sql`now() < ${assignments.startsAt}`)),
+  );
+}
+
+/** Whether `problemId` is held back from `userId` (heldBackSql). */
+export async function problemHeldBack(userId: number, problemId: number): Promise<boolean> {
+  const [row] = await db
+    .select({ one: sql`1` })
+    .from(problems)
+    .where(and(eq(problems.id, problemId), heldBackSql(userId)))
+    .limit(1);
+  return row !== undefined;
 }
 
 // ── Allowed IPs ───────────────────────────────────────────────────────────────

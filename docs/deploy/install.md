@@ -14,7 +14,7 @@ caat-ojsys/scripts/install.sh
 要裝 `main` 以外的分支時，clone 加上 `-b <分支>`。
 
 - 開始前會檢查[需要準備](./#需要準備)的軟體。缺 Docker、Node.js、Git、curl、OpenSSL 時會列出來，問要不要用 apt 安裝：
-  Docker 用 Docker 官方的套件庫，Node.js 用 NodeSource 的套件庫，其他用 Ubuntu 內建的。只支援 Ubuntu、Debian；
+  Docker 用 Docker 官方的套件庫，Node.js 用 NodeSource 的套件庫，其他用 Ubuntu 內建的。目前只支援 Ubuntu、Debian；
   已經有別的方式裝的 Docker（例如 snap）不會去動，請自己補上 Compose。
 - 程式會從這個 clone 複製到 `/opt/caat-oj`，跑網站的 `oj` 不需要 repo 的權限。裝的是目前分支已經 commit 的版本。
 - 問完所有問題、看過摘要後才開始；中途失敗時修好再執行一次，已完成的步驟會跳過，已產生的設定與密碼會保留。
@@ -145,7 +145,7 @@ sudo systemctl enable docker caat-oj    # 只設成開機啟動，網站由 depl
 ```
 
 用部署腳本完成第一次部署（之後每次更新也用它，見[日常維運](./operations)），再建立第一個教師帳號。
-要沿用之前匯出的資料（重新安裝、搬家）時改照[升級與搬家](./migrate#重新安裝後使用原本的資料)：先還原，再執行 `deploy.sh`。
+要沿用之前匯出的資料（重新安裝、搬家）時改照[搬家與重新安裝](./migrate#重新安裝後使用原本的資料)：先還原，再執行 `deploy.sh`。
 
 ```bash
 cd /opt/caat-oj
@@ -382,3 +382,26 @@ real_ip_recursive on;
 | `OJ_USER=…` | 執行網站的系統帳號，預設 `oj` |
 
 例如：`INSTALL_DIR=/srv/caat-oj scripts/install.sh --dry-run`。
+
+
+## 附錄：可能會用到的 Linux 指令
+
+### 把匯出檔傳進虛擬機 {#copy-dump-to-vm}
+
+使用 VM 安裝 caat-ojsys 時，若需要傳入的資料庫 dump 仍在主機上，可以使用下面的指令傳進虛擬機。
+放在虛擬機的 `~/caat-oj-backups/`，安裝腳本問「匯出檔的路徑」時會自動填入最新的一份，直接按 Enter 即可。
+
+**macOS（Multipass）**，在 Mac 的終端機執行，`oj` 是虛擬機的名字：
+
+```bash
+multipass exec oj -- mkdir -p caat-oj-backups
+multipass transfer ~/caat-oj-backups/oj-20261213-103653.dump oj:caat-oj-backups/
+```
+
+**Windows（Hyper-V）**，在主機的 PowerShell 執行：
+
+```bash
+ssh 管理員帳號@虛擬機的 IP "mkdir -p caat-oj-backups"
+scp ./oj-20261213-103653.dump 管理員帳號@虛擬機的 IP:caat-oj-backups/
+```
+- 傳完在虛擬機裡用 `ls -l ~/caat-oj-backups` 確認，大小要和主機上的一樣。

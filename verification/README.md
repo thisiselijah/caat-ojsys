@@ -19,3 +19,20 @@ python3 outage.py
 ```
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#tla-檢查-前端和後端一起)。
+
+`ExamVisibility.tla`：教師改了某人在課程裡的身分（例如助教改成學生）時，考題誰看得到：伺服器和開著的分頁一起。
+
+```bash
+python3 exam_visibility.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#身分改變時誰看得到考題)。
+
+`orphans.py`：會不會留下孤兒資料。讀全部 migration 之後的 schema（需要 Docker，見 `schema-dump.mjs`），
+用 Z3 證明刪除不留下懸空的參照，再用 TLC 檢查 `GoJudgeFiles.tla`（go-judge 裡的編譯檔）。
+
+```bash
+python3 orphans.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#會不會留下孤兒資料)。

@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser, isTeacher } from "@/lib/auth";
 import { dateTimeFormat } from "@/lib/assignments";
-import { getListedCourses } from "@/lib/student";
+import { examStartsIn, getListedCourses } from "@/lib/student";
+import { RefreshAtExamStart } from "@/app/(app)/refresh-at-exam-start";
 import { roleLabels, semesterLabels } from "@/app/dashboard/courses/constants";
 import { getVisibleAnnouncements } from "@/lib/announcements";
 import { AnnouncementBoard } from "../announcement-board";
@@ -43,6 +44,7 @@ async function Overview() {
   return (
     <div className="flex flex-col gap-8">
       <h1 className="text-2xl font-semibold tracking-tight">總覽</h1>
+      <RefreshAtExamStart msUntil={examStartsIn(upcoming)} />
 
       <AnnouncementBoard list={announcements} />
 

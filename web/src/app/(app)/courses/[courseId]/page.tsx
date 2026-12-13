@@ -3,7 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
 import { dateTimeFormat } from "@/lib/assignments";
-import { getCourseForViewer } from "@/lib/student";
+import { examStartsIn, getCourseForViewer } from "@/lib/student";
+import { RefreshAtExamStart } from "@/app/(app)/refresh-at-exam-start";
 import { semesterLabels } from "@/app/dashboard/courses/constants";
 import { KindBadge, StatusBadge } from "../../assignment-badges";
 import { Narrow } from "../../narrow";
@@ -33,6 +34,7 @@ async function Course({ params }: { params: Promise<{ courseId: string }> }) {
 
   return (
     <div className="flex flex-col gap-6">
+      <RefreshAtExamStart msUntil={examStartsIn(course.assignments)} />
       <header className="flex flex-col gap-1">
         <p className="text-sm text-zinc-500">
           {course.year} 學年度 {semesterLabels[course.semester]}
@@ -76,9 +78,11 @@ async function Course({ params }: { params: Promise<{ courseId: string }> }) {
                       </Link>
                     </td>
                     <td className="px-4 py-3 tabular-nums text-zinc-600 dark:text-zinc-300">
-                      {dateTimeFormat.format(a.startsAt)}
-                      <br />
-                      <span className="text-zinc-400">至</span> {dateTimeFormat.format(a.endsAt)}
+                      {/* 「~」 after the start, so the start and end times line up on the left. */}
+                      <div className="whitespace-nowrap">
+                        {dateTimeFormat.format(a.startsAt)} <span className="text-zinc-400">~</span>
+                      </div>
+                      <div className="whitespace-nowrap">{dateTimeFormat.format(a.endsAt)}</div>
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge status={a.status} />

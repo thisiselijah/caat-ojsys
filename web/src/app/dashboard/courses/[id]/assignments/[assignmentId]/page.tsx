@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { and, asc, count, countDistinct, eq, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, countDistinct, eq, isNull, not, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, problems, submissions, testcases } from "@/db/schema";
 import { PurgeButton } from "@/components/purge-button";
@@ -14,7 +14,7 @@ import { loadAssignment } from "./data";
 import { AddProblemForm } from "./add-problem-form";
 import { EditAssignmentForm } from "./edit-assignment-form";
 import { ScoreInput } from "./score-input";
-import { currentNetwork } from "@/lib/exam";
+import { currentNetwork, heldBackSql } from "@/lib/exam";
 import { languageNames } from "@/lib/languages";
 import { problemLanguageListSql } from "@/lib/problem-languages";
 
@@ -73,7 +73,13 @@ async function Assignment({
   const options = await db
     .select({ id: problems.id, title: problems.title, judgeable: judgeableCases, can: problemLanguageListSql })
     .from(problems)
-    .where(items.length ? notInArray(problems.id, items.map((i) => i.problemId)) : undefined)
+    .where(
+      and(
+        items.length ? notInArray(problems.id, items.map((i) => i.problemId)) : undefined,
+        // Not those held back from this TA: an exam not yet started in a course they take.
+        teacher ? undefined : not(heldBackSql(data.user.id)),
+      ),
+    )
     .orderBy(asc(problems.id));
 
   const totalScore = items.reduce((sum, i) => sum + i.score, 0);
@@ -106,11 +112,13 @@ async function Assignment({
         version={a.updatedAt.toISOString()}
         hasSubmissions={submitted.size > 0}
         myNetwork={await currentNetwork()}
+        released={a.resultsReleasedAt !== null && !data.releaseScheduled}
         values={{
           kind: a.kind,
           scoring: a.scoring,
           languages: a.languages,
           allowedIps: a.allowedIps,
+          autoRelease: data.releaseScheduled,
           title: a.title,
           description: a.description,
           startsAt: toTaipeiInput(a.startsAt),

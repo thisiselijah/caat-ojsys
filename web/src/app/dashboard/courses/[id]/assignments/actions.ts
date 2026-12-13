@@ -17,6 +17,7 @@ import {
   type ScoringMode,
 } from "@/db/schema";
 import { isTeacher, requireAssignmentManager, requireCourseManager } from "@/lib/auth";
+import { problemHeldBack } from "@/lib/exam";
 import { deleteAllSubmissions, HAS_SUBMISSIONS, hasKeptSubmissions, isKept, TEACHER_ONLY } from "@/lib/deletion";
 import { parseIpRules } from "@/lib/exam";
 import { ALL_LANGUAGES, languageNames, sortLanguages, type LanguageId } from "@/lib/languages";
@@ -29,6 +30,7 @@ import { DESCRIPTION_MAX, SCORE_MAX, TITLE_MAX, parseTaipeiInput, toTaipeiInput 
 // scoring "" (not sent): proportional when creating, unchanged when editing.
 // allowedIps null (not sent): none when creating, unchanged when editing.
 // languages null (not sent): all when creating, unchanged when editing.
+// autoRelease null (not sent: not an exam, or its results are already out): none when creating, unchanged when editing.
 type AssignmentInput = {
   kind: string;
   scoring: string;
@@ -38,6 +40,7 @@ type AssignmentInput = {
   startsAt: string;
   endsAt: string;
   allowedIps: string | null;
+  autoRelease: boolean | null;
 };
 
 /** The form field an error is about, to show it there; none = about the whole form. */
@@ -70,6 +73,8 @@ function readAssignment(formData: FormData): AssignmentInput {
           .filter(Boolean)
           .join("\n")
       : null,
+    // Unticked sends nothing: `autoReleaseShown` tells "unticked" from "not in the form".
+    autoRelease: formData.has("autoReleaseShown") ? formData.get("autoRelease") === "1" : null,
   };
 }
 
@@ -131,6 +136,8 @@ export async function createAssignment(
       description,
       startsAt: start,
       endsAt: end,
+      // Released at the end: hidden until then (src/lib/assignment-status.ts resultsHiddenSql).
+      resultsReleasedAt: kind === "exam" && input.autoRelease ? end : null,
       createdBy: user.id,
     }).returning({ id: assignments.id });
   } catch (err) {
@@ -192,9 +199,18 @@ export async function updateAssignment(
       if (submitted) return { field: "startsAt", message: "已有提交，開始時間不能改到未來（學生會看不到題目）" };
     }
 
+    // 「截止時自動公布成績」: released at the (new) end, or not scheduled. Results already out
+    // (by the database's clock) stay out: taking them back is 取消公布 on the grades page.
+    const scheduled = input.autoRelease ? sql`${end.toISOString()}::timestamptz` : sql`NULL::timestamptz`;
+    const resultsReleasedAt =
+      input.kind === "exam" && input.autoRelease !== null
+        ? sql`CASE WHEN ${assignments.resultsReleasedAt} <= now() THEN ${assignments.resultsReleasedAt} ELSE ${scheduled} END`
+        : undefined;
+
     await tx
       .update(assignments)
       .set({
+        resultsReleasedAt,
         kind: input.kind as AssignmentKind,
         scoring: (input.scoring || current.scoring) as ScoringMode,
         languages,
@@ -288,7 +304,7 @@ export async function addAssignmentProblem(
   _prev: AddProblemState,
   formData: FormData,
 ): Promise<AddProblemState> {
-  await requireAssignmentManager(assignmentId);
+  const user = await requireAssignmentManager(assignmentId);
 
   const problemIdRaw = String(formData.get("problemId") ?? "");
   const scoreRaw = String(formData.get("score") ?? "").trim();
@@ -298,6 +314,8 @@ export async function addAssignmentProblem(
   if (!Number.isInteger(assignmentId)) return fail("參數錯誤");
   const problemId = Number(problemIdRaw);
   if (!problemIdRaw || !Number.isInteger(problemId)) return fail("請選擇題目");
+  // Held back from this TA (an exam not yet started in a course they take): as if missing.
+  if (!isTeacher(user) && (await problemHeldBack(user.id, problemId))) return fail("題目或作業不存在，可能已被刪除");
   const score = Number(scoreRaw);
   if (!scoreRaw || !Number.isInteger(score) || score < 0 || score > SCORE_MAX) {
     return fail(`配分需為 0–${SCORE_MAX} 的整數`);

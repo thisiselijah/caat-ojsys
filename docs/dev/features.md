@@ -51,6 +51,11 @@
 
 - 判斷都在 `src/lib/auth.ts`；每個頁面與 Server Action 各自檢查。`e2e/permissions.test.mjs` 逐一測試，新增的 action 沒有歸類時測試會失敗。
 - 助教是 `course_members.role = 'ta'`，只在那門課有效；練習提交是 `submissions.practice`。
+- 題庫是共用的：任何一門課的助教都看得到所有題目，**但他自己當學生的課，還沒開始的考試題目除外**
+  （`src/lib/exam.ts` 的 `heldBackSql`；作業不算，題庫的題目常被重複使用）。題目頁、後台題庫、後台題目頁與它的 action
+  （`requireProblemStaff`）、加題目到作業、練習提交都照這個規則。這門課的考試進行中，他就是被鎖住的學生：
+  `requireStaff`、`requireCourseManager` 會把他送回考試，後台和考場 IP 限制都繞不過。
+  對應的 TLA+ 模型與反例見[身分改變時誰看得到考題](./testing#身分改變時誰看得到考題)。
 - 合併前的 migration 0018 把舊的全域助教轉成一般帳號，**沒有**自動指派到任何課程。
 
 ## 流量限制
@@ -135,6 +140,13 @@
 
 - 限制的判斷：`src/lib/exam.ts`。
 - 公布成績：`assignments.results_released_at`。合併前的 migration 0021 把當時已結束的考試設為已公布。
+  - 「截止時自動公布成績」不另開欄位：把 `results_released_at` 設成 `ends_at`，`resultsHiddenSql` 把未來的時間當成還沒公布，到了就公布，不用排程。
+  - 編輯時勾著就跟著新的截止時間；取消勾選設回 NULL。已經公布（時間已過，以資料庫時鐘判斷）就不再提供這個選項，存檔也不會收回，要收回用成績頁的「取消公布」。
+  - 後台用「`results_released_at` 在未來」判斷是不是排定自動公布（`data.ts` 的 `releaseScheduled`）：手動公布一律是 `now()`，不會在未來。
+- 開考與結束時頁面自己重抓（`router.refresh()`，不是整頁重新載入），都多等隨機 0–2 秒（`EXAM_REFRESH_JITTER_MS`），全班才不會同一秒打進來：
+  - 開考：顯示未開始考試的總覽、課程頁、考試頁放了 `src/app/(app)/refresh-at-exam-start.tsx`，
+    到最早那場考試的開始時間才重抓一次，中間不問伺服器。剩餘時間由資料庫的時鐘算（`student.ts` 的 `msToStart`），不看學生電腦的時鐘。作業開始不重抓。
+  - 結束：考試頂端的倒數（`exam-countdown.tsx`）歸零後重抓，解除鎖定。
 - 只有最後一次登入有效：每次登入記在 `users.active_session`。
 - 考場 IP 取自 Nginx 設定的 `X-Real-IP`（見[部署的 Nginx 設定](/deploy/install#nginx)）；沒有經過 Nginx 時取不到 IP，有設定考場 IP 的考試一律擋下。
 

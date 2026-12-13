@@ -72,6 +72,7 @@ export function CreateAssignmentForm({
                 scoring: "proportional",
                 languages: null,
                 allowedIps: "",
+                autoRelease: false,
                 title: "",
                 description: "",
                 ...defaults.homework,

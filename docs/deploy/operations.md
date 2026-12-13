@@ -8,45 +8,10 @@ docker 和 systemctl 透過 sudo，git、npm 以擁有程式目錄的 `oj` 執�
 | 腳本 | 做什麼 |
 |--|--|
 | `scripts/install.sh` | 第一次安裝的互動式工具，見[第一次安裝](./install#用安裝工具)。`--dry-run` 只問問題並列出步驟 |
-| `scripts/deploy.sh` | 第一次部署與每次更新，見[更新](#更新)。`--dry-run` 只檢查設定並列出步驟 |
+| `scripts/deploy.sh` | 第一次部署與每次更新，見[更新到新版](./update#更新到新版)。`--dry-run` 只檢查設定並列出步驟 |
 | `scripts/export.sh` | 匯出資料庫到 `~/caat-oj-backups/oj-<日期>-<時間>.dump`（權限 600，匯出後會驗證能讀回）；`-o 檔案` 指定位置，`--sql` 匯出成 SQL |
 | `scripts/clean.sh` | 清空所有資料（帳號、課程、題目、提交…），保留資料表結構與 migration 紀錄，id 從 1 重新開始。會先自動備份，並要求輸入資料庫名稱確認；`--keep-settings` 保留系統設定。清空後要用 `sudo -u oj -H npm run user:create` 重建教師帳號 |
-| `scripts/destroy.sh` | 解除安裝，先匯出資料庫，見[解除安裝](#解除安裝) |
-
-## 更新
-
-會停機幾分鐘：
-
-```bash
-cd /opt/caat-oj
-sudo -u oj git pull       # 或 sudo -u oj git pull <bundle> <分支>
-scripts/deploy.sh
-```
-
-升級後要退回、搬到另一台主機，見[升級與搬家](./migrate)。
-
-repo 是私人的，`git pull` 會要 GitHub 帳號與 personal access token。不想讓 `oj` 存 token 時改用 bundle：
-在有權限的機器上 `git bundle create caat-oj.bundle main`，複製到主機後 `sudo -u oj git pull /tmp/caat-oj.bundle main`。
-
-`deploy.sh` 依序：
-
-1. 檢查設定：Node 版本、兩個設定檔的資料庫密碼一致、程式目錄沒有未 commit 的修改、連得到 Google Fonts。有問題就停在這裡，網站不受影響。
-2. 啟動資料庫與沙箱（映像有改才重建），然後備份資料庫。
-3. 停網站與 worker → `npm ci`、build、migration → 重建並啟動 worker → 啟動網站 → 確認網站有回應。
-
-第 3 步任何一步失敗，網站和 worker 會停著，腳本會說明失敗在哪、怎麼重跑，或怎麼回到上一次部署成功的版本（記在 `.git/caat-oj-deployed`）。
-
-::: details 不用腳本時，手動的步驟
-```bash
-cd /opt/caat-oj
-scripts/export.sh                                    # 1. 備份
-sudo systemctl stop caat-oj && sudo docker compose stop worker   # 2. 停網站和 worker
-sudo -u oj git pull                                  # 3. 取得新版
-cd web && sudo -u oj -H sh -c 'npm ci --include=dev && npm run build && npm run db:migrate' && cd ..   # 4. 安裝、建置、migration
-sudo docker compose up -d --build worker             # 5. 重建並啟動 worker
-sudo systemctl start caat-oj                         # 6. 啟動網站
-```
-:::
+| `scripts/destroy.sh` | 解除安裝，先匯出資料庫，見[解除安裝](./update#解除安裝) |
 
 ## 備份與還原
 
@@ -79,26 +44,7 @@ sudo docker compose start worker && sudo systemctl start caat-oj
 
 ### 重新安裝或搬家
 
-把匯出檔還原到重新安裝的系統或另一台主機，見[升級與搬家](./migrate#搬到另一台主機)。
-
-## 解除安裝
-
-```bash
-cd /opt/caat-oj
-scripts/destroy.sh
-```
-
-要在安裝目錄執行：在別的 clone（例如執行安裝工具的那一份）執行時，它會直接停下來，什麼都不刪。
-
-1. 列出會刪除的東西，要輸入專案名稱（`caat-ojsys`）確認。
-2. 把資料庫匯出到 `~/caat-oj-backups/oj-<日期>-<時間>-uninstall.dump`。**匯出失敗就什麼都不刪。**
-3. 移除網站的 systemd 服務、Nginx 站台（`nginx -t` 通過才 reload）。
-4. 移除容器、網路、在這台主機建置的映像檔，以及資料庫 volume。
-
-留著不動：程式目錄與設定檔、`oj` 帳號、匯出檔、從 Docker Hub 下載的映像檔（`postgres`、`mailpit`），最後會列出刪除的指令。
-之後要用回這些資料，見[升級與搬家](./migrate#搬到另一台主機)。
-
-**不要自己執行 `docker compose down -v`**：它會直接刪掉資料庫的 volume，不會先匯出。
+把匯出檔還原到重新安裝的系統或另一台主機，見[搬家與重新安裝](./migrate)。
 
 ## 資料量
 

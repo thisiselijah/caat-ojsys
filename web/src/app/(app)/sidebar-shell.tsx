@@ -193,7 +193,7 @@ export function SidebarShell({
           <p className="mt-5 mb-1 px-2 text-xs font-medium text-zinc-400">其他</p>
           {link("/submissions", exam ? "考試的提交" : "我的提交")}
           {!exam && link("/problems", "所有題目")}
-          {staff && link("/dashboard", "管理後台")}
+          {staff && !exam && link("/dashboard", "管理後台")}
           {link("/password", "修改密碼")}
         </nav>
 

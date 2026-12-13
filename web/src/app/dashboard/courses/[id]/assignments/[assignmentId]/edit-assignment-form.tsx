@@ -13,6 +13,7 @@ export function EditAssignmentForm({
   version,
   hasSubmissions,
   values,
+  released,
   myNetwork,
 }: {
   myNetwork: { ip: string; network: string } | null;
@@ -21,6 +22,8 @@ export function EditAssignmentForm({
   hasSubmissions: boolean;
   /** As stored. */
   values: AssignmentValues;
+  /** The exam's results are already out. */
+  released: boolean;
 }) {
   const [state, formAction, pending] = useActionState(action, undefined);
   const prev = state?.status === "error" ? state : undefined;
@@ -39,7 +42,7 @@ export function EditAssignmentForm({
         <input type="hidden" name="version" value={prev?.version ?? version} />
         {/* Remounted once saved, to start from what is stored. */}
         <div key={version}>
-          <AssignmentFields values={prev ?? values} error={prev} myNetwork={myNetwork} />
+          <AssignmentFields values={prev ?? values} error={prev} myNetwork={myNetwork} released={released} />
         </div>
         {hasSubmissions && (
           <p className="text-xs text-zinc-500 dark:text-zinc-400">已有提交：開始時間不能改到未來。</p>

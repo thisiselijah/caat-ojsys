@@ -122,17 +122,18 @@ npm run db:studio     # 開啟網頁版資料瀏覽器
 
 ### Baseline：舊的 migration 已合併
 
-`drizzle/0000_baseline.sql` 是整個 schema，取代了舊的 0000–0025，以及之後的兩個（公告、`testcases.group_name` 與 `name`）。
-原始檔案在 git 歷史裡（`git log -- web/drizzle`）；文件裡提到的 migration 0001–0025 是合併前的編號。
+`drizzle/0000_baseline.sql` 是整個 schema，取代了舊的 0000–0025、之後的兩個（公告、`testcases.group_name` 與 `name`），
+以及第一版 baseline 之後的 `0001_submit_keys`。原始檔案在 git 歷史裡（`git log -- web/drizzle`）；文件裡提到的 migration 0001–0025 是合併前的編號。
 用舊 migration 建出來的資料庫升級後，和全新建立的結構完全相同（用 `pg_dump --schema-only` 逐行比對過）。
 
-- Drizzle 只看時間戳記：資料庫裡最後一筆 migration 的時間早於檔案的，才會執行那個檔案。baseline 的時間戳記比所有舊的 migration 都新，
-  直接跑 `db:migrate` 的話，會在既有的表上重建而失敗。
-- `scripts/deploy.sh` 在停網站之前處理舊的資料庫（備份之後）：
-  - 停在 0025 或公告 migration 的：在同一個交易裡執行 `scripts/sql/upgrade-to-baseline.sql`（只補新的表和欄位），
-    再把 migration 紀錄換成 baseline 的一筆。
-  - 比 0025 舊的：停下來，要先部署合併前、含 0000–0025 的版本升到 0025，再部署新版。網站沒有停，資料庫也沒有改動。
-- 本機的開發資料庫不經過 `deploy.sh`：如果是舊 migration 建的，照 `deploy.sh` 的同一段做，或備份後用 `docker compose down -v` 重建。
+- Drizzle 只看時間戳記：資料庫裡最後一筆 migration 的時間早於檔案的，才會執行那個檔案。baseline 沿用 `0001_submit_keys`
+  的時間戳記（`1797012660666`），所以跑過它的資料庫（`6d45515` 之後部署的，包括 v0.1.0 起的每一版）**不用任何處理**：
+  `db:migrate` 直接略過。這些資料庫的紀錄還是舊的兩筆，不影響。
+- 更舊的資料庫（停在第一版 baseline、公告 migration、0025 或更早）直接跑 `db:migrate` 的話，會在既有的表上重建而失敗
+  （整批回復，資料庫不變）。`scripts/deploy.sh` 只支援目前的 baseline：遇到這種資料庫，在停網站之前就停下來，網站和資料庫都不動。
+  先部署 v0.1.1（它的 `deploy.sh` 會把資料庫升上來），再部署新版。
+- 本機的開發資料庫不經過 `deploy.sh`：如果是舊 migration 建的，切到 v0.1.1 跑一次 `npm run db:migrate`（停在第一版 baseline 的）再切回來，
+  或照[匯入其他資料庫](./index#匯入其他資料庫)換成新的備份，或備份後用 `docker compose down -v` 重建。
 - 函式與 trigger（`gen_submission_ref`、`bump_*_revision`、`notify_submission_pending`）不在 `schema.ts` 裡，
   `db:generate` 不會產生它們。要改的話在新的 migration 裡手寫。
 - 之後的 migration 從 `0001` 接著編號。

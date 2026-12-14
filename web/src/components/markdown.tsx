@@ -1,15 +1,30 @@
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
+import { TikzFigure } from "@/components/tikz-figure";
+
+const components: Components = {
+  // A ```tikz block is a figure (src/lib/tikz.ts); any other code block stays one.
+  pre({ node, children, ...props }) {
+    const code = node?.children[0];
+    if (code?.type === "element" && code.tagName === "code") {
+      const classes = code.properties.className;
+      if (Array.isArray(classes) && classes.includes("language-tikz")) {
+        return <TikzFigure source={code.children.map((c) => (c.type === "text" ? c.value : "")).join("")} />;
+      }
+    }
+    return <pre {...props}>{children}</pre>;
+  },
+};
 
 /**
  * Renders problem statements / descriptions: GitHub-flavored Markdown (tables,
  * strikethrough, task lists) and TeX math ($...$ inline; a block needs $$ on lines
  * of its own, since remark-math 6 reads $$...$$ within one line as inline math).
- * Raw HTML in the source is NOT rendered (react-markdown escapes it), so
- * statements can't inject scripts.
+ * A ```tikz block is drawn as a figure (src/lib/tikz.ts). Raw HTML in the source is NOT
+ * rendered (react-markdown escapes it), so statements can't inject scripts.
  */
 export function Markdown({ children }: { children: string }) {
   return (
@@ -23,7 +38,7 @@ export function Markdown({ children }: { children: string }) {
         "[&_pre_code]:bg-transparent [&_pre_code]:p-0 dark:[&_pre_code]:bg-transparent"
       }
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={components}>
         {children}
       </ReactMarkdown>
     </div>

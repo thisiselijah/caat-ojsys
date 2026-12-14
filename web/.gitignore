@@ -43,3 +43,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# TikZ figures drawn for the Markdown (src/lib/tikz.ts): a cache, drawn again when missing
+/.tikz-cache/

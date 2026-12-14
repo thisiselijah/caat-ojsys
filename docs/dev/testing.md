@@ -35,6 +35,14 @@ cd web && node ../e2e/load/rush.mjs --url https://oj.test --connect 192.168.252.
 輸出每種請求的延遲（p50／p95／p99／最大）與狀態碼、按提交到得到答案的時間、到看見結果的時間。
 用 `--out refs.json` 存下被接受的提交代碼，可以和資料庫比對「每次按鍵剛好一筆」。
 
+- `--pace A-B`：每個學生每隔幾秒按一次提交（預設 `5-20`，比真實上課密集很多）。
+- `--programs`：真實題目的程式，`{ "<題號>": { "language": "cpp", "ok": …, "wa": …, "ce": … } }`；`language` 預設 `cpp`，`wa` 可以省略。
+- `--json 檔案`：數字寫成 JSON，不印報表。
+- 「測試」回 429 時分兩種：JSON 是 go-judge 忙碌（`busy`，正常的回答），HTML 是 Nginx 的限流。
+
+**部署時的效能測試**：[`scripts/loadtest.sh`](/deploy/operations#效能測試) 把上面的步驟包起來，在主機上一個指令跑完：
+`web/scripts/loadtest.ts` 建暫時的課程、題目與帳號，用 `--json` 跑 `rush.mjs`，同時取樣主機與佇列，最後逐項判斷並刪除測試資料。
+
 2026-12 在 4 核心的虛擬機上，100 個學生、3 分鐘、約 1,250 次提交（A+B，C／C++／Python 混合）：
 
 | | 舊設定（全部依 IP） | 現在（登入後依帳號） |

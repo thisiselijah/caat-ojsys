@@ -7,9 +7,13 @@
 //     --manifest server-reference-manifest.json --password-file pass \
 //     --accounts S26%06d --students 100 --seconds 180 --problems 1 --assignment 1
 //
-// --programs: a JSON file { "<problem id>": { "ok": code, "wa": code, "ce": code } } of C++ for
-// real problems (a reference, a wrong answer, one that doesn't compile). Without it: A+B.
+// --programs: a JSON file { "<problem id>": { "language": "cpp", "ok": code, "wa": code, "ce": code } }
+// for real problems (a reference, a wrong answer, one that doesn't compile; language defaults to
+// cpp, wa may be missing). Without it: A+B.
+// --pace: seconds between a student's presses of 提交, "min-max". --json: the numbers, for
+// scripts/loadtest.sh.
 import https from "node:https";
+import { isIP } from "node:net";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -32,6 +36,8 @@ const { values: opt } = parseArgs({
     programs: { type: "string" },
     assignment: { type: "string", default: "1" },
     out: { type: "string" },                 // write the accepted refs here, to check against the database
+    pace: { type: "string", default: "5-20" }, // seconds between a student's presses
+    json: { type: "string" },                // write the summary here, as JSON
   },
 });
 for (const name of ["url", "manifest", "password-file"]) if (!opt[name]) throw new Error(`--${name} is required`);
@@ -51,6 +57,7 @@ const manifest = JSON.parse(readFileSync(opt.manifest, "utf8"));
 const actionId = (name) => Object.entries(manifest.node).find(([, v]) => v.exportedName === name)[0];
 const LOGIN = actionId("login");
 const SUBMIT = actionId("submitSolution");
+const [PACE_MIN, PACE_MAX] = opt.pace.split("-").map((x) => Number(x) * 1000);
 const account = (i) => opt.accounts.replace(/%0(\d+)d/, (_, w) => String(i).padStart(Number(w), "0"));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +74,8 @@ function request(agent, method, path, { headers = {}, body } = {}) {
   return new Promise((resolve) => {
     const start = Date.now();
     const req = https.request(
-      { host: IP, servername: HOST, port: PORT, path, method, agent, rejectUnauthorized: !opt.insecure, headers: { Host: url.host, ...headers } },
+      // No SNI for an IP address (a classroom server reached by IP): Node refuses one.
+      { host: IP, servername: isIP(HOST) ? undefined : HOST, port: PORT, path, method, agent, rejectUnauthorized: !opt.insecure, headers: { Host: url.host, ...headers } },
       (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
@@ -123,7 +131,9 @@ function program(problem) {
   const real = PROGRAMS[problem];
   if (real) {
     const k = Math.random();
-    return { language: "cpp", code: k < 0.75 ? real.ok : k < 0.95 ? real.wa : real.ce };
+    const language = real.language ?? "cpp";
+    if (!real.wa) return { language, code: k < 0.9 ? real.ok : real.ce };
+    return { language, code: k < 0.75 ? real.ok : k < 0.95 ? real.wa : real.ce };
   }
   const r = Math.random();
   const language = r < 0.3 ? "c" : r < 0.8 ? "cpp" : "python";
@@ -211,24 +221,28 @@ async function student(i) {
         body,
         headers: { Cookie: st.cookie, "Content-Type": "application/json", "Content-Length": body.length, Origin: url.origin },
       });
-      record("test", res.ms, res.status);
+      // 429 from the app (JSON) is go-judge being busy, an answer; from Nginx (HTML) it is the rate limit.
+      const busy = res.status === 429 && String(res.headers["content-type"]).includes("json");
+      record("test", res.ms, busy ? "busy" : res.status);
       await sleep(rand(1000, 4000));
     }
     const problem = anyProblem();
     const sent = await press(st, problem);
     if (sent) watching.push(watch(st, sent.ref, problem, sent.pressedAt));
-    await sleep(rand(5000, 20_000));
+    await sleep(rand(PACE_MIN, PACE_MAX));
   }
   await Promise.all(watching);
   st.agent.destroy();
 }
 
 // ── run ──
-console.log(`${N} students for ${SECONDS}s, from one IP, against ${url.origin}`);
+if (!opt.json) console.log(`${N} students for ${SECONDS}s, from one IP, against ${url.origin}`);
 const ticker = setInterval(() => {
   const s = samples.submit ?? [];
   const c429 = Object.values(samples).flat().filter((x) => x.status === 429).length;
-  console.log(`${(now() / 1000).toFixed(0).padStart(4)}s pressed ${events.pressed} ok ${events.answeredOk} resends ${events.resends} 429s ${c429} judged ${events.pressToVerdict.length}`);
+  const t = (now() / 1000).toFixed(0).padStart(4);
+  if (opt.json) console.log(`  ${t} 秒：按提交 ${events.pressed} 次，收到 ${events.answeredOk}，看到結果 ${events.pressToVerdict.length}，重送 ${events.resends}，429 ${c429}`);
+  else console.log(`${t}s pressed ${events.pressed} ok ${events.answeredOk} resends ${events.resends} 429s ${c429} judged ${events.pressToVerdict.length}`);
 }, 15_000);
 await Promise.all(Array.from({ length: N }, (_, i) => student(i + 1)));
 clearInterval(ticker);
@@ -239,19 +253,46 @@ const pct = (xs, p) => {
   return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
 };
 const fmt = (ms) => (ms === "-" ? "-" : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
-console.log("\nrequests (latency p50 / p95 / p99 / max, status counts)");
-for (const [kind, xs] of Object.entries(samples)) {
-  const ms = xs.map((x) => x.ms);
-  const statuses = {};
-  for (const x of xs) statuses[x.status] = (statuses[x.status] ?? 0) + 1;
-  console.log(`  ${kind.padEnd(7)} n=${String(xs.length).padStart(5)}  ${[50, 95, 99, 100].map((p) => fmt(pct(ms, p))).join(" / ")}  ${JSON.stringify(statuses)}`);
+// With --json the caller prints its own report.
+if (!opt.json) {
+  console.log("\nrequests (latency p50 / p95 / p99 / max, status counts)");
+  for (const [kind, xs] of Object.entries(samples)) {
+    const ms = xs.map((x) => x.ms);
+    const statuses = {};
+    for (const x of xs) statuses[x.status] = (statuses[x.status] ?? 0) + 1;
+    console.log(`  ${kind.padEnd(7)} n=${String(xs.length).padStart(5)}  ${[50, 95, 99, 100].map((p) => fmt(pct(ms, p))).join(" / ")}  ${JSON.stringify(statuses)}`);
+  }
+  console.log("\n提交");
+  console.log(`  pressed ${events.pressed}, accepted ${events.answeredOk} (distinct refs ${events.refs.size}), refused ${JSON.stringify(events.refused)}, resends ${events.resends}, gave up ${events.gaveUp}, login failed ${events.loginFailed ?? 0}`);
+  console.log(`  press → answer   p50 ${fmt(pct(events.pressToAnswer, 50))}  p95 ${fmt(pct(events.pressToAnswer, 95))}  max ${fmt(pct(events.pressToAnswer, 100))}`);
+  console.log(`  press → verdict  p50 ${fmt(pct(events.pressToVerdict, 50))}  p95 ${fmt(pct(events.pressToVerdict, 95))}  max ${fmt(pct(events.pressToVerdict, 100))}  (seen ${events.pressToVerdict.length})`);
+  console.log(`  verdicts ${JSON.stringify(events.verdicts)}`);
+  if (PROBLEMS.length > 1)
+    for (const [problem, per] of Object.entries(events.byProblem))
+      console.log(`  #${problem}: press → verdict p50 ${fmt(pct(per.times, 50))}  p95 ${fmt(pct(per.times, 95))}  max ${fmt(pct(per.times, 100))}  ${JSON.stringify(per.verdicts)}`);
 }
-console.log("\n提交");
-console.log(`  pressed ${events.pressed}, accepted ${events.answeredOk} (distinct refs ${events.refs.size}), refused ${JSON.stringify(events.refused)}, resends ${events.resends}, gave up ${events.gaveUp}, login failed ${events.loginFailed ?? 0}`);
-console.log(`  press → answer   p50 ${fmt(pct(events.pressToAnswer, 50))}  p95 ${fmt(pct(events.pressToAnswer, 95))}  max ${fmt(pct(events.pressToAnswer, 100))}`);
-console.log(`  press → verdict  p50 ${fmt(pct(events.pressToVerdict, 50))}  p95 ${fmt(pct(events.pressToVerdict, 95))}  max ${fmt(pct(events.pressToVerdict, 100))}  (seen ${events.pressToVerdict.length})`);
-console.log(`  verdicts ${JSON.stringify(events.verdicts)}`);
-if (PROBLEMS.length > 1)
-  for (const [problem, per] of Object.entries(events.byProblem))
-    console.log(`  #${problem}: press → verdict p50 ${fmt(pct(per.times, 50))}  p95 ${fmt(pct(per.times, 95))}  max ${fmt(pct(per.times, 100))}  ${JSON.stringify(per.verdicts)}`);
 if (opt.out) writeFileSync(opt.out, JSON.stringify([...events.refs]));
+if (opt.json) {
+  const at = (xs, p) => (xs.length ? pct(xs, p) : null);
+  const sum = (xs) => ({ n: xs.length, p50: at(xs, 50), p95: at(xs, 95), p99: at(xs, 99), max: at(xs, 100) });
+  const requests = {};
+  for (const [kind, xs] of Object.entries(samples)) {
+    const statuses = {};
+    for (const x of xs) statuses[x.status] = (statuses[x.status] ?? 0) + 1;
+    requests[kind] = { ...sum(xs.map((x) => x.ms)), statuses };
+  }
+  const { refs, pressToAnswer, pressToVerdict, ...rest } = events;
+  writeFileSync(
+    opt.json,
+    JSON.stringify({
+      students: N,
+      seconds: SECONDS,
+      requests,
+      ...rest,
+      loginFailed: events.loginFailed ?? 0,
+      refs: [...refs],
+      pressToAnswer: sum(pressToAnswer),
+      pressToVerdict: sum(pressToVerdict),
+    }),
+  );
+}

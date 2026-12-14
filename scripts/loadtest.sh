@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Load test: can this server, as it is set up, take a class at once? Run it once after
+# deploying (and after changing the hardware or .env), before students use it, never
+# during an exam (it refuses then).
+#
+# Usage: scripts/loadtest.sh [--students N] [--minutes M] [--problems ID,…] [--pace A-B]
+#                            [--max-wait S] [--yes]
+#   --students N    students at once (default: the largest course's, else 100)
+#   --minutes M     how long (default 3)
+#   --problems …    problems from the bank, sent their reference solutions (default: an A+B)
+#   --pace A-B      seconds between a student's presses of 提交 (default 20-60)
+#   --max-wait S    95% of submissions judged within S seconds (default 120)
+#   --yes           don't ask before starting
+#
+# It makes a course, a problem and N student accounts (loadtest-0001 …), has them
+# sign in, press 測試 and 提交 and watch their results through Nginx from this machine
+# (one IP, like a classroom behind NAT), samples the server, and removes all of it
+# afterwards, on Ctrl+C or an error too (a run cut short is cleaned up by the next).
+# The site is slower meanwhile. web/scripts/loadtest.ts does the work, as the app
+# user; e2e/load/rush.mjs plays the students. See docs/deploy/operations.md.
+#
+# Exit status: 0 it copes, 1 it doesn't (the report says what to change), 2 the test failed.
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+WEB_SERVICE="${WEB_SERVICE:-caat-oj}"
+for arg in "$@"; do
+  case "$arg" in
+    -h | --help)
+      awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+      exit 0
+      ;;
+  esac
+done
+
+info "檢查網站、資料庫、評測是否在運作"
+$SUDO systemctl is-active --quiet "$WEB_SERVICE" || die "網站（systemd 的 ${WEB_SERVICE}）沒有在運作：先 scripts/deploy.sh"
+for service in db go-judge worker; do
+  [ -n "$(compose ps -q --status running "$service" 2>/dev/null)" ] || die "${service} 沒有在運作：先 scripts/deploy.sh"
+done
+[ -f web/.next/server/server-reference-manifest.json ] || die "網站還沒建置（web/.next）：先 scripts/deploy.sh"
+
+# As the app user, who can read web/.env.local; the terminal stays, for the question.
+set +e
+as_app sh -c 'cd web && exec node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/loadtest.ts "$@"' sh "$@"
+status=$?
+set -e
+exit "$status"

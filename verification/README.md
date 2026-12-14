@@ -28,6 +28,14 @@ python3 exam_visibility.py
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#身分改變時誰看得到考題)。
 
+`IdleLogout.tla`：10 分鐘沒有操作就自動登出：每個分頁、伺服器、資料庫停機和請求遺失一起。
+
+```bash
+python3 idle_logout.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#自動登出)。
+
 `orphans.py`：會不會留下孤兒資料。讀全部 migration 之後的 schema（需要 Docker，見 `schema-dump.mjs`），
 用 Z3 證明刪除不留下懸空的參照，再用 TLC 檢查 `GoJudgeFiles.tla`（go-judge 裡的編譯檔）。
 

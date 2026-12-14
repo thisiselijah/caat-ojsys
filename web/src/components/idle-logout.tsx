@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { idleLogout } from "@/app/actions/auth";
 import { clearDrafts } from "@/lib/draft-key";
@@ -13,6 +14,8 @@ const STORAGE_KEY = "oj:last-activity";
 /** localStorage is written at most this often. */
 const SHARE_EVERY_MS = 5000;
 const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "scroll", "touchstart"] as const;
+/** idleLogout unanswered for this long (a request can hang, not only fail): decided again. */
+const RETRY_AFTER_MS = 15 * 1000;
 
 /**
  * Logs out after 10 minutes without mouse, keyboard, scroll or touch, in any tab
@@ -20,15 +23,22 @@ const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "scroll", "t
  * button included, starts the 10 minutes again. Rendered for logged-in users only
  * (IdleLogoutGate). Only a browser that is open can do this: one that was closed
  * keeps its session until it expires.
+ *
+ * A call to idleLogout that fails (database down, no network: a laptop waking up
+ * before its Wi-Fi) or hangs is decided again at the next check, so the session
+ * ends once the server can be reached; meanwhile the page is covered. Proved with
+ * TLC in verification/IdleLogout.tla (docs/dev/testing.md, 自動登出).
  */
 export function IdleLogout() {
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  // null: nothing to show; a number: the countdown; "leaving": logging out.
+  const [screen, setScreen] = useState<number | "leaving" | null>(null);
   const touchRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     let last = Date.now();
     let shared = 0;
-    let done = false;
+    // When idleLogout was called, while it is unanswered; null once it has failed.
+    let calling: number | null = null;
 
     const lastActivity = () => {
       let stored = 0;
@@ -51,15 +61,24 @@ export function IdleLogout() {
       }
     };
     const check = () => {
-      if (done) return;
+      if (calling !== null && Date.now() - calling < RETRY_AFTER_MS) return;
       const idle = Date.now() - lastActivity();
       if (idle >= IDLE_LIMIT_MS) {
-        done = true;
+        const call = (calling = Date.now());
         clearDrafts(); // the login screen does too, but the redirect may never arrive
-        startTransition(() => idleLogout());
+        setScreen("leaving");
+        startTransition(async () => {
+          try {
+            await idleLogout();
+          } catch (error) {
+            unstable_rethrow(error); // the redirect to the login page: it worked
+            if (calling === call) calling = null; // failed: the next check decides again
+          }
+        });
         return;
       }
-      setSecondsLeft(idle >= IDLE_LIMIT_MS - IDLE_WARNING_MS ? Math.ceil((IDLE_LIMIT_MS - idle) / 1000) : null);
+      calling = null;
+      setScreen(idle >= IDLE_LIMIT_MS - IDLE_WARNING_MS ? Math.ceil((IDLE_LIMIT_MS - idle) / 1000) : null);
     };
 
     touchRef.current = () => {
@@ -78,7 +97,17 @@ export function IdleLogout() {
     };
   }, []);
 
-  if (secondsLeft === null) return null;
+  if (screen === null) return null;
+  if (screen === "leaving") {
+    // Covers the page until the login page comes, which may take until the server can be reached.
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-background p-6">
+        <p role="status" className="text-sm text-zinc-600 dark:text-zinc-300">
+          已經 10 分鐘沒有操作，正在登出…
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
       <div
@@ -91,7 +120,7 @@ export function IdleLogout() {
           即將自動登出
         </h2>
         <p id="idle-text" className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
-          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-danger">{secondsLeft}</span>{" "}
+          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-danger">{screen}</span>{" "}
           秒後會自動登出。
         </p>
         <button

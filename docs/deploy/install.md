@@ -73,7 +73,7 @@ repo 是私人的，clone 時要輸入有權限的 GitHub 帳號與 personal acc
 
 ## 設定
 
-新增 `compose.prod.yaml`，讓特權 sandbox 碰不到資料庫，並限制容器 log 大小：
+新增 `compose.prod.yaml`，讓特權 sandbox 和畫 TikZ 圖的容器碰不到資料庫，並限制容器 log 大小：
 
 ```bash
 cd /opt/caat-oj
@@ -85,9 +85,11 @@ services:
   db: { networks: [data], logging: *logging }
   go-judge: { networks: [sandbox], logging: *logging }
   worker: { networks: [data, sandbox], logging: *logging }
+  tikz: { networks: [tikz], logging: *logging }
 networks:
   data:
   sandbox:
+  tikz:
 EOF
 ```
 
@@ -285,7 +287,7 @@ sudo certbot renew --dry-run
 ```
 
 - **一定要走 HTTPS**：正式環境的登入 cookie 帶 `Secure`，用 `http://IP` 會登不進去。
-- PostgreSQL（5432）和 go-judge（5050）只綁在 127.0.0.1，不要對外開放；防火牆只開 22、80、443。
+- PostgreSQL（5432）、go-judge（5050）和畫 TikZ 圖的容器（5070）只綁在 127.0.0.1，不要對外開放；防火牆只開 22、80、443。
 - `[::]` 那幾行讓 IPv6 也連得進來：網域有 AAAA 紀錄時，有 IPv6 的電腦會優先走 IPv6。學生用 IPv6 連線時，
   考場 IP 限制看到的就是 IPv6 位址（按「使用我目前的網路」會取 /64），不用另外設定。
   如果主機停用了 IPv6，reload 時 error log 會出現 `Address family not supported`，網站也不會套用新設定；
@@ -328,7 +330,8 @@ real_ip_recursive on;
 2. 在「系統設定」寄一封測試信。**go-judge 網址留空**：網站和 worker 連 go-judge 的位址不同（`127.0.0.1:5050` 與 `go-judge:5050`），填了會同時覆蓋兩邊。
 3. 建一題並「儲存並驗證」，確認參考解 AC。
 4. 用一個學生帳號走完邀請、收信、測試、提交。
-5. 設定每天備份並複製到另一台機器（[備份與還原](./operations#備份與還原)），再看過[給學生使用前](./operations#給學生使用前)的注意事項。
+5. 執行 `scripts/loadtest.sh`，確認扛得住一整班同時使用（[效能測試](./operations#效能測試)）。
+6. 設定每天備份並複製到另一台機器（[備份與還原](./operations#備份與還原)），再看過[給學生使用前](./operations#給學生使用前)的注意事項。
 
 ## 附錄：安裝腳本會問的項目 {#install-questions}
 

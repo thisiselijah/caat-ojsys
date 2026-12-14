@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
+import { checkTikz } from "@/lib/tikz";
 import { announcements } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_TITLE_MAX } from "./constants";
@@ -64,6 +65,8 @@ export async function createAnnouncement(
   const values = read(formData);
   const parsed = parse(values);
   if ("error" in parsed) return { status: "error", message: parsed.error, ...values };
+  const tikz = await checkTikz(values.body);
+  if (tikz) return { status: "error", message: tikz, ...values };
 
   const [made] = await db
     .insert(announcements)
@@ -85,6 +88,8 @@ export async function updateAnnouncement(
   const values = read(formData);
   const parsed = parse(values);
   if ("error" in parsed) return { status: "error", message: parsed.error, ...values };
+  const tikz = await checkTikz(values.body);
+  if (tikz) return { status: "error", message: tikz, ...values };
 
   const saved = await db
     .update(announcements)

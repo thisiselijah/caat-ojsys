@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, count, eq, isNotNull, not, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { checkTikz } from "@/lib/tikz";
 import { isForeignKeyViolation, isUniqueViolation } from "@/db/errors";
 import {
   assignmentKindEnum,
@@ -122,6 +123,8 @@ export async function createAssignment(
   if (!Number.isInteger(courseId)) return fail("參數錯誤");
   const checked = checkAssignment(input);
   if ("message" in checked) return fail(checked.message, checked.field);
+  const tikz = await checkTikz(input.description);
+  if (tikz) return fail(tikz, "description");
   const { start, end } = checked;
 
   let created: number;
@@ -167,6 +170,8 @@ export async function updateAssignment(
   if (!Number.isInteger(courseId) || !Number.isInteger(assignmentId)) return fail("參數錯誤");
   const checked = checkAssignment(input);
   if ("message" in checked) return fail(checked.message, checked.field);
+  const tikz = await checkTikz(input.description);
+  if (tikz) return fail(tikz, "description");
 
   const error = await db.transaction(async (tx): Promise<FieldError | string | null> => {
     // FOR UPDATE also holds back new submissions until this is done.

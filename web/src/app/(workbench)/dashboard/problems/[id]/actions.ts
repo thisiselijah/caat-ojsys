@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { and, count, eq, inArray, isNotNull, isNull, notInArray, or, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { checkTikz } from "@/lib/tikz";
 import {
   problemLanguages,
   problems,
@@ -98,6 +99,13 @@ export async function saveWorkbench(problemId: number, edits: Edits, verify: boo
     if (!Object.hasOwn(fieldLabels, key) || typeof edit?.from !== "string" || typeof edit?.to !== "string") {
       return { ok: false, error: "參數錯誤" };
     }
+  }
+
+  // Before the transaction: TeX takes a while, and the problem stays locked in it.
+  const description = edits.description;
+  if (description) {
+    const tikz = await checkTikz(normalize("description", description.to));
+    if (tikz) return { ok: false, error: tikz };
   }
 
   const result = await db.transaction(async (tx): Promise<SaveResult> => {

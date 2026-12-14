@@ -185,7 +185,8 @@ const ACTIONS = {
   updateTestcase: { who: "staff", url: P, args: async (w) => [w.p, w.answered, await caseVersion(w), form({ input: "9", output: "9" })] },
 };
 // For anyone, or for whoever holds the password or the link: tested by themselves.
-const OPEN = ["login", "logout", "idleLogout", "changePassword", "requestJoin", "completeJoin", "requestPasswordReset", "completeReset", "submitSolution"];
+// prepareTikz: any figure for staff, a saved one for anyone signed in (e2e/tikz.test.mjs).
+const OPEN = ["login", "logout", "idleLogout", "changePassword", "requestJoin", "completeJoin", "requestPasswordReset", "completeReset", "submitSolution", "prepareTikz"];
 
 const GROUPS = {
   teacher: { allowed: ["teacher"], refused: ["ta", "taB", "both", "student", "visitor"] },

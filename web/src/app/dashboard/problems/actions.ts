@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { assignmentProblems, problems, submissions } from "@/db/schema";
 import { isTeacher, requireProblemStaff, requireStaff } from "@/lib/auth";
+import { checkTikz } from "@/lib/tikz";
 import {
   deleteAllSubmissions,
   deleteDisposableSubmissions,
@@ -38,7 +39,7 @@ type ParsedProblem =
   | { ok: true; values: { title: string; description: string; timeLimitMs: number; memoryLimitKb: number } }
   | { ok: false; state: ProblemFormState };
 
-function parseProblem(formData: FormData): ParsedProblem {
+async function parseProblem(formData: FormData): Promise<ParsedProblem> {
   const title = String(formData.get("title") ?? "").trim();
   // Keep the Markdown as typed apart from trailing whitespace; normalize CRLF.
   const description = String(formData.get("description") ?? "").replace(/\r\n/g, "\n").trimEnd();
@@ -62,13 +63,15 @@ function parseProblem(formData: FormData): ParsedProblem {
   }
   if (description.length > DESCRIPTION_MAX) return fail("description", `題目敘述最多 ${DESCRIPTION_MAX} 字`);
   if (description.includes("\0")) return fail("description", "題目敘述不能包含 NUL 字元");
+  const tikz = await checkTikz(description);
+  if (tikz) return fail("description", tikz);
   return { ok: true, values: { title, description, timeLimitMs: time, memoryLimitKb: memory * 1024 } };
 }
 
 /** Creates the problem, then opens its editor page (test cases, reference answer…). */
 export async function createProblem(_prev: ProblemFormState, formData: FormData): Promise<ProblemFormState> {
   const user = await requireStaff();
-  const parsed = parseProblem(formData);
+  const parsed = await parseProblem(formData);
   if (!parsed.ok) return parsed.state;
 
   const [created] = await db

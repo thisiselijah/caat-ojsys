@@ -1,5 +1,5 @@
 # Local development services for CAAT OJ.
-#   docker compose up -d --build  # start PostgreSQL + Mailpit + go-judge + worker
+#   docker compose up -d --build  # start PostgreSQL + Mailpit + go-judge + worker + tikz
 #   docker compose down         # stop (data is kept in the volume)
 #   docker compose down -v      # stop and DELETE all data
 name: caat-ojsys
@@ -65,6 +65,31 @@ services:
       GO_JUDGE_URL: http://go-judge:5050
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
       RUST_LOG: ${RUST_LOG:-info}
+
+  # TikZ → SVG for the Markdown (tikz/README.md). The site asks it at http://localhost:5070
+  # (TIKZ_URL); the first build downloads TeX Live 2025 (TIKZ_TL_REPO: another mirror).
+  tikz:
+    build:
+      context: tikz
+      args:
+        TL_REPO: ${TIKZ_TL_REPO:-}
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:${TIKZ_PORT:-5070}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/cgi-bin/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
 volumes:
   pgdata:

@@ -9,7 +9,7 @@
 #   --no-backup  skip the backup before migrating
 #   --yes        don't ask before stopping the site
 #
-# Steps: check the setup → start the database and the sandbox (rebuilt if
+# Steps: check the setup → start the database, the sandbox and the TikZ renderer (rebuilt if
 # changed) → back up the database (scripts/export.sh) → stop the web app and the
 # worker → npm ci, build, migrate → rebuild and start the worker → start the web
 # app → check that it answers. The site is down from "stop" to "start", a few
@@ -88,7 +88,12 @@ env_file="$(read_app_file .env)" || die "找不到 .env（見 ${GUIDE}「設定�
 pg_password="$(env_value POSTGRES_PASSWORD <<<"$env_file")"
 [ -n "$pg_password" ] && [ "$pg_password" != "oj" ] || die ".env 要設定 POSTGRES_PASSWORD，不能用預設值"
 case "$(env_value COMPOSE_FILE <<<"$env_file")" in
-  *compose.prod.yaml*) [ -f compose.prod.yaml ] || die ".env 的 COMPOSE_FILE 用了 compose.prod.yaml，但檔案不存在" ;;
+  *compose.prod.yaml*)
+    [ -f compose.prod.yaml ] || die ".env 的 COMPOSE_FILE 用了 compose.prod.yaml，但檔案不存在"
+    # Installed before the tikz container: it gets the default network (nothing else is on it) and uncapped logs.
+    grep -q '^ *tikz:' compose.prod.yaml ||
+      warn "compose.prod.yaml 沒有 tikz（畫圖的容器）：在 services 加「tikz: { networks: [tikz], logging: *logging }」、在 networks 加「tikz:」（見 scripts/templates/compose.prod.yaml）"
+    ;;
   *) warn ".env 的 COMPOSE_FILE 沒有 compose.prod.yaml：沙箱與資料庫不會分開網路，log 也不限大小" ;;
 esac
 
@@ -112,6 +117,14 @@ url_password="$(node -e 'try { console.log(decodeURIComponent(new URL(process.ar
 [ "$url_password" = "$pg_password" ] ||
   die "$local_env 的 DATABASE_URL 密碼和 .env 的 POSTGRES_PASSWORD 不同（資料庫用的是第一次建立時 .env 的值）"
 
+# The tikz image's first build downloads TeX Live (tikz/Dockerfile: the default of TL_REPO).
+if ! $DOCKER image inspect caat-ojsys-tikz >/dev/null 2>&1; then
+  tl_repo="$(env_value TIKZ_TL_REPO <<<"$env_file")"
+  tl_repo="${tl_repo:-https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2025/tlnet-final}"
+  curl -fsS -o /dev/null --max-time 20 -r 0-0 "$tl_repo/install-tl-unx.tar.gz" ||
+    die "連不到 TeX Live 的下載點（${tl_repo}）：畫圖的容器第一次建置要下載它。換一個鏡像站：.env 加 TIKZ_TL_REPO=（見 tikz/README.md）"
+fi
+
 # The build downloads Noto Serif TC from Google Fonts (src/fonts/index.ts).
 curl -fsS -o /dev/null --max-time 15 "https://fonts.googleapis.com/css2?family=Noto+Serif+TC" &&
   curl -sS -o /dev/null --max-time 15 https://fonts.gstatic.com/ ||
@@ -134,8 +147,8 @@ fi
 
 # ── Database and sandbox ──────────────────────────────────────────────────────
 # First, so that the backup sees the database even if it had been stopped.
-info "啟動資料庫與沙箱（有改動才重建）"
-run compose up -d --build --wait db go-judge
+info "啟動資料庫、沙箱與畫圖服務（有改動才重建；畫圖服務第一次要下載 TeX Live）"
+run compose up -d --build --wait db go-judge tikz
 
 # ── Back up ───────────────────────────────────────────────────────────────────
 backup_file=""

@@ -36,6 +36,14 @@ python3 idle_logout.py
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#自動登出)。
 
+`TestSlots.tla`：「測試」的排隊：名額不會漏掉、不會超過上限、不會插隊、每個請求都有回答。
+
+```bash
+python3 test_slots.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#「測試」的排隊)。
+
 `orphans.py`：會不會留下孤兒資料。讀全部 migration 之後的 schema（需要 Docker，見 `schema-dump.mjs`），
 用 Z3 證明刪除不留下懸空的參照，再用 TLC 檢查 `GoJudgeFiles.tla`（go-judge 裡的編譯檔）。
 

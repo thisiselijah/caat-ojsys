@@ -8,7 +8,7 @@
 cd web && npm run test:e2e   # 約 10 分鐘
 ```
 
-- 需要 Docker、運作中的 go-judge（`docker compose up -d go-judge`）、`npm install` 與 cargo。
+- 需要 Docker、運作中的 go-judge 與 tikz（`docker compose up -d go-judge tikz`）、`npm install` 與 cargo。
 - 每個測試檔都會開一個拋棄式的 PostgreSQL、在暫存目錄建一份網站的正式版本，**不會碰開發資料庫**，也不影響執行中的 `next dev`。
   也因此，跑測試時不要修改 `web/`：之後開始的測試檔會用到改到一半的程式。
 - `E2E_GO_JUDGE_URL` 可指定要測的 go-judge。

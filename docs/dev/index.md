@@ -26,7 +26,8 @@ npm run dev                            # http://localhost:3000
 ```
 
 - 網站寄的信都由 Mailpit 收下，不會真的寄出：<http://localhost:8025>。
-- 服務都只綁在本機：PostgreSQL 5432、go-judge 5050、Mailpit 8025（網頁）與 1025（SMTP）。
+- 服務都只綁在本機：PostgreSQL 5432、go-judge 5050、TikZ 5070、Mailpit 8025（網頁）與 1025（SMTP）。
+  第一次 build 時 tikz 要下載約 60 MB 的 TeX Live，畫好的圖放在 `web/.tikz-cache/`（快取，可以刪），見 [tikz/README.md](https://github.com/thisiselijah/caat-ojsys/blob/main/tikz/README.md)。
 - 想沿用別處的資料（題目、帳號），照[匯入其他資料庫](#匯入其他資料庫)做，不用 `user:create`。
 - 之後每次開發只要 `npm run dev`：背景服務設成 `restart: unless-stopped`，Docker 啟動時會跟著啟動。
   `git pull` 帶來新的 migration（`web/drizzle/`）時，先跑一次 `npm run db:migrate`。

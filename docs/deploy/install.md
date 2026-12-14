@@ -73,7 +73,7 @@ repo 是私人的，clone 時要輸入有權限的 GitHub 帳號與 personal acc
 
 ## 設定
 
-新增 `compose.prod.yaml`，讓特權 sandbox 碰不到資料庫，並限制容器 log 大小：
+新增 `compose.prod.yaml`，讓特權 sandbox 和畫 TikZ 圖的容器碰不到資料庫，並限制容器 log 大小：
 
 ```bash
 cd /opt/caat-oj
@@ -85,9 +85,11 @@ services:
   db: { networks: [data], logging: *logging }
   go-judge: { networks: [sandbox], logging: *logging }
   worker: { networks: [data, sandbox], logging: *logging }
+  tikz: { networks: [tikz], logging: *logging }
 networks:
   data:
   sandbox:
+  tikz:
 EOF
 ```
 
@@ -285,7 +287,7 @@ sudo certbot renew --dry-run
 ```
 
 - **一定要走 HTTPS**：正式環境的登入 cookie 帶 `Secure`，用 `http://IP` 會登不進去。
-- PostgreSQL（5432）和 go-judge（5050）只綁在 127.0.0.1，不要對外開放；防火牆只開 22、80、443。
+- PostgreSQL（5432）、go-judge（5050）和畫 TikZ 圖的容器（5070）只綁在 127.0.0.1，不要對外開放；防火牆只開 22、80、443。
 - `[::]` 那幾行讓 IPv6 也連得進來：網域有 AAAA 紀錄時，有 IPv6 的電腦會優先走 IPv6。學生用 IPv6 連線時，
   考場 IP 限制看到的就是 IPv6 位址（按「使用我目前的網路」會取 /64），不用另外設定。
   如果主機停用了 IPv6，reload 時 error log 會出現 `Address family not supported`，網站也不會套用新設定；

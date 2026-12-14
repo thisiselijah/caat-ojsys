@@ -13,10 +13,15 @@ scripts/deploy.sh
 
 完成後照[快速檢查](./install#快速檢查)看一遍。
 
+::: tip 2026-12 之前安裝的主機
+新版多了畫 TikZ 圖的容器（`tikz`）。`deploy.sh` 會提醒 `compose.prod.yaml` 裡沒有它：照[設定](./install#設定)裡的內容，在 `services` 加 `tikz: { networks: [tikz], logging: *logging }`、在 `networks` 加 `tikz:`，再執行 `sudo docker compose up -d tikz`。
+沒加也能用（它單獨在預設網路上，碰不到資料庫），只是 log 不限大小。
+:::
+
 `deploy.sh` 依序：
 
-1. 檢查設定：Node 版本、兩個設定檔的資料庫密碼一致、程式目錄沒有未 commit 的修改、連得到 Google Fonts。有問題就停在這裡，網站不受影響。
-2. 啟動資料庫與沙箱（映像有改才重建），然後備份資料庫到執行者家目錄的 `~/caat-oj-backups/oj-<日期>-<時間>-before-<版本>.dump`。
+1. 檢查設定：Node 版本、兩個設定檔的資料庫密碼一致、程式目錄沒有未 commit 的修改、連得到 Google Fonts（還沒建過畫圖的容器時，也檢查連得到 TeX Live 的下載點）。有問題就停在這裡，網站不受影響。
+2. 啟動資料庫、沙箱與畫 TikZ 圖的容器（映像有改才重建；畫圖的容器第一次要下載 TeX Live，多花一兩分鐘），然後備份資料庫到執行者家目錄的 `~/caat-oj-backups/oj-<日期>-<時間>-before-<版本>.dump`。
 3. 停網站與 worker → `npm ci`、build、migration → 重建並啟動 worker → 啟動網站 → 確認網站有回應。
 
 ::: details 不用腳本時，手動的步驟
@@ -26,7 +31,7 @@ scripts/export.sh                                    # 1. 備份
 sudo systemctl stop caat-oj && sudo docker compose stop worker   # 2. 停網站和 worker
 sudo -u oj git pull                                  # 3. 取得新版
 cd web && sudo -u oj -H sh -c 'npm ci --include=dev && npm run build && npm run db:migrate' && cd ..   # 4. 安裝、建置、migration
-sudo docker compose up -d --build worker             # 5. 重建並啟動 worker
+sudo docker compose up -d --build worker tikz        # 5. 重建並啟動 worker 與畫圖的容器
 sudo systemctl start caat-oj                         # 6. 啟動網站
 ```
 :::

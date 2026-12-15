@@ -5,7 +5,7 @@
 ## 登入之後
 
 <center>
-<img src="./assests/homepage.png""/>
+<img src="./assests/homepage.png"/>
 </center>
 
 - 學生登入（或透過邀請連結註冊）後先到**總覽**：[公告](./announcements)、進行中與即將開始的作業／考試、我的課程。

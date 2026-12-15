@@ -1,4 +1,4 @@
-import { sampleVerdictInfo, type TestResult } from "@/lib/test-run";
+import { sampleVerdictInfo, type LinePiece, type SampleDiff, type TestResult } from "@/lib/test-run";
 
 export type TestState =
   | { status: "idle" }
@@ -41,20 +41,52 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
         <span className={`font-medium ${all ? "text-success" : "text-danger"}`}>
           {all ? "範例全部正確" : "範例未全部正確"}（{passed}／{result.samples.length}）
         </span>
-        <span className="text-zinc-500">只看範例、不看時間，不算提交</span>
+        <span className="text-zinc-500">測試只看範例測資、不看時間，不算提交</span>
         {stale}
       </p>
       <ul className="flex flex-col gap-1.5">
         {result.samples.map((verdict, i) => (
           // The samples have no identity of their own here: their order is the statement's.
-          <li key={i} className="flex items-center gap-2">
-            <span className="w-14 shrink-0 text-zinc-500">範例 {i + 1}</span>
-            <span className={`rounded px-1.5 py-0.5 font-medium ${sampleVerdictInfo[verdict].className}`}>
-              {sampleVerdictInfo[verdict].label}
+          <li key={i} className="flex flex-col gap-1">
+            <span className="flex items-center gap-2">
+              <span className="w-14 shrink-0 text-zinc-500">範例 {i + 1}</span>
+              <span className={`rounded px-1.5 py-0.5 font-medium ${sampleVerdictInfo[verdict].className}`}>
+                {sampleVerdictInfo[verdict].label}
+              </span>
             </span>
+            {result.diffs?.[i] && <Difference diff={result.diffs[i]} />}
           </li>
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Where a wrong answer first differs from the sample: that line, on both sides. */
+function Difference({ diff }: { diff: SampleDiff }) {
+  return (
+    <dl className="ml-16 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+      <dt className="text-zinc-500">預期輸出</dt>
+      <dd>
+        <Piece piece={diff.expected} mark="bg-success-soft text-success-strong" />
+      </dd>
+      <dt className="text-zinc-500">你的輸出</dt>
+      <dd>
+        <Piece piece={diff.actual} mark="bg-danger-soft text-danger-strong" none={diff.actualLines === 0 ? "（沒有輸出）" : undefined} />
+      </dd>
+    </dl>
+  );
+}
+
+function Piece({ piece, mark, none = "（沒有這一行）" }: { piece: LinePiece | null; mark: string; none?: string }) {
+  if (piece === null) return <span className="text-zinc-500">{none}</span>;
+  return (
+    <code className="font-mono break-all whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
+      {piece.cutStart && <span className="text-zinc-400">…</span>}
+      {piece.head}
+      {piece.mark && <mark className={`rounded-sm ${mark}`}>{piece.mark}</mark>}
+      {piece.tail}
+      {piece.cutEnd && <span className="text-zinc-400">…</span>}
+    </code>
   );
 }

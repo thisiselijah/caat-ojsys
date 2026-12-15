@@ -23,13 +23,22 @@ Note：
 ## Windows：Hyper-V
 
 Windows Server，或 Windows 10／11 的 Pro、Enterprise、Education 版都可以（家用版沒有 Hyper-V）。
-下面用 Windows 的畫面操作：
 
 ### 1. 打開 Hyper-V
 
-- **Windows 10／11**：開始選單搜尋「開啟或關閉 Windows 功能」（Turn Windows features on or off），
-  勾選 **Hyper-V**（底下的「Hyper-V 管理工具」和「Hyper-V 平台」都要勾）→ 確定 → 重新開機。
-- **Windows Server**：伺服器管理員 → 管理 → **新增角色及功能** → 一路「下一步」到「伺服器角色」，勾選 **Hyper-V**，
+如果是 **Windows 10／11**：按 Win + R，輸入 optionalfeatures
+
+<center>
+  <img src="./assets/win_1.png"/>
+</center>
+
+ 勾選 **Hyper-V**（底下的「Hyper-V 管理工具」和「Hyper-V 平台」都要勾）→ 確定 → 重新開機。
+
+<center>
+  <img src="./assets/win_2.png"/>
+</center>
+
+如果是 **Windows Server**：伺服器管理員 → 管理 → **新增角色及功能** → 一路「下一步」到「伺服器角色」，勾選 **Hyper-V**，
   跳出的視窗按「新增功能」。精靈裡的其他頁照下表選，最後勾「必要時自動重新啟動目的地伺服器」→ 安裝。
 
   | 頁面 | 建議 |
@@ -44,14 +53,25 @@ Windows Server，或 Windows 10／11 的 Pro、Enterprise、Education 版都可�
 
 右邊「動作」→ **虛擬交換器管理員**（Virtual Switch Manager）：
 
-1. 左邊選「新增虛擬網路交換器」，類型選 **外部**（External）→ 建立虛擬交換器。
-2. 名稱填 `External`。
-3. 「連線類型」選 **外部網路**，下拉選接學校網路的那張實體網路卡（盡量用有線網路，Wi-Fi 常不能橋接）。
-4. 勾選 **允許管理作業系統共用此網路介面卡**（Allow management operating system to share this network adapter）：
-   不勾的話 Windows 自己就沒有網路了。
-5. 確定。網路會斷幾秒；從遠端桌面操作時會短暫斷線，要有心理準備。
+1. 在左邊找到「新增虛擬網路交換器」
+   
+<center>
+  <img src="./assets/win_3.png"/>
+</center>
 
-不要選「內部」「私人」或內建的 Default Switch：那些只有這台電腦自己連得到，學生連不進來。
+2. 類型選 **外部**（External）→ 建立虛擬交換器。
+
+<center>
+  <img src="./assets/win_4.png"/>
+</center>
+
+3. 名稱填 `External`。「連線類型」選 **外部網路**，下拉選接學校網路的那張實體網路卡（盡量用有線網路，Wi-Fi 常不能橋接）。勾選 **允許管理作業系統共用此網路介面卡**（Allow management operating system to share this network adapter）ps. 不勾的話 Windows 自己就沒有網路了。
+
+<center>
+  <img src="./assets/win_5.png"/>
+</center>
+
+5. 確定。網路會斷幾秒。
 
 ### 3. 建立虛擬機器
 
@@ -71,6 +91,10 @@ Windows Server，或 Windows 10／11 的 Pro、Enterprise、Education 版都可�
 
 **先不要開機**。對 `oj` 按右鍵 → **設定**，改這幾項：
 
+<center>
+  <img src="./assets/win_6.png"/>
+</center>
+
 | 設定頁 | 改成 | 為什麼 |
 |--|--|--|
 | 安全性 | 安全開機保持勾選，範本選 **Microsoft UEFI 憑證授權單位**（Microsoft UEFI Certificate Authority） | 預設的「Microsoft Windows」範本開不了 Ubuntu，會卡在開機畫面 |
@@ -78,6 +102,10 @@ Windows Server，或 Windows 10／11 的 Pro、Enterprise、Education 版都可�
 | 檢查點 | **取消勾選**「使用自動檢查點」 | 自動檢查點會讓虛擬硬碟越長越大，而且不能取代備份 |
 | 自動啟動動作 | **永遠自動啟動這部虛擬機器**，延遲 `60` 秒 | 實體機重開後 OJ 自己回來 |
 | 自動停止動作 | **關閉客體作業系統** | 實體機關機時讓 Ubuntu 正常關機，資料庫不會被硬切 |
+
+<center>
+  <img src="./assets/win_7.png"/>
+</center>
 
 確定後，對 `oj` 按「連線」→「啟動」，進入 Ubuntu 的安裝畫面。
 

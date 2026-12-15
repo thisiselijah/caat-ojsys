@@ -44,6 +44,14 @@ python3 test_slots.py
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#「測試」的排隊)。
 
+`Deadline.tla`：截止那一刻的提交，和老師在考試中改截止時間：截止前收到的計分，之後的不計分，考場外的不計分。
+
+```bash
+python3 deadline.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#截止前後的提交)。
+
 `orphans.py`：會不會留下孤兒資料。讀全部 migration 之後的 schema（需要 Docker，見 `schema-dump.mjs`），
 用 Z3 證明刪除不留下懸空的參照，再用 TLC 檢查 `GoJudgeFiles.tla`（go-judge 裡的編譯檔）。
 

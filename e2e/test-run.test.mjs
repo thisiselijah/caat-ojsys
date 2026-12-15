@@ -1,5 +1,5 @@
-// 測試 in the editor: right or wrong on the samples, time aside. It has to agree with
-// the worker, so the same programs go through both.
+// 測試 in the editor: right or wrong on the samples, time aside, and where a wrong answer
+// differs. It has to agree with the worker, so the same programs go through both.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -97,7 +97,9 @@ async function submitted(p, code, language = "cpp") {
     const r = await db.one("select * from submissions where id = $1", [s]);
     return !["PENDING", "JUDGING"].includes(r.verdict) && r;
   }, 90_000);
-  const cases = await db.rows("select verdict from submission_results where submission_id = $1 order by position", [s]);
+  const cases = await db.rows("select verdict, actual_output, stderr from submission_results where submission_id = $1 order by position", [s]);
+  // Submitting never keeps what the program printed: only 測試 shows where it differs.
+  assert.ok(cases.every((c) => c.actual_output === null && c.stderr === null), "a submission keeps no output");
   return { verdict: row.verdict, message: row.message, samples: cases.map((c) => AS_SUBMITTED[c.verdict] ?? c.verdict) };
 }
 
@@ -179,7 +181,10 @@ describe("the same answer as submitting", () => {
       // No message, from either, quotes the hidden driver.
       assert.doesNotMatch(JSON.stringify(json) + (real.message ?? ""), /DRIVER_SECRET/);
       if (real.verdict === "CE") assert.deepEqual(json, { status: "compile_error", message: real.message });
-      else assert.deepEqual(json, { status: "done", samples: real.samples });
+      else {
+        assert.deepEqual([json.status, json.samples], ["done", real.samples]);
+        assert.deepEqual(json.diffs.map((d) => d !== null), real.samples.map((v) => v === "wrong"), "a difference for each wrong answer");
+      }
     });
   }
 
@@ -221,7 +226,7 @@ describe("time doesn't count", () => {
   test("slower than the time limit is still right, where submitting says TLE", async () => {
     const p = await problem({ samples: [SAMPLES[0]] });
     const slow = main("auto s=clock();while(double(clock()-s)/CLOCKS_PER_SEC<1.8){}std::cout<<a+b;");
-    assert.deepEqual((await run(p, slow)).json, { status: "done", samples: ["pass"] });
+    assert.deepEqual((await run(p, slow)).json.samples, ["pass"]);
     assert.equal((await submitted(p, slow)).verdict, "TLE");
   });
 
@@ -229,7 +234,7 @@ describe("time doesn't count", () => {
     test(`a ${kind} program is stopped, and the other samples are skipped`, async () => {
       const p = await problem();
       const from = Date.now();
-      assert.deepEqual((await run(p, main(body))).json, { status: "done", samples: ["endless", "skipped"] });
+      assert.deepEqual((await run(p, main(body))).json.samples, ["endless", "skipped"]);
       assert.ok(Date.now() - from < 30_000);
       assert.equal(proxy.count("case"), 1);
       await until("the program to be freed", () => proxy.cached.size === 0);
@@ -240,7 +245,7 @@ describe("time doesn't count", () => {
 describe("what it gives away", () => {
   test("hidden cases aren't loaded, and don't count", async () => {
     const p = await problem({ hidden: [["777001 777002\n", "HIDDEN_ANSWER\n"]] });
-    assert.deepEqual((await run(p, ADD)).json, { status: "done", samples: ["pass", "pass"] });
+    assert.deepEqual((await run(p, ADD)).json.samples, ["pass", "pass"]);
     assert.equal(proxy.count("case"), 2);
     assert.ok(!JSON.stringify(proxy.seen).match(/777001|HIDDEN_ANSWER/));
   });
@@ -267,7 +272,7 @@ describe("what it gives away", () => {
   test("the solution can't find the driver while it compiles", async () => {
     const p = await problem({ mode: "function" });
     const probe = solution("return a+b;", '#if __has_include("main.cpp")\n#error found\n#endif\n');
-    assert.deepEqual((await run(p, probe)).json, { status: "done", samples: ["pass", "pass"] });
+    assert.deepEqual((await run(p, probe)).json.samples, ["pass", "pass"]);
   });
 
   test("nor does compiler output", async () => {
@@ -294,6 +299,61 @@ describe("what it gives away", () => {
     const from = Date.now();
     assert.deepEqual((await run(p, main("std::cout<<std::string(900000,' ')<<'x';"))).json.samples, ["wrong"]);
     assert.ok(Date.now() - from < 8000);
+  });
+});
+
+describe("where a wrong answer differs", () => {
+  const piece = (head, mark, tail = "", cutStart = false, cutEnd = false) => ({ head, mark, tail, cutStart, cutEnd });
+  const SUM = [["1 2\n", "sum 3\nok\n"]];
+
+  test("the first line that differs, and the part of it that does", async () => {
+    const p = await problem({ samples: [...SUM, SAMPLES[0]] });
+    const { json } = await run(p, main('std::cout<<"sum "<<a+b+1<<"\\nok\\n";'));
+    assert.deepEqual(json.samples, ["wrong", "wrong"]);
+    assert.deepEqual(json.diffs[0], { line: 1, expected: piece("sum ", "3"), actual: piece("sum ", "4"), expectedLines: 2, actualLines: 2 });
+  });
+
+  test("blanks at the end of a line don't count, as in judging", async () => {
+    const p = await problem({ samples: SUM });
+    const { json } = await run(p, main('std::cout<<"sum 3  \\nko\\n";'));
+    assert.deepEqual(json.diffs, [{ line: 2, expected: piece("", "ok"), actual: piece("", "ko"), expectedLines: 2, actualLines: 2 }]);
+  });
+
+  test("a line missing, one too many, and no output at all", async () => {
+    const p = await problem({ samples: SUM });
+    const missing = (await run(p, main('std::cout<<"sum 3";'))).json.diffs[0];
+    assert.deepEqual(missing, { line: 2, expected: piece("", "ok"), actual: null, expectedLines: 2, actualLines: 1 });
+    await sleep(2100);
+    const extra = (await run(p, main('std::cout<<"sum 3\\nok\\nmore";'))).json.diffs[0];
+    assert.deepEqual(extra, { line: 3, expected: null, actual: piece("", "more"), expectedLines: 2, actualLines: 3 });
+    await sleep(2100);
+    const none = (await run(p, main(""))).json.diffs[0];
+    assert.deepEqual(none, { line: 1, expected: piece("", "sum 3"), actual: null, expectedLines: 2, actualLines: 0 });
+  });
+
+  test("only a short piece of a long line", async () => {
+    const long = "a".repeat(400);
+    const p = await problem({ samples: [["1 2\n", `${long}\n`]] });
+    const res = await run(p, main('std::cout<<std::string(200,\'a\')<<\'b\'<<std::string(199,\'a\');'));
+    assert.deepEqual(res.json.diffs[0].actual, piece("a".repeat(20), "b", "a".repeat(59), true, true));
+    assert.deepEqual(res.json.diffs[0].expected, piece("a".repeat(20), "a", "a".repeat(59), true, true));
+    await sleep(2100);
+    // All of what is extra is marked, but only a piece of it is sent.
+    const huge = await run(p, main('std::cout<<std::string(200,\'a\')<<\'b\'<<std::string(100000,\'a\');'));
+    assert.deepEqual(huge.json.diffs[0].actual, piece("a".repeat(20), "b" + "a".repeat(59), "", true, true));
+    assert.ok(huge.text.length < 2000, "what the program printed isn't sent whole");
+  });
+
+  test("a function problem's solution can't print much through it", async () => {
+    const p = await problem({ mode: "function", verified: true });
+    // Its own machine code, driver and all: only a piece of one line comes back.
+    const dump = solution("return a+b;", "struct P{P(){cout.write((const char*)&P::dummy, 256);}static void dummy(){}}printer;\n");
+    const res = await run(p, dump);
+    assert.deepEqual(res.json.samples, ["wrong", "wrong"], res.text.slice(0, 300));
+    for (const d of res.json.diffs.filter(Boolean)) {
+      for (const side of [d.actual, d.expected].filter(Boolean)) assert.ok(side.head.length + side.mark.length + side.tail.length <= 80);
+    }
+    assert.ok(res.text.length < 4000);
   });
 });
 

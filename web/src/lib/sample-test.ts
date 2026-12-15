@@ -1,7 +1,7 @@
 import "server-only";
 import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, runPiped, type Cmd, type RunResult } from "@/lib/go-judge";
 import type { LanguageId } from "@/lib/languages";
-import type { SampleVerdict, TestResult } from "@/lib/test-run";
+import type { LinePiece, SampleDiff, SampleVerdict, TestResult } from "@/lib/test-run";
 
 // 測試: is the code right on the samples? Time isn't judged, nothing is stored and the
 // queue isn't involved.
@@ -87,7 +87,7 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
         ? { status: "compile_error", message: MISMATCH }
         : { status: "unavailable", message: UNVERIFIED };
     }
-    return { status: "done", samples: await runSamples(base, toolchains[language].run, exe, problem) };
+    return { status: "done", ...(await runSamples(base, toolchains[language].run, exe, problem)) };
   } finally {
     for (const id of ids) if (id) await deleteCachedFile(base, id);
   }
@@ -181,15 +181,22 @@ function compilerMessage(r: RunResult): string {
 }
 
 /** `files`: what the build left, by name (go-judge file ids). */
-async function runSamples(base: string, args: string[], files: Record<string, string>, problem: TestProblem): Promise<SampleVerdict[]> {
+async function runSamples(
+  base: string,
+  args: string[],
+  files: Record<string, string>,
+  problem: TestProblem,
+): Promise<{ samples: SampleVerdict[]; diffs: (SampleDiff | null)[] }> {
   const memory = problem.memoryLimitKb * 1024;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   const verdicts: SampleVerdict[] = [];
+  const diffs: (SampleDiff | null)[] = [];
 
   for (const sample of problem.samples) {
     // One endless run is answer enough; don't wait for it on every sample.
     if (verdicts.includes("endless") || Date.now() > deadline) {
       verdicts.push("skipped");
+      diffs.push(null);
       continue;
     }
     const r = await runCommand(base, {
@@ -209,9 +216,11 @@ async function runSamples(base: string, args: string[], files: Record<string, st
       copyOut: ["stdout"],
       copyOutCached: [],
     });
-    verdicts.push(sampleVerdict(r, sample.output));
+    const verdict = sampleVerdict(r, sample.output);
+    verdicts.push(verdict);
+    diffs.push(verdict === "wrong" ? firstDifference(r.files?.stdout ?? "", sample.output) : null);
   }
-  return verdicts;
+  return { samples: verdicts, diffs };
 }
 
 function sampleVerdict(r: RunResult, expected: string): SampleVerdict {
@@ -227,15 +236,62 @@ function sampleVerdict(r: RunResult, expected: string): SampleVerdict {
 
 /** Like same_output in the worker: trailing blanks of each line and trailing empty lines don't count. */
 function sameOutput(actual: string, expected: string): boolean {
-  const lines = (text: string) => {
-    const all = text.split("\n").map(trimLineEnd);
-    while (all.length > 0 && all[all.length - 1] === "") all.pop();
-    return all;
-  };
-  const a = lines(actual);
-  const b = lines(expected);
+  const a = outputLines(actual);
+  const b = outputLines(expected);
   return a.length === b.length && a.every((line, i) => line === b[i]);
 }
+
+function outputLines(text: string): string[] {
+  const all = text.split("\n").map(trimLineEnd);
+  while (all.length > 0 && all[all.length - 1] === "") all.pop();
+  return all;
+}
+
+/** How much of a line is shown, and how much of it before the difference. */
+const PIECE_CHARS = 80;
+const PIECE_BEFORE = 20;
+
+/** Where two outputs first differ, as sameOutput compares them: the first line that isn't the same. */
+function firstDifference(actual: string, expected: string): SampleDiff {
+  const a = outputLines(actual);
+  const b = outputLines(expected);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const mine: string | undefined = a[i];
+  const theirs: string | undefined = b[i];
+
+  // What the two lines share at the start and at the end isn't marked.
+  let start = 0;
+  let end = 0;
+  if (mine !== undefined && theirs !== undefined) {
+    const most = Math.min(mine.length, theirs.length);
+    while (start < most && mine[start] === theirs[start]) start++;
+    if (start > 0 && isHighSurrogate(mine[start - 1])) start--;
+    while (end < most - start && mine[mine.length - 1 - end] === theirs[theirs.length - 1 - end]) end++;
+    if (end > 0 && isLowSurrogate(mine[mine.length - end])) end--;
+  }
+  const piece = (line: string | undefined) => (line === undefined ? null : linePiece(line, start, line.length - end));
+  return { line: i + 1, expected: piece(theirs), actual: piece(mine), expectedLines: b.length, actualLines: a.length };
+}
+
+/** At most PIECE_CHARS of `line`, from a little before `from`; `from`..`to` is marked. */
+function linePiece(line: string, from: number, to: number): LinePiece {
+  let start = Math.max(0, from - PIECE_BEFORE);
+  if (start > 0 && isLowSurrogate(line[start])) start--;
+  let end = Math.min(line.length, start + PIECE_CHARS);
+  if (end < line.length && isHighSurrogate(line[end - 1])) end--;
+  const stop = Math.min(to, end);
+  return {
+    head: line.slice(start, from),
+    mark: line.slice(from, stop),
+    tail: line.slice(stop, end),
+    cutStart: start > 0,
+    cutEnd: end < line.length,
+  };
+}
+
+const isHighSurrogate = (c: string | undefined) => c !== undefined && c >= "\ud800" && c <= "\udbff";
+const isLowSurrogate = (c: string | undefined) => c !== undefined && c >= "\udc00" && c <= "\udfff";
 
 // Not /[ \t\r]+$/: that is quadratic on a line of many blanks, and this is the web
 // server's only thread reading what a student's program printed.

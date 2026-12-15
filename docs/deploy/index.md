@@ -2,14 +2,9 @@
 
 建議部署在一台 Linux VM：Nginx 和網站直接跑在主機上，PostgreSQL、go-judge、worker 用 Docker Compose。不能用 Vercel 這類 serverless 或不允許特權容器的平台，因為 go-judge sandbox 需要 `privileged`，而且測試的流量限制存在網站的 process 記憶體裡（只能跑一個網站的 process）。
 
-```
-Internet ─443─> Nginx ──> Next.js 127.0.0.1:3000 ─┬─> PostgreSQL 127.0.0.1:5432
-                                                  ├─> go-judge   127.0.0.1:5050（測試、監控）
-                                                  ├─> tikz       127.0.0.1:5070（Markdown 裡的 TikZ 圖）
-                                                  └─> SMTP
-                judge worker ── data 網路 ──> PostgreSQL（同時是佇列）
-                             └─ sandbox 網路 ─> go-judge
-```
+<center>
+<img src="./assets/arch.jpg"/>
+</center>
 
 ## 需要準備
 

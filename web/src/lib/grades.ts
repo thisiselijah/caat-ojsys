@@ -57,7 +57,12 @@ export async function assignmentProblemsForGrading(assignmentId: number): Promis
   return rows.map((r, i) => ({ ...r, label: problemLabel(i) }));
 }
 
-/** Every submission of the assignment (optionally one user's), with passed / total cases. */
+/**
+ * Every submission of the assignment that counts (optionally one user's), with passed /
+ * total cases. Only those the server got before the deadline as it is now (created_at
+ * is that moment, see submitSolution): after the end is brought forward, the ones that
+ * came in after it don't count (verification/Deadline.tla).
+ */
 async function tallies(assignmentId: number, userId?: number): Promise<SubmissionTally[]> {
   const { rows } = await db.execute<{
     id: number;
@@ -73,9 +78,11 @@ async function tallies(assignmentId: number, userId?: number): Promise<Submissio
            count(r.position) FILTER (WHERE r.verdict = 'AC')::int AS passed,
            count(r.position)::int AS total
       FROM submissions s
+      JOIN assignments a ON a.id = s.assignment_id
       LEFT JOIN submission_results r ON r.submission_id = s.id
      WHERE s.assignment_id = ${assignmentId}
        AND s.check_revision IS NULL
+       AND s.created_at < a.ends_at
        ${userId === undefined ? sql`` : sql`AND s.user_id = ${userId}`}
      GROUP BY s.id
      ORDER BY s.id`);

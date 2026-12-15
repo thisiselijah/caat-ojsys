@@ -15,7 +15,7 @@ import {
 } from "@/db/schema";
 import { canManageCourse, isStaff, isTeacher, type CurrentUser } from "@/lib/auth";
 import { problemHeldBack } from "@/lib/exam";
-import { assignmentStatusSql, resultsHiddenSql } from "@/lib/assignment-status";
+import { assignmentStatusAt, instant, resultsHiddenSql } from "@/lib/assignment-status";
 import type { AssignmentStatus } from "@/lib/assignments";
 import { sortLanguages, type LanguageId } from "@/lib/languages";
 
@@ -38,7 +38,8 @@ export type SubmitTarget = {
  * - staff: also practice submissions (no assignment), for checking the problem; not on
  *   one held back from them (src/lib/exam.ts heldBackSql).
  */
-export async function getSubmitTargets(viewer: Viewer, problemId: number) {
+/** `at`: the moment to judge open or ended at (the submit action's), now by default. */
+export async function getSubmitTargets(viewer: Viewer, problemId: number, at?: string) {
   if (isTeacher(viewer)) return { targets: [] as SubmitTarget[], practice: true };
 
   const rows = await db
@@ -46,7 +47,7 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number) {
       assignmentId: assignments.id,
       title: assignments.title,
       courseName: courses.nameZh,
-      status: assignmentStatusSql,
+      status: assignmentStatusAt(instant(at)),
       role: courseMembers.role,
       languages: assignments.languages,
     })

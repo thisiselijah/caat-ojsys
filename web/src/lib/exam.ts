@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { and, asc, eq, exists, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
+import { instant } from "@/lib/assignment-status";
 import { clientIp } from "@/lib/client-ip";
 import { assignmentProblems, assignments, courseMembers, courses, problems } from "@/db/schema";
 
@@ -27,8 +28,11 @@ export type OpenExam = {
   allowedIps: string;
 };
 
-/** Exams going on now in the courses where `userId` is a student, soonest end first. */
-export const openExamsFor = cache(async (userId: number): Promise<OpenExam[]> => {
+/**
+ * Exams going on in the courses where `userId` is a student, soonest end first: now,
+ * or at `at` (the moment the submit action got its request).
+ */
+export const openExamsFor = cache(async (userId: number, at?: string): Promise<OpenExam[]> => {
   return db
     .select({
       id: assignments.id,
@@ -44,7 +48,7 @@ export const openExamsFor = cache(async (userId: number): Promise<OpenExam[]> =>
       courseMembers,
       and(eq(courseMembers.courseId, assignments.courseId), eq(courseMembers.userId, userId), eq(courseMembers.role, "student")),
     )
-    .where(and(eq(assignments.kind, "exam"), sql`now() >= ${assignments.startsAt}`, sql`now() < ${assignments.endsAt}`))
+    .where(and(eq(assignments.kind, "exam"), sql`${instant(at)} >= ${assignments.startsAt}`, sql`${instant(at)} < ${assignments.endsAt}`))
     .orderBy(asc(assignments.endsAt), asc(assignments.id));
 });
 
@@ -58,9 +62,9 @@ export type ExamLock = {
   home: string;
 };
 
-/** null: not in an exam right now. */
-export const examLock = cache(async (userId: number): Promise<ExamLock | null> => {
-  const exams = await openExamsFor(userId);
+/** null: not in an exam right now (or at `at`, see openExamsFor). */
+export const examLock = cache(async (userId: number, at?: string): Promise<ExamLock | null> => {
+  const exams = await openExamsFor(userId, at);
   if (exams.length === 0) return null;
   const rows = await db
     .select({ problemId: assignmentProblems.problemId, assignmentId: assignmentProblems.assignmentId })

@@ -66,6 +66,16 @@ export const getCurrentUser = cache(async () => {
   return user;
 });
 
+/**
+ * Whether this browser holds the account's latest login, the only one valid during
+ * an exam (as getCurrentUser decides, for a moment other than now: the submit action's).
+ */
+export async function isLatestLogin(userId: number): Promise<boolean> {
+  const session = await getSession();
+  const [row] = await db.select({ activeSession: users.activeSession }).from(users).where(eq(users.id, userId));
+  return session !== null && row !== undefined && session.sid === row.activeSession;
+}
+
 export type CurrentUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
 type Roles = { identity: Identity; taCourseIds: number[] };
 

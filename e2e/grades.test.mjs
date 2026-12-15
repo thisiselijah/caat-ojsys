@@ -163,6 +163,24 @@ describe("grades.csv", () => {
     }
   });
 
+  test("an end brought forward: what came in after it doesn't count", async () => {
+    // The end set to the moment S001's last Sort came in: it and everything after it are out.
+    const [{ ends_at: end }] = await db.rows("select ends_at from assignments where id = $1", [w.assignment]);
+    await db.rows("update assignments set kind = 'exam', ends_at = (select created_at from submissions where ref = $2) where id = $1", [w.assignment, w.s1Last]);
+    try {
+      const rows = parseCsv(new TextDecoder().decode(await (await get(w.teacher, `${base()}/grades.csv`)).arrayBuffer())).slice(1);
+      const by = Object.fromEntries(rows.map((r) => [r[0], r]));
+      // S001: only the full Sort (3/3) came in before; =SUM(1) none. S002 submitted after S001: nothing counts.
+      assert.deepEqual(by.S001, ["S001", "10.00", "110.00", "3", "5", "ok", "10.00", "0.00", "1"]);
+      assert.deepEqual(by.S002.slice(1, 9), ["0.00", "110.00", "0", "5", "no_submission", "0.00", "0.00", "0"]);
+      // The submissions are still listed, marked.
+      const list = await (await get(w.teacher, `${base()}/submissions?student=S001`)).text();
+      assert.equal(list.match(/>（截止後，不計分）</g)?.length, 3, "the three after the end");
+    } finally {
+      await db.rows("update assignments set kind = 'homework', ends_at = $2 where id = $1", [w.assignment, end]);
+    }
+  });
+
   test("only the course's teachers and TAs", async () => {
     assert.equal((await get(w.ta, `${base()}/grades.csv`)).status, 200);
     for (const who of [w.otherTa, w.s1, null]) {

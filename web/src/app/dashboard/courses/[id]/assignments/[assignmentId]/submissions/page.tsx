@@ -70,6 +70,8 @@ async function Submissions({
       timeMs: submissions.timeMs,
       memoryKb: submissions.memoryKb,
       createdAt: submissions.createdAt,
+      // In after the deadline as it is now (brought forward): not counted (src/lib/grades.ts).
+      late: sql<boolean>`${submissions.createdAt} >= (SELECT ends_at FROM assignments WHERE id = ${a.id})`,
       passed: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id} AND r.verdict = 'AC')`,
       total: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id})`,
     })
@@ -203,6 +205,11 @@ async function Submissions({
                     </td>
                     <td className="px-3 py-2 tabular-nums whitespace-nowrap text-zinc-500">
                       {dateTimeFormat.format(s.createdAt)}
+                      {s.late && (
+                        <span className="ml-1 text-xs text-warning" title="在目前的截止時間之後送出，成績不計">
+                          （截止後，不計分）
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );

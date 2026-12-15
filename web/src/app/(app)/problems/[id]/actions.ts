@@ -4,7 +4,7 @@ import { and, count, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { problems, submissions, submitKeys } from "@/db/schema";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isLatestLogin } from "@/lib/auth";
 import { isLanguageId, languageNames, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { problemLanguageListSql } from "@/lib/problem-languages";
 import { getSubmitTargets } from "@/lib/submissions";
@@ -43,14 +43,25 @@ export async function submitSolution(input: {
   if (typeof input.key !== "string" || !UUID.test(input.key)) return { ok: false, error: "參數錯誤" };
   const key = input.key.toLowerCase();
 
+  // When the server got this request, by the database's clock. Every check below is as
+  // of then, and it is the submission's created_at, which grades compare with the
+  // deadline: what came in before the deadline counts, even if the INSERT is a moment
+  // later; nothing after it does, an end brought forward included (verification/Deadline.tla).
+  const at = await serverTime();
+
   // Sent before (its answer lost on the way, or another tab sending it too): that answer.
   const earlier = await answerFor(db, key, user.id);
   if (earlier) return earlier;
 
-  const decided = await decide(user, input);
-  const answer = await record(key, user.id, decided);
+  const decided = await decide(user, input, at);
+  const answer = await record(key, user.id, decided, at);
   await db.delete(submitKeys).where(lt(submitKeys.createdAt, sql`now() - ${KEY_KEPT}::interval`)).catch(() => {});
   return answer;
+}
+
+async function serverTime(): Promise<string> {
+  const { rows } = await db.execute<{ at: string }>(sql`SELECT now()::text AS at`);
+  return rows[0].at;
 }
 
 /** What was answered for `key`, if anything (committed). */
@@ -71,7 +82,7 @@ async function answerFor(conn: Tx | typeof db, key: string, userId: number): Pro
  * The key's row goes in first: a second request for the key blocks on it until this
  * one commits (then it finds the answer) or rolls back (then it decides itself).
  */
-async function record(key: string, userId: number, decided: SubmitResult | NewSubmission): Promise<SubmitResult> {
+async function record(key: string, userId: number, decided: SubmitResult | NewSubmission, at: string): Promise<SubmitResult> {
   try {
     return await db.transaction(async (tx) => {
       const [mine] = await tx
@@ -84,7 +95,10 @@ async function record(key: string, userId: number, decided: SubmitResult | NewSu
         if (!decided.ok) await tx.update(submitKeys).set({ error: decided.error }).where(eq(submitKeys.key, key));
         return decided;
       }
-      const [created] = await tx.insert(submissions).values(decided).returning({ id: submissions.id, ref: submissions.ref });
+      const [created] = await tx
+        .insert(submissions)
+        .values({ ...decided, createdAt: sql`${at}::timestamptz` })
+        .returning({ id: submissions.id, ref: submissions.ref });
       await tx.update(submitKeys).set({ submissionId: created.id }).where(eq(submitKeys.key, key));
       return { ok: true, ref: created.ref };
     });
@@ -99,6 +113,7 @@ async function record(key: string, userId: number, decided: SubmitResult | NewSu
 async function decide(
   user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,
   input: { problemId: unknown; assignmentId: unknown; language: unknown; code: unknown },
+  at: string,
 ): Promise<SubmitResult | NewSubmission> {
   const { problemId, assignmentId, language, code } = input;
   if (!Number.isInteger(problemId) || (problemId as number) <= 0) return { ok: false, error: "參數錯誤" };
@@ -120,7 +135,7 @@ async function decide(
   }
 
   // Where may this user submit this problem?
-  const { targets, practice } = await getSubmitTargets(user, problemId as number);
+  const { targets, practice } = await getSubmitTargets(user, problemId as number, at);
   if (assignmentId === null) {
     if (!practice) return { ok: false, error: "請選擇要提交的作業" };
   } else {
@@ -133,9 +148,11 @@ async function decide(
     }
   }
 
-  // During an exam: only to the exam, and only from where it may be taken (src/lib/exam.ts).
-  const lock = await examLock(user.id);
+  // During an exam: only to the exam, only from where it may be taken, and only from the
+  // latest login (src/lib/exam.ts), all at `at`.
+  const lock = await examLock(user.id, at);
   if (lock) {
+    if (!(await isLatestLogin(user.id))) return { ok: false, error: "請先登入" };
     if (assignmentId === null || !lock.exams.some((e) => e.id === assignmentId)) {
       return { ok: false, error: "考試期間只能提交這場考試的題目" };
     }

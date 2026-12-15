@@ -52,6 +52,16 @@ python3 deadline.py
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#截止前後的提交)。
 
+常見攻擊：`Sessions.tla`（偷到登入 cookie）、`Guessing.tla`（猜密碼），和直接讀程式的 `attacks.py`（越權、SQL injection、XSS、CSRF、偽造考場 IP）。
+
+```bash
+python3 sessions.py
+python3 guessing.py
+python3 attacks.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#常見攻擊)。
+
 `orphans.py`：會不會留下孤兒資料。讀全部 migration 之後的 schema（需要 Docker，見 `schema-dump.mjs`），
 用 Z3 證明刪除不留下懸空的參照，再用 TLC 檢查 `GoJudgeFiles.tla`（go-judge 裡的編譯檔）。
 

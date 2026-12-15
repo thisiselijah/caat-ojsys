@@ -246,6 +246,64 @@ python3 deadline.py   # 幾秒
 停機時按下、恢復後才送到的提交照樣以送到的時間為準（見上面的 `Outage.tla`）。
 `getCurrentUser` 在取 `at` 之前已經依當時檢查過「最後一次登入」：考試剛結束的那一瞬間，舊的登入可能多被擋一次（只會多擋，不會多放）。
 
+### 常見攻擊
+
+三個檔，前兩個是 TLA+ 模型，第三個直接讀程式（不是模型）。
+
+```bash
+cd verification
+python3 sessions.py   # 約 40 秒
+python3 guessing.py   # 約 10 秒
+python3 attacks.py    # 幾秒，需要 web/node_modules
+```
+
+**偷到登入 cookie**（`Sessions.tla`）：假設攻擊者有這個帳號拿過的**每一個** cookie 的副本（共用的教室電腦、複製走的瀏覽器資料），
+隨時都能拿來用，但偽造不出新的（要有 `SESSION_SECRET`）。
+
+| 設計 | 結果 |
+|--|--|
+| 現在的程式 | **證明**：登出後那個 cookie（含所有副本）再也進不來；改密碼（自己改或用重設連結）後，之前的 cookie 全部失效；帳號被刪後誰都進不來；重設連結只能用一次，而且改過密碼後，之前寄出的連結都失效 |
+| 登出只記得比 cookie 壽命短 | 反例：登出紀錄被清掉後，副本又進得來 |
+| 改密碼不加 `session_version` | 反例：舊 cookie 還能用 |
+| 改密碼不刪其他重設連結 | 反例：舊連結還能再改一次密碼 |
+| 重設連結先查、後用（不是同一步刪掉） | 反例：兩個請求同時用同一個連結 |
+| 網站主機的時鐘被往回調（調的幅度比那次登入的時間還長），而且是在登出紀錄被清掉之後 | 反例，**沒有涵蓋**。部署時 PostgreSQL 和網站在同一台機器、讀同一個時鐘，不會發生 |
+
+**猜密碼**（`Guessing.tla`）：攻擊者同時送很多個登入請求（模型裡 3 個），沒有一個猜對；帳號主人偶爾在自己常用的瀏覽器登入。
+旁邊同時跑一個「帳號不存在」的世界，看攻擊者得到的回應會不會不一樣。
+
+| 設計 | 結果 |
+|--|--|
+| 現在的程式 | **證明**：不論請求怎麼交錯，每個時段最多比對 10 次密碼；攻擊者沒辦法讓主人在常用的瀏覽器被鎖；回應和帳號不存在時一模一樣 |
+| 現在的程式，主人也從新瀏覽器登入 | **證明**：還是每段最多 10 次，主人每成功登入一次另外多 10 次 |
+| 次數先讀、再寫回（不是同一句 SQL） | 反例：同時送的請求超過上限 |
+| 先比對密碼、再計次 | 反例：每次猜測都被比對 |
+| 每個帳號只有一個計數 | 反例：攻擊者把主人鎖在外面 |
+| 主人在攻擊期間從新瀏覽器登入 | 反例，**沒有涵蓋**：計數被歸零，攻擊者看得出這個帳號存在 |
+
+換算：每個帳號每 15 分鐘最多 10 次、一天最多 970 次，另外主人每從新瀏覽器登入一次多 10 次。
+`/password` 的「目前的密碼」另有自己的計數（要先登入才用得到）。
+
+**直接讀程式**（`attacks.py`，`surface.mjs` 用 TypeScript 編譯器讀 `web/`）：
+
+| 攻擊 | 檢查 |
+|--|--|
+| 越權存取 | 每個頁面、Server Action、Route Handler 都會呼叫到 `getCurrentUser` 或 `require*`（跨檔案、沿著呼叫和 JSX 元件追）。11 個例外是故意公開的（登入、登出、重設密碼、加入課程、健康檢查），各有原因列在 `PUBLIC` |
+| SQL injection | 網站的 `db.execute` 都用 `` sql`...` ``（值變成參數），沒有 `sql.raw`；worker 的 13 個查詢都是字串常數加 `.bind()` |
+| XSS | 只有主題切換的固定 script 用 `dangerouslySetInnerHTML`；Markdown 不輸出原始 HTML、不改連結過濾（擋掉 `javascript:`）、KaTeX 沒開 `trust`；TikZ 圖用 `<img>` 顯示，單獨開啟時有 sandbox CSP |
+| CSRF | cookie 是 HttpOnly、SameSite=Lax；Server Actions 由 Next.js 檢查 Origin（`allowedOrigins` 沒有放寬）；`POST /api/test` 只收 JSON；GET 的 Route Handler 不寫資料庫 |
+| 偽造考場 IP | Nginx 三個 location 都用連線位址覆蓋 `X-Real-IP`（location 裡沒有自己的 `proxy_set_header`，否則 Nginx 會丟掉上層設定）；網站只聽 127.0.0.1；只有 `clientIp` 讀這個標頭 |
+| 密碼外洩 | scrypt 加隨機 salt，以固定時間比對 |
+
+**沒有涵蓋的**：
+
+- 越權的檢查只看「有沒有問是誰」，不看問了之後給的資料對不對；那部分靠 e2e 測試，以及考題（`ExamVisibility.tla`）、截止（`Deadline.tla`）的模型。
+- 直接建立的帳號，預設密碼由學號算得出來（老師知情的選擇，見 `src/lib/default-password.ts`）：知道學號的人就能登入沒改過密碼的帳號。
+- 加入課程時會告訴對方學號在不在邀請名單上。
+- 學生程式逃出 sandbox：交給 go-judge（資源上限見 `limits.py`）。
+- 大量請求（DoS）：Nginx 限流與「測試」的名額（`TestSlots.tla`）只能減輕，不能擋下整個網路塞滿。
+- `SESSION_SECRET` 外洩：所有 cookie 都能偽造，要換掉密鑰（所有人會被登出）。
+
 ### 會不會留下孤兒資料
 
 `orphans.py`：會不會有資料的擁有者不見了它還在、指向不存在的資料，或永遠沒人清。

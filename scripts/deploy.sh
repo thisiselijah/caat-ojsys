@@ -94,7 +94,7 @@ case "$(env_value COMPOSE_FILE <<<"$env_file")" in
     grep -q '^ *tikz:' compose.prod.yaml ||
       warn "compose.prod.yaml 沒有 tikz（畫圖的容器）：在 services 加「tikz: { networks: [tikz], logging: *logging }」、在 networks 加「tikz:」（見 scripts/templates/compose.prod.yaml）"
     ;;
-  *) warn ".env 的 COMPOSE_FILE 沒有 compose.prod.yaml：沙箱與資料庫不會分開網路，log 也不限大小" ;;
+  *) warn ".env 的 COMPOSE_FILE 沒有 compose.prod.yaml：sandbox 與資料庫不會分開網路，log 也不限大小" ;;
 esac
 
 local_env=web/.env.local
@@ -147,7 +147,7 @@ fi
 
 # ── Database and sandbox ──────────────────────────────────────────────────────
 # First, so that the backup sees the database even if it had been stopped.
-info "啟動資料庫、沙箱與畫圖服務（有改動才重建；畫圖服務第一次要下載 TeX Live）"
+info "啟動資料庫、sandbox 與畫圖服務（有改動才重建；畫圖服務第一次要下載 TeX Live）"
 run compose up -d --build --wait db go-judge tikz
 
 # ── Back up ───────────────────────────────────────────────────────────────────

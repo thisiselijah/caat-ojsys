@@ -8,7 +8,9 @@
 
 ## 需要準備
 
-- **主機**：x86-64 Linux、cgroup v2（例如 Ubuntu 24.04）。建議 8 vCPU／16 GB RAM／50 GB 磁碟（依同時 2 個 judge 加 4 個測試估算，未經壓力測試），最低約 4 vCPU／8 GB。
+- **主機**：x86-64 Linux、cgroup v2（例如 Ubuntu 24.04）。建議 8 vCPU／16 GB RAM／50 GB 磁碟，最低 4 vCPU／6 GB。
+  4 vCPU／6 GB 的虛擬機實測過 100 個學生同時作答：記憶體最多用到約 2.5 GB；瓶頸是 CPU（每分鐘約評 70 份），多給 CPU 評得更快，見[壓力測試](/dev/testing#壓力測試)。
+  4 GB 沒試過：同時評測的程式各自可以用到題目的記憶體上限，主機又沒有 swap，不建議。
   只有 Windows 或 Mac 的機器時，在上面開一台 Ubuntu 虛擬機當主機，見[主機是 Windows 或 macOS](./vm-host)。
 - **軟體**：Docker Engine + Compose v2、Node.js 22.18 以上、Nginx、Git、OpenSSL。用安裝工具時只要先有 Git，其他缺的它會問要不要用 apt 安裝。
 - **對外**：網域、TLS 憑證、可寄信的 SMTP。防火牆對內只開 22、80、443；主機要能連外 HTTPS（npm、Docker Hub、build 時下載中文字型的 Google Fonts，以及第一次建置 tikz 容器時下載約 60 MB 的 TeX Live，見 [tikz/README.md](https://github.com/thisiselijah/caat-ojsys/blob/main/tikz/README.md)）。

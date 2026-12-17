@@ -40,7 +40,7 @@ export function ProblemForm({
               required
               maxLength={TITLE_MAX}
               autoComplete="off"
-              placeholder="A + B Problem"
+              placeholder="Two sum"
               defaultValue={state?.title}
               className={cls("title")}
               {...props("title")}
@@ -123,7 +123,7 @@ export function ProblemForm({
                 statement.current.focus();
               }}
             >
-              插入範本（A + B）
+              插入範本 (Two sum)
             </button>
           )}
         </div>

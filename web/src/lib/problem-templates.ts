@@ -19,14 +19,14 @@ export const functionLanguages: Record<
     starter: `class Solution {
 public:
     vector<int> solve(vector<int>& nums) {
-        // 在這裡寫你的解法
+        // Write your solution here
         return {};
     }
 };
 `,
     driver: `#include "solution.cpp"
 
-// 從 stdin 讀測資、呼叫學生的函式、把答案印到 stdout
+// Read testcases from stdin, call the student's function and output the returned values to stdout
 int main() {
     int n;
     cin >> n;

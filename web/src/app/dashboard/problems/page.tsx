@@ -287,7 +287,7 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-zinc-500">{p.author ?? "（帳號已刪除）"}</td>
+                    {/* <td className="px-4 py-3 text-zinc-500">{p.author ?? "（帳號已刪除）"}</td> */}
                   </tr>
                 );
               })}

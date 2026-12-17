@@ -237,10 +237,10 @@ export function EditorPanel({
           </div>
 
           <p className="flex flex-wrap gap-x-3 text-xs text-zinc-500">
-            <span className="tabular-nums">
+            {/* <span className="tabular-nums">
               {code.split("\n").length} 行 · {(bytes / 1024).toFixed(1)} KB
             </span>
-            <span>草稿自動儲存在這個瀏覽器，登出時清除</span>
+            <span>草稿已自動儲存在瀏覽器</span> */}
           </p>
         </div>
       }

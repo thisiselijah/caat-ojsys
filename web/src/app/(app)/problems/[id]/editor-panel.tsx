@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Flash } from "@/components/flash";
 import { usePendingSubmissions } from "@/components/pending-submissions";
 import { Select, type SelectOption } from "@/components/select";
@@ -133,6 +133,19 @@ export function EditorPanel({
     setOutcome(null);
   };
 
+  // Another tab saved this draft (the problem open twice): show what it saved, so that
+  // typing here doesn't overwrite that tab's work with older code (verification/ExamDrafts.tla).
+  // Listened for once and never replaced, as takeAnswer below (verification/SubmitAnswer.tla).
+  const takeOtherTabsDraft = useEffectEvent((e: StorageEvent) => {
+    if (e.storageArea !== localStorage || e.key !== keyOf(lang)) return;
+    setCode(e.newValue ?? templateFor(lang)); // removed there (back to the template): here too
+  });
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => takeOtherTabsDraft(e);
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   /** `remember`: the student chose it (not a switch forced by another assignment). */
   const switchLanguage = (next: LanguageId, remember = true) => {
     setOutcome(null);
@@ -167,22 +180,24 @@ export function EditorPanel({
     addPending({ key, problemId, assignmentId: isPractice ? null : Number(target), language: lang, code });
   };
 
-  // The answer, whichever tab got it.
-  useEffect(() => {
+  // The answer, whichever tab got it. Listened for once, from mount on, and never
+  // replaced: when another tab gets the answer it comes as a storage event, the browser
+  // lets React re-render between that event's listeners, and a listener replaced then
+  // (as one with myKey in its deps was) misses the event, and with it the answer.
+  const takeAnswer = useEffectEvent(() => {
     if (!myKey) return;
-    return onPendingChange(() => {
-      const answer = readAnswers().find((a) => a.key === myKey);
-      if (!answer) return;
-      dismissAnswer(myKey); // shown here, not in the banner
-      setMyKey(null);
-      const { result } = answer;
-      if (!result.ok) return setOutcome({ ok: false, text: result.error });
-      setOutcome({ ok: true, text: `已提交 ${formatRef(result.ref)}，Judge 完成後會顯示在下方。` });
-      if (!isPractice) startCooldown();
-      setPanel("submissions");
-      reload();
-    });
-  }, [myKey, isPractice, startCooldown, reload]);
+    const answer = readAnswers().find((a) => a.key === myKey);
+    if (!answer) return;
+    dismissAnswer(myKey); // shown here, not in the banner
+    setMyKey(null);
+    const { result } = answer;
+    if (!result.ok) return setOutcome({ ok: false, text: result.error });
+    setOutcome({ ok: true, text: `已提交 ${formatRef(result.ref)}，Judge 完成後會顯示在下方。` });
+    if (!isPractice) startCooldown();
+    setPanel("submissions");
+    reload();
+  });
+  useEffect(() => onPendingChange(() => takeAnswer()), []);
   const note: Outcome | null =
     mine && mine.failures > 0
       ? { ok: false, waiting: true, text: "伺服器暫時無法連線：這次提交存在這台電腦上，恢復後會自動送出，不用再按提交。" }
@@ -297,7 +312,9 @@ export function EditorPanel({
               </div>
               {judging && <span className="text-info">Judge 中，自動更新…</span>}
             </div>
-            <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto text-xs">
+            {/* relative: sr-only text in the verdict badges is absolute; without a containing
+                block here it escapes the scroll box and makes the whole page scroll. */}
+            <div aria-live="polite" className="relative min-h-0 flex-1 overflow-y-auto text-xs">
               {panel === "test" ? (
                 <TestPanel test={test} code={code} sampleCount={sampleCount} />
               ) : (
@@ -454,13 +471,17 @@ function useCooldown(): [seconds: number, start: () => void] {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (until <= Date.now()) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
+    const timer = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (t >= until) clearInterval(timer); // done: no more re-renders every 250 ms
+    }, 250);
     return () => clearInterval(timer);
   }, [until]);
-  const start = () => {
+  const start = useCallback(() => {
     setNow(Date.now());
     setUntil(Date.now() + SUBMIT_COOLDOWN_SECONDS * 1000);
-  };
+  }, []);
   return [Math.max(0, Math.ceil((until - now) / 1000)), start];
 }
 

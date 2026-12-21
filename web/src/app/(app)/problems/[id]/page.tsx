@@ -61,7 +61,7 @@ async function Problem({
     // (sooner with the sidebar collapsed) three panes like LeetCode's, one screen tall,
     // resized by dragging the handles: the statement on the left, the editor above the
     // submit panel on the right (that split is in editor-panel.tsx). Narrower, stacked.
-    <div className="@container mx-auto w-full max-w-[1600px]">
+    <div data-no-footer className="@container mx-auto h-full w-full max-w-[1600px]">
       <Split
         direction="row"
         storageKey="oj:split:statement"
@@ -69,10 +69,10 @@ async function Problem({
         min={25}
         max={75}
         label="調整題目與編輯器的寬度"
-        // The screen less the page's padding (5rem) and the footer (49px, footerHeightClass).
-        className="@4xl:h-[calc(100dvh-5rem-49px)]"
+        // What <main> leaves: data-no-footer makes the layout one screen tall (layout.tsx).
+        className="@4xl:h-full"
         first={
-          <article className="flex min-w-0 flex-col gap-6 @4xl:h-full @4xl:overflow-y-auto @4xl:pr-3">
+          <article className="relative flex min-w-0 flex-col gap-6 @4xl:h-full @4xl:overflow-y-auto @4xl:pr-3">
             <ProblemStatement
               problem={{ ...problem, memoryLimitMb: problem.memoryLimitKb / 1024 }}
               meta={

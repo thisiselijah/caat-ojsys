@@ -140,7 +140,7 @@ test("submit, get judged, see the result", async () => {
   assert.equal(first.submissionId, undefined, "no id: it tells how many submissions there are");
   const wa = await judged(first.ref);
   assert.deepEqual([wa.verdict, wa.score], ["WA", 66]);
-  assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 10 秒後再試" });
+  assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 5 秒後再試" });
   await skipCooldown();
   const ac = await judged((await submit(students)).ref);
   assert.equal(ac.verdict, "AC");

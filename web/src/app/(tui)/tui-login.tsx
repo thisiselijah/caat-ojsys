@@ -7,6 +7,7 @@ import { requestPasswordReset } from "@/app/reset/actions";
 import { TuiWindow } from "@/components/tui-frame";
 import { TuiMenu, TuiMenuHint } from "@/components/tui-menu";
 import { clearDrafts } from "@/lib/draft-key";
+import { releaseIdleLogoutHold } from "@/lib/exam-hold";
 import { Flash } from "@/components/flash";
 
 type Line = { text: string; tone?: "error" | "success" };
@@ -74,8 +75,12 @@ async function step(prev: Term, input: Input): Promise<Term> {
 /** Homepage window for logged-out visitors. Reads ?joined=1, so render inside <Suspense>. */
 export function TuiLogin() {
   const [term, dispatch, pending] = useActionState(step, MENU);
-  // Nobody is logged in here: drafts left on this computer go (src/lib/draft-key.ts).
-  useEffect(clearDrafts, []);
+  // Nobody is logged in here: drafts left on this computer go (src/lib/draft-key.ts), and
+  // the last person's exam no longer holds the idle logout off (src/lib/exam-hold.ts).
+  useEffect(() => {
+    clearDrafts();
+    releaseIdleLogoutHold();
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const params = useSearchParams();
   const joined = params.get("joined") === "1";

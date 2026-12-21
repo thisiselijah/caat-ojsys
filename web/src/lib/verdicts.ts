@@ -35,5 +35,5 @@ export function verdictHint(v: Verdict): string {
 }
 
 /** Seconds a user must wait between submissions, and how many may wait in the queue at once. */
-export const SUBMIT_COOLDOWN_SECONDS = 10;
+export const SUBMIT_COOLDOWN_SECONDS = 5;
 export const MAX_QUEUED_PER_USER = 3;

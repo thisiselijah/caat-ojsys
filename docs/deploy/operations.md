@@ -9,7 +9,7 @@ docker 和 systemctl 透過 sudo，git、npm 以擁有程式目錄的 `oj` 執�
 |--|--|
 | `scripts/install.sh` | 第一次安裝的互動式工具，見[第一次安裝](./install#用安裝工具)。`--dry-run` 只問問題並列出步驟 |
 | `scripts/deploy.sh` | 第一次部署與每次更新，見[更新到新版](./update#更新到新版)。`--dry-run` 只檢查設定並列出步驟 |
-| `scripts/export.sh` | 匯出資料庫到 `~/caat-oj-backups/oj-<日期>-<時間>.dump`（權限 600，匯出後會驗證能讀回）；`-o 檔案` 指定位置，`--sql` 匯出成 SQL |
+| `scripts/export.sh` | 匯出資料庫到 `~/caat-oj-backups/oj-<日期>-<時間>.dump`（權限 600，匯出後會驗證能讀回）；`-o 檔案` 指定位置，`--sql` 匯出成 SQL，`--problems-only` 只匯出題庫（見[只匯出題庫](#只匯出題庫)） |
 | `scripts/clean.sh` | 清空所有資料（帳號、課程、題目、提交…），保留資料表結構與 migration 紀錄，id 從 1 重新開始。會先自動備份，並要求輸入資料庫名稱確認；`--keep-settings` 保留系統設定。清空後要用 `sudo -u oj -H npm run user:create` 重建教師帳號 |
 | `scripts/destroy.sh` | 解除安裝，先匯出資料庫，見[解除安裝](./update#解除安裝) |
 | `scripts/loadtest.sh` | 效能測試：模擬一整班同時使用，最後說這台主機扛不扛得住，見[效能測試](#效能測試) |
@@ -46,6 +46,30 @@ sudo docker compose start worker && sudo systemctl start caat-oj
 ### 重新安裝或搬家
 
 把匯出檔還原到重新安裝的系統或另一台主機，見[搬家與重新安裝](./migrate)。
+
+### 只匯出題庫
+
+換學期、或在電腦教室另外架一台考試用的伺服器時，只帶題目過去，不帶帳號、課程和提交：
+
+```bash
+scripts/export.sh --problems-only   # ~/caat-oj-backups/oj-problems-<日期>-<時間>.sql
+```
+
+匯出的是題目、各語言的程式碼（含參考解答）和所有測資，包括隱藏測資：和完整的匯出檔一樣權限 600，不要給學生。
+不含帳號、課程、作業、提交和系統設定；題目的作者留空。
+
+在新主機用安裝工具匯入：「資料」選**全新安裝，匯入題庫**，建好第一個教師帳號後匯入，題號照舊。
+驗證結果存在提交裡、沒有匯出，所以匯入的題目要逐題「儲存並驗證」一次。
+
+題庫檔只能匯入**還沒有題目**的資料庫（檔案自己會檢查，已經有題目就整批不匯入），不能合併到正在使用的系統。
+要手動匯入（資料庫已經用 `deploy.sh` 建好）：
+
+```bash
+cd /opt/caat-oj
+sudo cat <題庫檔> | sudo docker compose exec -T db sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+新主機的程式版本要和匯出的主機**相同或更新**，原因和[搬家](./migrate)一樣。
 
 ## 資料量
 

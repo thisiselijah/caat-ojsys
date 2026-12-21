@@ -3,8 +3,8 @@
 # ships; plain prompts without it). Asks everything first, shows a summary, then
 # does what docs/deploy/install.md describes:
 #   app user and checkout → compose.prod.yaml, .env, web/.env.local → systemd
-#   unit → (restore an export) → scripts/deploy.sh → first teacher → TLS
-#   certificate and Nginx → a final check.
+#   unit → (restore an export) → scripts/deploy.sh → first teacher (and a problem
+#   bank from export.sh --problems-only) → TLS certificate and Nginx → a final check.
 # Steps already done are skipped (existing settings are kept), so it can be run
 # again after fixing whatever stopped it.
 #
@@ -148,7 +148,7 @@ ask() { # ask VAR CHECK TEXT [DEFAULT]
   local var="$1" check="$2" text="$3" default="${4:-}" __a err
   while :; do
     ui_input __a "$text" "$default"
-    case "$check" in check_file | check_dump) __a="$(clean_path "$__a")" ;; esac
+    case "$check" in check_file | check_dump | check_problems) __a="$(clean_path "$__a")" ;; esac
     err="$($check "$__a")"
     [ -z "$err" ] && break
     ui_msg "$err"
@@ -199,6 +199,11 @@ check_dump() { # pg_dump -Fc files start with PGDMP
   [ -z "$1" ] || ! $SUDO test -r "$1" || [ "$($SUDO head -c 5 "$1")" = PGDMP ] ||
     echo "「$1」不是 pg_dump -Fc 的匯出檔（scripts/export.sh、destroy.sh 產生的 .dump）"
 }
+check_problems() { # export.sh --problems-only files start with this line
+  check_file "$1"
+  [ -z "$1" ] || ! $SUDO test -r "$1" || [ "$($SUDO head -n 1 "$1")" = "-- CAAT OJ 題庫匯出（scripts/export.sh --problems-only）" ] ||
+    echo "「$1」不是題庫匯出檔（scripts/export.sh --problems-only 產生的 .sql）"
+}
 check_any() { :; }
 
 # ── Before asking: what this host has ─────────────────────────────────────────
@@ -222,7 +227,7 @@ ui_msg "這個工具會在這台主機安裝 CAAT OJ（分支 ${branch}，版本
   1. 建立跑網站的帳號 ${OJ}，把程式放到 ${TARGET}
   2. 產生設定檔與密碼
   3. 建立 systemd 服務，建置並啟動網站、資料庫、worker
-  4. 建立第一個教師帳號（或還原之前匯出的資料）
+  4. 建立第一個教師帳號（或還原之前匯出的資料、匯入題庫）
   5. 申請 HTTPS 憑證，設定 Nginx
 
 先問完所有問題、確認後才開始，中途可以按 Esc 取消。$([ "$dry" -eq 1 ] && printf '\n\n（--dry-run：只列出步驟，不會改任何東西）')"
@@ -354,12 +359,17 @@ ui_menu mode "部署方式：
   server "正式主機（有網域，長期使用）" \
   classroom "電腦教室，一次性（只用區網 IP）"
 
-ui_menu data "資料：重新安裝或搬家時，用 export.sh、destroy.sh 匯出的 .dump 檔" \
+ui_menu data "資料：重新安裝或搬家時，用 export.sh、destroy.sh 匯出的 .dump 檔；
+只要題目（例如換學期、電腦教室考試）用 export.sh --problems-only 匯出的題庫 .sql 檔" \
   new "全新安裝，建立第一個教師帳號" \
+  problems "全新安裝，匯入題庫（不含帳號、課程、提交）" \
   restore "使用之前匯出的資料"
 if [ "$data" = restore ]; then
   latest="$(ls -t "$HOME"/caat-oj-backups/*.dump 2>/dev/null | head -n 1 || true)"
   ask dump check_dump "匯出檔的路徑：" "$latest"
+elif [ "$data" = problems ]; then
+  latest="$(ls -t "$HOME"/caat-oj-backups/oj-problems-*.sql 2>/dev/null | head -n 1 || true)"
+  ask problems_file check_problems "題庫匯出檔的路徑：" "$latest"
 fi
 
 # Settings already written by an earlier run are kept: only the domain is asked (for Nginx).
@@ -419,7 +429,7 @@ ask concurrency check_count "同時評測幾份（WORKER_CONCURRENCY；每份最
   "$suggested"
 fi
 
-if [ "$data" = new ]; then
+if [ "$data" != restore ]; then
   ask teacher check_account "第一個教師帳號：" "teacher"
   while :; do
     ui_password teacher_pass "教師「${teacher}」的密碼（至少 8 個字元）："
@@ -492,7 +502,12 @@ summary="確認以下設定，按「是」開始安裝（會花幾分鐘）：
   學校信箱   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || echo "${mail_domain:-（之後在系統設定填）}"; })
   SMTP       $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || { [ -n "$smtp_url" ] && echo "${smtp_host}:${smtp_port}，寄件者 ${mail_from}" || echo "（之後在系統設定填）"; }; })
   同時評測   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || echo "${concurrency} 份")
-  資料       $([ "$data" = new ] && echo "全新，教師帳號 ${teacher}" || echo "還原 ${dump}")
+  資料       $(case "$data" in
+    new) echo "全新，教師帳號 ${teacher}" ;;
+    problems) echo "全新，教師帳號 ${teacher}；匯入題庫 ${problems_file}
+             （$($SUDO sed -n '5s/^-- 內容：//p' "$problems_file")）" ;;
+    *) echo "還原 ${dump}" ;;
+  esac)
   HTTPS      ${tls_label}"
 ui_yesno "$summary" || cancelled
 [ "$UI" = whiptail ] && clear
@@ -579,10 +594,10 @@ sed -e "s#/usr/bin/node#$(command -v node)#" -e "s#^User=oj#User=$OJ#" -e "s#/op
 run $SUDO systemctl daemon-reload
 run $SUDO systemctl enable docker caat-oj
 
+compose_at() { (cd "$TARGET" && $DOCKER compose "$@"); }
 if [ "$data" = restore ]; then
   info "4/7 還原匯出檔"
   stage="4/7 還原匯出檔"
-  compose_at() { (cd "$TARGET" && $DOCKER compose "$@"); }
   run compose_at up -d --wait db
   if [ "$dry" -eq 0 ] && [ "$(compose_at exec -T db sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select to_regclass(\$\$drizzle.__drizzle_migrations\$\$) is not null"' </dev/null)" = t ]; then
     die "資料庫已經有資料了，不還原（避免蓋掉）。要蓋掉的話照 docs/deploy/operations.md「還原到正在運作的系統」"
@@ -601,8 +616,8 @@ info "5/7 建置並啟動（scripts/deploy.sh）"
 stage="5/7 建置並啟動（scripts/deploy.sh）"
 run "$TARGET/scripts/deploy.sh" --yes
 
-info "6/7 教師帳號"
-stage="6/7 教師帳號"
+info "6/7 教師帳號$([ "$data" = problems ] && echo 與題庫)"
+stage="6/7 教師帳號$([ "$data" = problems ] && echo 與題庫)"
 if [ "$data" = restore ]; then
   echo "    用匯出檔裡的帳號登入"
 elif [ "$dry" -eq 1 ]; then
@@ -611,6 +626,17 @@ elif printf '%s\n' "$teacher_pass" | (cd "$TARGET/web" && as_oj npm run --silent
   :
 else
   warn "沒有建立教師帳號（已經有了？）。之後可以：cd $TARGET/web && sudo -u $OJ -H npm run user:create -- <帳號> teacher"
+fi
+if [ "$data" = problems ]; then
+  # The file refuses a database that has problems already (an earlier run imported it).
+  if [ "$dry" -eq 1 ]; then
+    run compose_at exec -T db psql … "< $problems_file"
+  elif [ "$(compose_at exec -T db sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select exists (select 1 from problems)"' </dev/null)" = t ]; then
+    echo "    已經有題目了（之前匯入過？），不再匯入"
+  else
+    $SUDO cat "$problems_file" | compose_at exec -T db sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    echo "    已匯入題庫：$(compose_at exec -T db sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from problems"' </dev/null) 題"
+  fi
 fi
 
 if [ "$tls" = skip ]; then
@@ -703,8 +729,8 @@ if [ "$mode" = classroom ]; then
 ui_msg "安裝完成。${check}
 
 接下來（docs/deploy/install.md「電腦教室，一次性部署」）：
-  1. 用$([ "$data" = new ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入 https://${domain}，「系統監控」三張卡都要是綠的
-  2. 建一題並「儲存並驗證」，確認參考解 AC
+  1. 用$([ "$data" != restore ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入 https://${domain}，「系統監控」三張卡都要是綠的
+  2. $([ "$data" = problems ] && echo "匯入的題目要逐題「儲存並驗證」（驗證結果沒有匯出），確認參考解 AC" || echo "建一題並「儲存並驗證」，確認參考解 AC")
   3. 在課程裡用「直接建立帳號並加入」建立學生帳號（不寄信）
   4. 找一台學生電腦試連，確認略過憑證警告後登得進去
   5. 用完後匯出成績與提交：${TARGET}/scripts/export.sh"
@@ -712,9 +738,9 @@ else
 ui_msg "安裝完成。${check}
 
 接下來（docs/deploy/install.md「快速檢查」）：
-  1. 用$([ "$data" = new ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入，「系統監控」三張卡都要是綠的
+  1. 用$([ "$data" != restore ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入，「系統監控」三張卡都要是綠的
   2. 在「系統設定」寄一封測試信
-  3. 建一題並「儲存並驗證」，確認參考解 AC
+  3. $([ "$data" = problems ] && echo "匯入的題目要逐題「儲存並驗證」（驗證結果沒有匯出），確認參考解 AC" || echo "建一題並「儲存並驗證」，確認參考解 AC")
   4. 用一個學生帳號走完邀請、收信、測試、提交
   5. 設定每天備份（docs/deploy/operations.md「每天備份」）
 

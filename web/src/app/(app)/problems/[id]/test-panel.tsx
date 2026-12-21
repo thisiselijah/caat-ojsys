@@ -41,7 +41,7 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
         <span className={`font-medium ${all ? "text-success" : "text-danger"}`}>
           {all ? "範例全部正確" : "範例未全部正確"}（{passed}／{result.samples.length}）
         </span>
-        <span className="text-zinc-500">測試只看範例測資、不看時間，不算提交</span>
+        {/* <span className="text-zinc-500">測試只看範例測資、不看時間，不算提交</span> */}
         {stale}
       </p>
       <ul className="flex flex-col gap-1.5">
@@ -50,9 +50,9 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
           <li key={i} className="flex flex-col gap-1">
             <span className="flex items-center gap-2">
               <span className="w-14 shrink-0 text-zinc-500">範例 {i + 1}</span>
-              <span className={`rounded px-1.5 py-0.5 font-medium ${sampleVerdictInfo[verdict].className}`}>
+              {/* <span className={`rounded px-1.5 py-0.5 font-medium ${sampleVerdictInfo[verdict].className}`}>
                 {sampleVerdictInfo[verdict].label}
-              </span>
+              </span> */}
             </span>
             {result.diffs?.[i] && <Difference diff={result.diffs[i]} />}
           </li>
@@ -65,13 +65,13 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
 /** Where a wrong answer first differs from the sample: that line, on both sides. */
 function Difference({ diff }: { diff: SampleDiff }) {
   return (
-    <dl className="ml-16 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+    <dl className="grid grid-cols-[auto_auto] justify-start gap-x-3 gap-y-0.5">
       <dt className="text-zinc-500">預期輸出</dt>
-      <dd>
+      <dd className="text-right">
         <Piece piece={diff.expected} mark="bg-success-soft text-success-strong" />
       </dd>
       <dt className="text-zinc-500">你的輸出</dt>
-      <dd>
+      <dd className="text-right">
         <Piece piece={diff.actual} mark="bg-danger-soft text-danger-strong" none={diff.actualLines === 0 ? "（沒有輸出）" : undefined} />
       </dd>
     </dl>

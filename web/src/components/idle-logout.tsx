@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { idleLogout } from "@/app/actions/auth";
 import { clearDrafts } from "@/lib/draft-key";
+import { idleLogoutHeld } from "@/lib/exam-hold";
 
 /** Without activity for this long, the browser logs out (src/app/actions/auth.ts idleLogout). */
 export const IDLE_LIMIT_MS = 10 * 60 * 1000;
@@ -22,7 +23,8 @@ const RETRY_AFTER_MS = 15 * 1000;
  * of this browser, with a 30-second warning first. Any activity, the warning's
  * button included, starts the 10 minutes again. Rendered for logged-in users only
  * (IdleLogoutGate). Only a browser that is open can do this: one that was closed
- * keeps its session until it expires.
+ * keeps its session until it expires. Not during an exam (src/lib/exam-hold.ts): the time
+ * spent in it counts as activity, so the 10 minutes start again when it ends.
  *
  * A call to idleLogout that fails (database down, no network: a laptop waking up
  * before its Wi-Fi) or hangs is decided again at the next check, so the session
@@ -62,6 +64,12 @@ export function IdleLogout() {
     };
     const check = () => {
       if (calling !== null && Date.now() - calling < RETRY_AFTER_MS) return;
+      if (idleLogoutHeld()) {
+        touch();
+        calling = null;
+        setScreen(null);
+        return;
+      }
       const idle = Date.now() - lastActivity();
       if (idle >= IDLE_LIMIT_MS) {
         const call = (calling = Date.now());

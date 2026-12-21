@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { holdIdleLogoutUntil } from "@/lib/exam-hold";
 import { examJitter } from "./refresh-at-exam-start";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -16,10 +17,12 @@ function format(ms: number): string {
  * down from when the page arrived, so a wrong clock on the student's computer
  * doesn't matter. At zero the page is refreshed (a few seconds later, at random, so the
  * whole class doesn't ask at once): the exam is over, the lock goes.
+ * Until then the idle logout waits (src/lib/exam-hold.ts).
  */
 export function ExamCountdown({ msLeft }: { msLeft: number }) {
   const router = useRouter();
   const [left, setLeft] = useState(msLeft);
+  useEffect(() => holdIdleLogoutUntil(Date.now() + msLeft), [msLeft]);
   useEffect(() => {
     const end = performance.now() + msLeft;
     const refreshAt = -examJitter(); // ms past the end

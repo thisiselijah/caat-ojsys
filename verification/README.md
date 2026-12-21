@@ -28,6 +28,23 @@ python3 exam_visibility.py
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#身分改變時誰看得到考題)。
 
+`SubmitAnswer.tla`：按了「提交」，回覆不管是哪個分頁拿到的，按下去的那個分頁都會顯示：瀏覽器派送事件和 React 重新 render 的所有順序。
+
+```bash
+python3 submit_answer.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#提交的回覆送到編輯器多個分頁)。
+
+`ExamDrafts.tla`：考試中的程式碼草稿，跨分頁、重新載入、自動登出、重新登入不會掉；`ExamClock.tla`：開著的頁面在開考、結束、斷線、老師改時間時，顯示的考試狀態和伺服器一致。
+
+```bash
+python3 exam_drafts.py
+python3 exam_clock.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#考試中的前端盤點)。
+
 `IdleLogout.tla`：10 分鐘沒有操作就自動登出：每個分頁、伺服器、資料庫停機和請求遺失一起。
 
 ```bash

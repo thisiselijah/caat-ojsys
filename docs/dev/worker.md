@@ -11,7 +11,7 @@
                                             go-judge（Docker，GCC、Python）
 ```
 
-- **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 取出最舊的 `PENDING`。
+- **佇列就是 `submissions` 表**：worker 以 `FOR UPDATE SKIP LOCKED` 領取 `PENDING`，學生輪流：最久沒被評測的學生先，各自從最舊的開始，一個人塞很多份不會擋住別人。
   新提交由資料庫 trigger 發 `NOTIFY submissions` 立即喚醒 worker，另有 5 秒輪詢作為保險。
 - **一台 go-judge 只開一個 worker**，要同時評更多份就調高 `WORKER_CONCURRENCY`：worker 大多在等 go-judge，
   真正花時間的是 go-judge 主機的 CPU，多開 worker 不會更快。go-judge 自己限制同時執行的程式數（`JUDGE_PARALLELISM`），
@@ -30,7 +30,8 @@
   函式題只能用該題有 Judge main 的語言（`problem_languages`）；網站送出前就會擋下其他語言，
   語言在送出後才被移除時判 SE「此題不支援…」。時間與記憶體限制三種語言相同。
   網站的「測試」（`web/src/lib/sample-test.ts`）用同一套指令，改這裡要一起改。
-- **判定**：每筆測資都會執行（才算得出部分分數）；總結果為「全部 AC 則 AC，否則第一個失敗的結果」，
+- **判定**：每筆測資都會執行（才算得出部分分數），除非程式在等而不是在算（`sleep`、卡住：被 wall clock 砍掉、CPU 時間卻沒用完），
+  這時剩下的測資不跑、記為 TLE，免得一份提交長時間佔著評測；總結果為「全部 AC 則 AC，否則第一個失敗的結果」，
   分數 = 通過筆數 ÷ 總筆數 × 100。輸出比對忽略每行行尾空白與檔尾空行。
 
 | 結果 | 意義 |
@@ -132,12 +133,13 @@ cargo run
 | `DATABASE_URL` | （必填） | 與網站同一個資料庫；compose 中可用 `WORKER_DATABASE_URL` 覆蓋 |
 | `GO_JUDGE_URL` | `http://localhost:5050`（compose：`http://go-judge:5050`） | 後台「系統設定」的 go-judge 網址會覆蓋它 |
 | `WORKER_CONCURRENCY` | `2`（安裝工具建議 CPU 數 − 1） | 同時評測幾份提交。和 go-judge 的 `JUDGE_PARALLELISM` 一樣最好：再多只是在 go-judge 裡排隊 |
-| `JUDGE_PARALLELISM` | CPU 數 − 1，每多 1 GB 記憶體才多 1 個，至少 1 | 給 go-judge（compose 的 `go-judge` 服務）：同時執行幾個程式，評測和網站的「測試」合計，其餘排隊。算法在 `go-judge.Dockerfile`；不能是 0（go-judge 會什麼都不跑） |
+| `JUDGE_PARALLELISM` | CPU 數 − 1，每多 1 GB 記憶體才多 1 個，至少 1 | 給 go-judge（compose 的 `go-judge` 服務）：同時執行幾個程式，評測和網站的「測試」合計，其餘排隊。算法在 `go-judge.Dockerfile`；不能是 0（go-judge 會什麼都不跑）。改了之後 `web/.env.local` 也要設一樣的值，網站才知道要留一個位置給評測 |
 | `RUST_LOG` | `info` | log 等級 |
 
 **同時評測數**：兩個數字管的東西不同。`WORKER_CONCURRENCY` 是 worker 同時處理幾份提交（各自讀測資、寫結果）；
 `JUDGE_PARALLELISM` 是 go-judge 同時跑幾個程式，編譯和執行都算，worker 的評測和網站的「測試」排同一個隊伍、沒有優先順序。
-兩個設成一樣：沒人按測試時評測可以用滿 go-judge，尖峰時「測試」排在後面，等超過 15 秒回「忙碌」（`src/lib/test-slots.ts`）。
+兩個設成一樣：沒人按測試時評測可以用滿 go-judge。「測試」最多用 `JUDGE_PARALLELISM` − 1 個位置，所以擋不住評測；拿不到名額超過 15 秒回「忙碌」（`src/lib/test-slots.ts`）。
+健康檢查也排同一個隊伍，所以等 40 秒才算 go-judge 壞掉：最長的一個指令是 31 秒，忙不等於壞（[證明](./testing#測試和評測共用-go-judge)）。
 
 - **CPU 數 − 1**：留一顆給網站和資料庫。真實作業題的壓力測試（4 顆 CPU）：同時 1 份時 CPU 有 43% 閒著，
   3 份時處理量約 1.9 倍（每分鐘 38 → 72 份）、排隊時間減半（[壓力測試](./testing#壓力測試)）。

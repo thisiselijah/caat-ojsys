@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { listMySubmissions } from "@/lib/submissions";
-import { examLock } from "@/lib/exam";
+import { examLock, examsHere } from "@/lib/exam";
 
 /**
  * GET /api/submissions?problemId=123 → the logged-in user's latest
@@ -16,10 +16,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "problemId is required" }, { status: 400 });
   }
 
-  // During an exam: only its problems and its submissions (src/lib/exam.ts).
+  // During an exam: only its problems and its submissions, from where it may be taken (src/lib/exam.ts).
   const lock = await examLock(user.id);
   if (lock && !lock.problems.has(problemId)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  const list = await listMySubmissions(user, { problemId, limit: 20, assignmentIds: lock?.exams.map((e) => e.id) });
+  const list = await listMySubmissions(user, { problemId, limit: 20, assignmentIds: lock ? examsHere(lock) : undefined });
   return NextResponse.json(
     list.map((s) => ({
       ref: s.ref,

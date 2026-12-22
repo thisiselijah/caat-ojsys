@@ -10,7 +10,7 @@ import { isFinal } from "@/lib/verdicts";
 import { Narrow } from "../../narrow";
 import { VerdictBadge } from "../../verdict-badge";
 import { AutoRefresh } from "../auto-refresh";
-import { enforceExamLock } from "@/lib/exam";
+import { allowedHere, enforceExamLock } from "@/lib/exam";
 
 const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
   dateStyle: "medium",
@@ -38,8 +38,10 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
   // Someone else's submission looks exactly like a missing one (staff excepted).
   const s = await getSubmissionForViewer(user, ref);
   if (!s) notFound();
-  // During an exam: only the exam's submissions (src/lib/exam.ts).
-  await enforceExamLock(user.id, { assignmentId: s.assignmentId });
+  // During an exam: only the exam's submissions, and only from where it may be taken
+  // (src/lib/exam.ts). The exam's page says why.
+  const lock = await enforceExamLock(user.id, { assignmentId: s.assignmentId });
+  if (lock && s.assignmentId !== null && !allowedHere(lock, s.assignmentId)) redirect(lock.home);
 
   const done = isFinal(s.verdict);
   const passed = s.results.filter((r) => r.verdict === "AC").length;

@@ -123,7 +123,7 @@ Fail(r) == /\ phase[r] = "working"
                    /\ UNCHANGED <<running, queue, resting, cutIn>>
               ELSE Release(r)
 
-\* COOLDOWN_MS after a test.
+\* COOLDOWN_MS after a test, or as long as its programs ran (SharedSandbox.tla).
 Rested(u) == /\ u \in resting
              /\ resting' = resting \ {u}
              /\ UNCHANGED <<phase, running, queue, busy, cutIn>>

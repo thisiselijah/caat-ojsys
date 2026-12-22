@@ -34,7 +34,9 @@ export type SubmitTarget = {
 /**
  * Where the viewer may submit this problem:
  * - members of a course, its TAs included: its assignments that contain it (only
- *   `open` ones accept submissions; the others are listed so the UI can say why);
+ *   `open` ones accept submissions; the others are listed so the UI can say why).
+ *   Not to its students before it starts: that would tell them that a problem they
+ *   know is in the coming exam;
  * - staff: also practice submissions (no assignment), for checking the problem; not on
  *   one held back from them (src/lib/exam.ts heldBackSql).
  */
@@ -62,7 +64,7 @@ export async function getSubmitTargets(viewer: Viewer, problemId: number, at?: s
     .orderBy(desc(assignments.startsAt));
 
   return {
-    targets: rows.map(
+    targets: rows.filter((r) => r.role !== "student" || r.status !== "upcoming").map(
       (r): SubmitTarget => ({
         assignmentId: r.assignmentId,
         label: `${r.courseName} · ${r.title}`,

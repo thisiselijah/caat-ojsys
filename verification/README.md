@@ -61,6 +61,14 @@ python3 test_slots.py
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#「測試」的排隊)。
 
+`SharedSandbox.tla`：評測和「測試」共用 go-judge：學生的測試擋不住評測，忙不會被當成壞，一個人最多佔半個位置。
+
+```bash
+python3 shared_sandbox.py
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#測試和評測共用-go-judge)。
+
 `Deadline.tla`：截止那一刻的提交，和老師在考試中改截止時間：截止前收到的計分，之後的不計分，考場外的不計分。
 
 ```bash
@@ -68,6 +76,16 @@ python3 deadline.py
 ```
 
 說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#截止前後的提交)。
+
+惡意提交：`JudgeAdversary.tla`（任何程式對評測：分數、會不會結束、佔用多久）、`SubmitQueue.tla`（同時送很多份、搶評測），
+和在評測主機上實測沙箱的 `sandbox_attacks.py`。
+
+```bash
+python3 malicious.py
+python3 sandbox_attacks.py   # 在評測主機上
+```
+
+說明見 [`docs/dev/testing.md`](../docs/dev/testing.md#惡意提交)。
 
 常見攻擊：`Sessions.tla`（偷到登入 cookie）、`Guessing.tla`（猜密碼），和直接讀程式的 `attacks.py`（越權、SQL injection、XSS、CSRF、偽造考場 IP）。
 

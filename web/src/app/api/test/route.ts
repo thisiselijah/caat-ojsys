@@ -14,6 +14,9 @@ import { blockedForProblem, examLock } from "@/lib/exam";
 /** JSON can take up to 6 bytes for one of the source. */
 const MAX_BODY_BYTES = MAX_SOURCE_BYTES * 6 + 1024;
 
+/** A test whose programs ran this long is logged: nothing else tells who holds the sandbox up. */
+const LONG_TEST_MS = 10_000;
+
 const reply = (body: TestResult | { error: string }, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -90,9 +93,16 @@ export async function POST(request: NextRequest) {
   if (!base) return reply({ error: "系統尚未設定測試環境，請聯絡助教" }, 503);
 
   try {
-    const result = await withTestSlot(user.id, () =>
-      testOnSamples(base, language, source, { memoryLimitKb: problem.memoryLimitKb, driver, verified, samples: problem.samples }),
-    );
+    const result = await withTestSlot(user.id, async (meter) => {
+      try {
+        const asked = { memoryLimitKb: problem.memoryLimitKb, driver, verified, samples: problem.samples };
+        return await testOnSamples(base, language, source, asked, meter);
+      } finally {
+        if (meter.ranMs >= LONG_TEST_MS) {
+          console.warn(`long test: user ${user.id}, problem ${problem.id}, ran ${Math.round(meter.ranMs / 1000)} s`);
+        }
+      }
+    });
     return "refused" in result ? reply({ error: result.refused }, 429) : reply(result);
   } catch (err) {
     console.error("testing on the samples failed", err);

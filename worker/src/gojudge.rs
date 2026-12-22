@@ -13,7 +13,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// On top of a command's wall-clock limit: waiting in go-judge's own queue,
 /// copying files in and out, transferring the output.
 const RUN_OVERHEAD: Duration = Duration::from_secs(60);
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Mostly waiting for a turn behind at most one round of other commands, 31 s each (a
+/// case with the longest time limit). Less would call a busy sandbox a broken one, and
+/// stop taking submissions (verification/SharedSandbox.tla).
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(40);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]

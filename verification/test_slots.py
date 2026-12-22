@@ -26,10 +26,11 @@ GO_JUDGE = "web/src/lib/go-judge.ts"
 ANCHORS = {
     SLOTS: [
         'if (state.busy.has(userId)) return { refused: "上一次測試還在進行，請稍候" };',
-        'if (state.resting.has(userId)) return { refused: "測試太頻繁，請稍候 2 秒" };',
+        "const until = state.resting.get(userId);\n  if (until !== undefined) {\n    return { refused:",
         "state.busy.add(userId);\n  try {\n    if (!(await takeSlot()))",
         # the inner finally (cooldown, passSlotOn), then the outer one (busy.delete)
-        "return await work();\n    } finally {\n      state.resting.add(userId);",
+        "return await work(meter);\n    } finally {",
+        "state.resting.set(userId, Date.now() + rest);\n      setTimeout(() => state.resting.delete(userId), rest);",
         "passSlotOn();\n    }\n  } finally {\n    state.busy.delete(userId);\n  }",
         "if (state.running < MAX_RUNNING) {\n    state.running++;\n    return Promise.resolve(true);",
         "if (state.waiting.length >= MAX_WAITING) return Promise.resolve(false);",
@@ -37,7 +38,7 @@ ANCHORS = {
         "state.waiting.splice(state.waiting.indexOf(turn), 1);\n      resolve(false);",
         "const next = state.waiting.shift();\n  if (next) next(true);\n  else state.running--;",
     ],
-    "web/src/app/api/test/route.ts": ["await withTestSlot(user.id, () =>\n      testOnSamples("],
+    "web/src/app/api/test/route.ts": ["await withTestSlot(user.id, async (meter) => {"],
 }
 
 NOW = ["TypeOK", "SlotsMatch", "Bounded", "OnePerUser", "QueueHonest", "NoCutIn"]
@@ -132,9 +133,9 @@ def main():
         sys.exit("the code no longer matches the model:\n  " + "\n  ".join(missing))
     code = source(SLOTS)
     print("測試 queue: requests, timers and finished tests in every order (TLC)")
-    print(f"  in the code: {number(code, r'MAX_RUNNING = (\d+);')} at once, {number(code, r'MAX_WAITING = (\d+);')} waiting,"
+    print(f"  in the code: {number(code, r'MAX_RUNNING = Math.max\(1, Math.min\((\d+),')} at once at most, {number(code, r'MAX_WAITING = (\d+);')} waiting,"
           f" {number(code, r'MAX_WAIT_MS = ([\d_]+);') // 1000} s at most in the queue,"
-          f" {number(code, r'COOLDOWN_MS = (\d+);') // 1000} s between a user's tests; the model uses smaller numbers")
+          f" {number(code, r'COOLDOWN_MS = (\d+);') // 1000} s at least between a user's tests; the model uses smaller numbers")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         shutil.copy(HERE / "TestSlots.tla", work)

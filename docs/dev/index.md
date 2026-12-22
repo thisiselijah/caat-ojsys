@@ -70,13 +70,14 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 
 > `DATABASE_URL`、`SESSION_SECRET` 絕對不要加 `NEXT_PUBLIC_` 前綴。
 
-### 資料庫連線（`src/db/index.ts`）
+### 資料庫連線（`src/db/index.ts`）與「測試」的上限
 
 選填，預設值通常不用改：
 
 | 環境變數 | 預設 | 說明 |
 | --- | --- | --- |
 | `DATABASE_POOL_MAX` | `10` | 網站最多同時開幾條資料庫連線。加上 worker 的（`WORKER_CONCURRENCY × 2 + 2`），合計要低於 PostgreSQL 的 `max_connections`（預設 100） |
+| `JUDGE_PARALLELISM` | 這台主機的 CPU 數 − 1（受記憶體限制） | go-judge 同時跑幾個程式；「測試」最多用其中的「這個數 − 1」。go-judge 在另一台主機，或 `.env` 改過同名的設定時，網站（`web/.env.local`）也要設成一樣 |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | `30000` | 單一查詢最久跑多久，超過就取消、該請求回錯誤，而不是一直卡住 |
 
 其他固定的設定：等連線最多 10 秒；交易開著超過 60 秒沒動作會被 PostgreSQL 中止（放掉鎖）；

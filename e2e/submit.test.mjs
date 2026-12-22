@@ -134,13 +134,30 @@ test("invalid submissions are rejected and not stored", async () => {
   assert.equal((await db.rows("select id from submissions")).length, 0);
 });
 
+test("sent all at once, the cooldown and the cap still hold", async () => {
+  const burst = async (who, overrides) => {
+    const answers = await Promise.all(Array.from({ length: 10 }, () => submit(who, overrides)));
+    return [answers.filter((a) => a.ok).length, [...new Set(answers.filter((a) => !a.ok).map((a) => a.error))]];
+  };
+  assert.deepEqual(await burst(students), [1, ["提交太頻繁，請 10 秒後再試"]]);
+  // Practice has no cooldown, only the cap. Kept waiting, so that none makes room for another.
+  await db.rows("alter table submissions alter column next_attempt_at set default now() + interval '1 hour'");
+  try {
+    assert.deepEqual(await burst(teacher, { assignmentId: null }), [3, ["還有提交在等待 Judge，請稍候"]]);
+  } finally {
+    await db.rows("alter table submissions alter column next_attempt_at drop default");
+    await db.rows("delete from submit_keys");
+    await db.rows("delete from submissions");
+  }
+});
+
 test("submit, get judged, see the result", async () => {
   const first = await submit(students, { code: WA });
   assert.match(first.ref, /^[2-9A-HJKMNP-TV-Z]{8}$/);
   assert.equal(first.submissionId, undefined, "no id: it tells how many submissions there are");
   const wa = await judged(first.ref);
   assert.deepEqual([wa.verdict, wa.score], ["WA", 66]);
-  assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 5 秒後再試" });
+  assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 10 秒後再試" });
   await skipCooldown();
   const ac = await judged((await submit(students)).ref);
   assert.equal(ac.verdict, "AC");

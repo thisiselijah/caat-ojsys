@@ -147,6 +147,7 @@
   - 開考：顯示未開始考試的總覽、課程頁、考試頁放了 `src/app/(app)/refresh-at-exam-start.tsx`，
     到最早那場考試的開始時間才重抓一次，中間不問伺服器。剩餘時間由資料庫的時鐘算（`student.ts` 的 `msToStart`），不看學生電腦的時鐘。作業開始不重抓。
   - 結束：考試頂端的倒數（`exam-countdown.tsx`）歸零後重抓，解除鎖定。
+- 考試中的提交紀錄（`/submissions`、`/api/submissions`）也只能從考場看。學生的「提交到」不列還沒開始的作業與考試，否則等於說出這題會考（`e2e/leaks.test.mjs`）。
 - 只有最後一次登入有效：每次登入記在 `users.active_session`。
 - 考場 IP 取自 Nginx 設定的 `X-Real-IP`（見[部署的 Nginx 設定](/deploy/install#nginx)）；沒有經過 Nginx 時取不到 IP，有設定考場 IP 的考試一律擋下。
 
@@ -158,7 +159,8 @@
   只載入範例，不碰隱藏測資，不回傳程式的輸出（函式題的 Judge main 和學生程式編譯成同一個程式，裡面的常數印得出來）。
   Judge main 經由 pipe 送進編譯器，學生程式編譯時讀不到它。
 - 編譯參數與比對規則在網站和 worker 各有一份，改 `worker/src/judge.rs` 時要一起改；`e2e/test-run.test.mjs` 會拿同一批程式比對兩邊的結果。
-- 同時測試的上限與排隊：`src/lib/test-slots.ts`（每個網站的 process 同時最多 4 個，其餘排隊最多 15 秒；每人一次一個、間隔 2 秒）。
+- 同時測試的上限與排隊：`src/lib/test-slots.ts`（go-judge 的位置數 − 1，最多 4 個，留一個給評測；其餘排隊最多 15 秒；
+  每人一次一個，做完要休息，時間和程式跑的一樣久，至少 2 秒）。程式合計跑超過 10 秒的測試會在網站的 log 記一行 `long test: user …, problem …`。
 - 得分顯示：`src/lib/scoring.ts`。`submissions.score`（通過比例，無條件捨去）只留給 worker 與系統內部，畫面不顯示。
 - 提交代碼：畫面與網址一律用 `submissions.ref`，不用流水號 `id`（`id` 會透露全系統提交量與先後順序）。由資料庫的 `gen_submission_ref()` 產生
   （隨機來源是 `gen_random_uuid()`），有唯一約束；格式與解析在 `src/lib/submission-ref.ts`。`/api/submissions` 與各列表都只給 `ref`；

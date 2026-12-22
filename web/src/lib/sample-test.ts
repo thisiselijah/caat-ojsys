@@ -1,5 +1,5 @@
 import "server-only";
-import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, runPiped, type Cmd, type RunResult } from "@/lib/go-judge";
+import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, runPiped, type Cmd, type Meter, type RunResult } from "@/lib/go-judge";
 import type { LanguageId } from "@/lib/languages";
 import type { LinePiece, SampleDiff, SampleVerdict, TestResult } from "@/lib/test-run";
 
@@ -59,14 +59,14 @@ export type TestProblem = {
 };
 
 /** `language`: for a function problem, one it has a driver in (the route checks). */
-export async function testOnSamples(base: string, language: LanguageId, code: string, problem: TestProblem): Promise<TestResult> {
+export async function testOnSamples(base: string, language: LanguageId, code: string, problem: TestProblem, meter: Meter): Promise<TestResult> {
   const { driver } = problem;
   const compiled =
     driver === null
-      ? await runCommand(base, program(language, code))
+      ? await runCommand(base, program(language, code), meter)
       : language === "python"
-        ? await runCommand(base, pythonWithDriver(code, driver))
-        : await runPiped(base, feeder(language, driver), compiler(language, code, { withDriver: true, output: true }));
+        ? await runCommand(base, pythonWithDriver(code, driver), meter)
+        : await runPiped(base, feeder(language, driver), compiler(language, code, { withDriver: true, output: true }), meter);
   // What the build leaves for running, by name: all of it, or nothing.
   const run = driver !== null && language === "python" ? ["main.py", "solution.py"] : [toolchains[language].program];
   const ids = run.map((name) => compiled.fileIds?.[name]);
@@ -78,7 +78,7 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
       if (driver === null || language === "python") return { status: "compile_error", message: compilerMessage(compiled) };
 
       // That output quotes the driver: show what the student's code gives on its own.
-      const alone = await runCommand(base, compiler(language, code, { withDriver: false, output: false }));
+      const alone = await runCommand(base, compiler(language, code, { withDriver: false, output: false }), meter);
       if (!exitedOk(alone)) {
         if (!isProgramFailure(alone)) throw new Error(`compiling a test alone: ${alone.status} ${alone.error ?? ""}`);
         return { status: "compile_error", message: compilerMessage(alone) };
@@ -87,7 +87,7 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
         ? { status: "compile_error", message: MISMATCH }
         : { status: "unavailable", message: UNVERIFIED };
     }
-    return { status: "done", ...(await runSamples(base, toolchains[language].run, exe, problem)) };
+    return { status: "done", ...(await runSamples(base, toolchains[language].run, exe, problem, meter)) };
   } finally {
     for (const id of ids) if (id) await deleteCachedFile(base, id);
   }
@@ -186,6 +186,7 @@ async function runSamples(
   args: string[],
   files: Record<string, string>,
   problem: TestProblem,
+  meter: Meter,
 ): Promise<{ samples: SampleVerdict[]; diffs: (SampleDiff | null)[] }> {
   const memory = problem.memoryLimitKb * 1024;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
@@ -215,7 +216,7 @@ async function runSamples(
       copyIn: Object.fromEntries(Object.entries(files).map(([name, fileId]) => [name, { fileId }])),
       copyOut: ["stdout"],
       copyOutCached: [],
-    });
+    }, meter);
     const verdict = sampleVerdict(r, sample.output);
     verdicts.push(verdict);
     diffs.push(verdict === "wrong" ? firstDifference(r.files?.stdout ?? "", sample.output) : null);

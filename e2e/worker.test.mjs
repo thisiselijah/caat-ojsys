@@ -203,7 +203,7 @@ describe("sandbox failures are never the student's fault", () => {
     const s = await until("timed out and re-queued", async () => {
       const row = await get(id);
       return hung && row.verdict === "PENDING" && row;
-    }, 100_000);
+    }, 130_000); // the case's 64 s, then the health check's 40 s
     assert.equal(s.attempts, 0);
     proxy.fault = () => undefined;
     assert.equal((await judged(id, 30_000)).verdict, "AC");
@@ -348,6 +348,40 @@ describe("process and queue", () => {
     assert.equal((await w.stop()).code, 0);
     assert.ok(Date.now() - started < 3000);
   });
+
+  test("a program that waits is stopped after one case, and every case still counts", async () => {
+    const p = await problem([["1 2\n", "3\n"], ["40 2\n", "42\n"], ["1 1\n", "2\n"], ["2 2\n", "4\n"]]);
+    await worker(1);
+    const id = await submit(`${B}#include <unistd.h>\nint main(){int a,b;std::cin>>a>>b;if(a==40)sleep(100);std::cout<<a+b;}`, p);
+    const s = await judged(id);
+    assert.deepEqual([s.verdict, s.score], ["TLE", 25]);
+    const results = await db.rows("select verdict, testcase_id from submission_results where submission_id = $1 order by position", [id]);
+    assert.deepEqual(results.map((r) => r.verdict), ["AC", "TLE", "TLE", "TLE"]);
+    assert.equal(new Set(results.map((r) => r.testcase_id)).size, 4);
+    assert.equal(proxy.count("case"), 2, "the last two were not run");
+  });
+
+  test("out of CPU time in one case: the others are still run", async () => {
+    const id = await submit(`${B}int main(){int a,b;std::cin>>a>>b;volatile long i=0;if(a==1)for(;;)i=i+1;std::cout<<a+b;}`);
+    await worker(1);
+    const s = await judged(id);
+    assert.deepEqual([s.verdict, s.score], ["TLE", 50]);
+  });
+
+  for (const concurrency of [1, 2]) {
+    test(`students take turns, one pile doesn't hold up the others (${concurrency} at a time)`, async () => {
+      const other = (await db.one("insert into users (account, password, identity) values ($1, 'x', 'student') returning id", [`turn${concurrency}`])).id;
+      const pile = [];
+      for (let i = 0; i < 4; i++) pile.push(await submit(`// pile ${i}\n${ADD}`));
+      const one = await submit(`// other\n${ADD}`);
+      await db.rows("update submissions set user_id = $1 where id = $2", [other, one]);
+      await worker(concurrency);
+      for (const id of [...pile, one]) await judged(id);
+      const order = (await db.rows("select id from submissions order by judge_started_at, id")).map((r) => r.id);
+      assert.ok(order.indexOf(one) <= 1, `order: ${order} (the other student's: ${one})`);
+      assert.deepEqual(order.filter((id) => id !== one), pile, "a student's own, in order");
+    });
+  }
 
   test("NOTIFY wakes an idle worker", async () => {
     await worker();

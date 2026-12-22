@@ -219,7 +219,10 @@ describe("grades page", () => {
 
 describe("submissions page", () => {
   test("lists, filters and marks TAs", async () => {
+    await db.rows("update submissions set code = $2 where id = $1", [(await db.one("select id from submissions where ref = $1", [w.taSub])).id, "#include <unistd.h>\n// CODE_NOT_SENT\nint main(){sleep(5);}"]);
     const all = await (await get(w.teacher, `${base()}/submissions`)).text();
+    assert.equal(all.replaceAll("<!-- -->", "").match(/使用 sleep</g)?.length, 1, "marked, that one only");
+    assert.ok(!all.includes("CODE_NOT_SENT"), "the code stays on the server");
     assert.ok(all.includes(`/submissions/${w.taSub}"`) && all.includes("（助教）"));
     assert.ok(all.includes("（已退出）"));
 

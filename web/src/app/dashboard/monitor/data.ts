@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { problems, submissions, users, type Verdict } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
 import { sharedNetworks } from "@/lib/shared-networks";
+import { SUSPICIOUS_WORDS, suspiciousCalls } from "@/lib/suspicious-calls";
 
 /** A submission that is due and still waiting this long, with none being judged, means nobody takes them. */
 const STALLED_AFTER_SECONDS = 30;
@@ -14,6 +15,13 @@ const LIST_LIMIT = 20;
 export const TIMELINE_MINUTES = 60;
 /** Exams starting this soon are listed too: the time to check everything works. */
 const EXAM_SOON_MINUTES = 60;
+
+/** Suspicious submissions go back this far: long enough for an exam. */
+export const SUSPICIOUS_HOURS = 3;
+/** The latest of each student that are looked at: one who sends it again and again can't crowd out the others. */
+export const SUSPICIOUS_PER_STUDENT = 10;
+const SUSPICIOUS_STUDENTS = 100;
+const SUSPICIOUS_ROWS = SUSPICIOUS_STUDENTS * SUSPICIOUS_PER_STUDENT;
 
 /** down: nothing gets judged. warn: judged, but slowly. unknown: can't tell from here. */
 export type HealthState = "ok" | "warn" | "down" | "unknown";
@@ -155,6 +163,55 @@ async function exams() {
   return rows;
 }
 
+/**
+ * Students whose recent code uses what no solution needs (src/lib/suspicious-calls.ts): one
+ * entry each, the latest such submission and how many of their last ones do. The regular
+ * expression only narrows down what is read; suspiciousCalls() decides. The code stays here.
+ * The conditions on verdict and judged_at are for the indexes, as in timeline().
+ */
+async function suspicious() {
+  const { rows } = await db.execute<{
+    ref: string;
+    userId: number;
+    account: string;
+    problemTitle: string;
+    assignmentTitle: string | null;
+    language: string;
+    code: string;
+    verdict: Verdict;
+    ago: number;
+  }>(sql`
+    SELECT s.ref, s.user_id AS "userId", u.account, p.title AS "problemTitle", a.title AS "assignmentTitle",
+           s.language, s.code, s.verdict, extract(epoch from now() - s.created_at)::float8 AS ago
+    FROM (
+      SELECT id, row_number() OVER (PARTITION BY user_id ORDER BY id DESC) AS nth
+      FROM submissions
+      WHERE check_revision IS NULL
+        AND created_at >= now() - make_interval(hours => ${SUSPICIOUS_HOURS})
+        AND (verdict = 'PENDING' OR verdict = 'JUDGING' OR judged_at >= now() - make_interval(hours => ${SUSPICIOUS_HOURS}))
+        AND code ~ ${SUSPICIOUS_WORDS}
+    ) recent
+    JOIN submissions s ON s.id = recent.id
+    JOIN users u ON u.id = s.user_id AND u.identity = 'student'
+    JOIN problems p ON p.id = s.problem_id
+    LEFT JOIN assignments a ON a.id = s.assignment_id
+    WHERE recent.nth <= ${SUSPICIOUS_PER_STUDENT}
+    ORDER BY s.id DESC LIMIT ${SUSPICIOUS_ROWS}`);
+  const students = new Map<number, Omit<(typeof rows)[number], "code" | "language"> & { calls: string[]; count: number }>();
+  for (const { code, language, ...row } of rows) {
+    const calls = suspiciousCalls(code, language);
+    if (calls.length === 0) continue;
+    const seen = students.get(row.userId);
+    if (seen) seen.count++;
+    else students.set(row.userId, { ...row, calls, count: 1 });
+  }
+  return {
+    students: [...students.values()].slice(0, SUSPICIOUS_STUDENTS),
+    total: students.size,
+    more: rows.length === SUSPICIOUS_ROWS, // older ones weren't read: there may be more students
+  };
+}
+
 export async function getMonitor() {
   const waiting = sql`${submissions.verdict} = 'PENDING'`;
   const judging = sql`${submissions.verdict} = 'JUDGING'`;
@@ -166,7 +223,7 @@ export async function getMonitor() {
     sql`${submissions.judgedAt} > now() - interval '24 hours'`,
   );
 
-  const [worker, sandbox, [queue], [day], verdicts, active, errors, perMinute, examsNow] = await Promise.all([
+  const [worker, sandbox, [queue], [day], verdicts, active, errors, perMinute, examsNow, suspiciousNow] = await Promise.all([
     workerHealth(),
     sandboxHealth(),
     db
@@ -222,6 +279,7 @@ export async function getMonitor() {
       .limit(LIST_LIMIT),
     timeline(),
     exams(),
+    suspicious(),
   ]);
 
   const inQueue = queue.waiting + queue.judging + queue.retrying;
@@ -268,6 +326,7 @@ export async function getMonitor() {
     hasMore: active.length === LIST_LIMIT,
     perMinute,
     exams: examsNow,
+    suspicious: suspiciousNow,
   };
 }
 

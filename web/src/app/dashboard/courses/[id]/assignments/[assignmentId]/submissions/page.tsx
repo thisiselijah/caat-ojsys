@@ -10,6 +10,7 @@ import { Select } from "@/components/select";
 import { assignmentProblemsForGrading, formatPoints, pointsFor } from "@/lib/grades";
 import { formatRef } from "@/lib/submission-ref";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
+import { suspiciousCalls } from "@/lib/suspicious-calls";
 import { AssignmentHeader } from "../assignment-header";
 import { loadAssignment } from "../data";
 
@@ -66,6 +67,8 @@ async function Submissions({
       account: users.account,
       role: courseMembers.role,
       problemId: submissions.problemId,
+      language: submissions.language,
+      code: submissions.code, // for suspiciousCalls() below; not sent to the page
       verdict: submissions.verdict,
       timeMs: submissions.timeMs,
       memoryKb: submissions.memoryKb,
@@ -172,6 +175,7 @@ async function Submissions({
               {shown.map((s) => {
                 const p = labelOf.get(s.problemId);
                 const score = scoreOf.get(s.problemId) ?? 0;
+                const suspicious = suspiciousCalls(s.code, s.language);
                 return (
                   <tr key={s.ref}>
                     <td className="px-3 py-2">
@@ -189,6 +193,14 @@ async function Submissions({
                     </td>
                     <td className="px-3 py-2">
                       <VerdictBadge verdict={s.verdict} />
+                      {suspicious.length > 0 && (
+                        <span
+                          className="ml-2 text-xs whitespace-nowrap text-warning"
+                          title="自動檢查：程式碼裡有解題用不到的呼叫（等待、開新程式、連網路、干擾其他程式、讀系統檔案）。只是提醒，不影響結果與成績"
+                        >
+                          使用 {suspicious.join("、")}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
                       {isFinal(s.verdict) ? (

@@ -3,6 +3,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
+  // Turns /_next/image off (404): nothing here uses next/image, and the optimizer has had
+  // several holes, remote code execution included.
+  images: { unoptimized: true },
   partialPrefetching: true,
   experimental: {
     serverActions: {

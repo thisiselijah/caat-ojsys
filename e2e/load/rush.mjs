@@ -36,7 +36,7 @@ const { values: opt } = parseArgs({
     programs: { type: "string" },
     assignment: { type: "string", default: "1" },
     out: { type: "string" },                 // write the accepted refs here, to check against the database
-    pace: { type: "string", default: "5-20" }, // seconds between a student's presses
+    pace: { type: "string", default: "10-30" }, // seconds between a student's presses; at least SUBMIT_COOLDOWN_SECONDS
     json: { type: "string" },                // write the summary here, as JSON
   },
 });

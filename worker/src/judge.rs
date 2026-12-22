@@ -649,8 +649,30 @@ async fn run_cases(
             actual_output,
             stderr,
         });
+        // A program that waits (sleep, a deadlock) would hold this slot for the wall-clock
+        // limit in every case, over three times what the slowest honest one needs. Its
+        // input is all there, so it waits for nothing: the cases left count as TLE too
+        // (stored, as the site counts the rows). Not in checks: the staff want every case.
+        if !is_check && waited(&r, cpu) {
+            results.extend(cases[results.len()..].iter().map(|case| CaseResult {
+                testcase_id: case.id,
+                verdict: Some("TLE"),
+                time_ms: 0,
+                memory_kb: 0,
+                actual_output: None,
+                stderr: None,
+            }));
+            break;
+        }
     }
     Ok(results)
+}
+
+/// Killed by the wall clock with CPU time to spare: it was waiting, not computing. (Or
+/// starved of CPU, under a third of one: go-judge's -parallelism keeps a CPU for each
+/// program, see go-judge.Dockerfile and verification/JudgeAdversary.tla.)
+fn waited(r: &RunResult, cpu_limit: u64) -> bool {
+    r.status == "Time Limit Exceeded" && r.time < cpu_limit
 }
 
 /// What a check keeps of one case: (output, stderr).
@@ -766,6 +788,18 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_is_not_computing() {
+        let r = |status: &str, time| RunResult {
+            status: status.into(),
+            time,
+            ..Default::default()
+        };
+        assert!(waited(&r("Time Limit Exceeded", SEC / 100), SEC));
+        assert!(!waited(&r("Time Limit Exceeded", SEC + 1), SEC));
+        assert!(!waited(&r("Accepted", SEC / 100), SEC));
+    }
 
     fn case(verdict: &'static str, time_ms: i32) -> CaseResult {
         CaseResult {

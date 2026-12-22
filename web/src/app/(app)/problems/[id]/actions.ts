@@ -17,6 +17,8 @@ export type SubmitResult = { ok: true; ref: string } | { ok: false; error: strin
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** How long an answer is kept for its key; the browser gives up on a press sooner (src/lib/pending-submissions.ts). */
 const KEY_KEPT = "1 day";
+/** First key of the advisory lock per student (the second is the user id). */
+const SUBMIT_LOCK = 1;
 
 type NewSubmission = typeof submissions.$inferInsert;
 
@@ -82,7 +84,7 @@ async function answerFor(conn: Tx | typeof db, key: string, userId: number): Pro
  * The key's row goes in first: a second request for the key blocks on it until this
  * one commits (then it finds the answer) or rolls back (then it decides itself).
  */
-async function record(key: string, userId: number, decided: SubmitResult | NewSubmission, at: string): Promise<SubmitResult> {
+async function record(key: string, userId: number, checked: SubmitResult | NewSubmission, at: string): Promise<SubmitResult> {
   try {
     return await db.transaction(async (tx) => {
       const [mine] = await tx
@@ -91,6 +93,7 @@ async function record(key: string, userId: number, decided: SubmitResult | NewSu
         .onConflictDoNothing()
         .returning({ key: submitKeys.key });
       if (!mine) return (await answerFor(tx, key, userId)) ?? { ok: false, error: "參數錯誤" };
+      const decided = "ok" in checked ? checked : ((await throttled(tx, checked)) ?? checked);
       if ("ok" in decided) {
         if (!decided.ok) await tx.update(submitKeys).set({ error: decided.error }).where(eq(submitKeys.key, key));
         return decided;
@@ -109,7 +112,7 @@ async function record(key: string, userId: number, decided: SubmitResult | NewSu
   }
 }
 
-/** The checks: a refusal, or the submission to make. */
+/** The checks: a refusal, or the submission to make (if the limits per student allow: throttled()). */
 async function decide(
   user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,
   input: { problemId: unknown; assignmentId: unknown; language: unknown; code: unknown },
@@ -125,16 +128,8 @@ async function decide(
     return { ok: false, error: `程式碼超過 ${MAX_SOURCE_BYTES / 1024} KB` };
   }
 
-  // A function problem only in the languages it has a driver for.
-  const [problem] = await db
-    .select({ languages: problemLanguageListSql })
-    .from(problems)
-    .where(eq(problems.id, problemId as number));
-  if (problem && !problem.languages.includes(language)) {
-    return { ok: false, error: `這題只能用 ${languageNames(problem.languages)}` };
-  }
-
-  // Where may this user submit this problem?
+  // Where may this user submit this problem? Before anything about the problem itself: a
+  // refusal must not tell a student about one they can't open (e2e/leaks.test.mjs).
   const { targets, practice } = await getSubmitTargets(user, problemId as number, at);
   if (assignmentId === null) {
     if (!practice) return { ok: false, error: "請選擇要提交的作業" };
@@ -148,6 +143,15 @@ async function decide(
     }
   }
 
+  // A function problem only in the languages it has a driver for.
+  const [problem] = await db
+    .select({ languages: problemLanguageListSql })
+    .from(problems)
+    .where(eq(problems.id, problemId as number));
+  if (problem && !problem.languages.includes(language)) {
+    return { ok: false, error: `這題只能用 ${languageNames(problem.languages)}` };
+  }
+
   // During an exam: only to the exam, only from where it may be taken, and only from the
   // latest login (src/lib/exam.ts), all at `at`.
   const lock = await examLock(user.id, at);
@@ -159,33 +163,6 @@ async function decide(
     if (!allowedHere(lock, assignmentId as number)) return { ok: false, error: "這場考試只能在指定的考場電腦作答" };
   }
 
-  // Throttle: a short cooldown (not for practice), and a cap on submissions still waiting.
-  if (assignmentId !== null) {
-    const [{ recent }] = await db
-      .select({ recent: count() })
-      .from(submissions)
-      .where(
-        and(
-          eq(submissions.userId, user.id),
-          isNull(submissions.checkRevision),
-          eq(submissions.practice, false),
-          gt(submissions.createdAt, sql`now() - make_interval(secs => ${SUBMIT_COOLDOWN_SECONDS})`),
-        ),
-      );
-    if (recent > 0) return { ok: false, error: `提交太頻繁，請 ${SUBMIT_COOLDOWN_SECONDS} 秒後再試` };
-  }
-  const [{ queued }] = await db
-    .select({ queued: count() })
-    .from(submissions)
-    .where(
-      and(
-        eq(submissions.userId, user.id),
-        isNull(submissions.checkRevision),
-        inArray(submissions.verdict, ["PENDING", "JUDGING"]),
-      ),
-    );
-  if (queued >= MAX_QUEUED_PER_USER) return { ok: false, error: "還有提交在等待 Judge，請稍候" };
-
   return {
     userId: user.id,
     problemId: problemId as number,
@@ -194,4 +171,42 @@ async function decide(
     language,
     code: source,
   };
+}
+
+/**
+ * The limits per student, as a refusal: a short cooldown (not for practice), and a cap
+ * on submissions still waiting. In the transaction that inserts the submission, holding
+ * a lock per student until it commits: requests sent together take turns, and each
+ * counts the ones before it (verification/SubmitQueue.tla). Only this part, on `tx`:
+ * the rest of decide() would need a second connection while holding this one.
+ */
+async function throttled(tx: Tx, { userId, assignmentId }: NewSubmission): Promise<SubmitResult | null> {
+  // A statement of its own: the counts below must see what was committed while it waited.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBMIT_LOCK}, ${userId})`);
+  if (assignmentId !== null) {
+    const [{ recent }] = await tx
+      .select({ recent: count() })
+      .from(submissions)
+      .where(
+        and(
+          eq(submissions.userId, userId),
+          isNull(submissions.checkRevision),
+          eq(submissions.practice, false),
+          gt(submissions.createdAt, sql`now() - make_interval(secs => ${SUBMIT_COOLDOWN_SECONDS})`),
+        ),
+      );
+    if (recent > 0) return { ok: false, error: `提交太頻繁，請 ${SUBMIT_COOLDOWN_SECONDS} 秒後再試` };
+  }
+  const [{ queued }] = await tx
+    .select({ queued: count() })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.userId, userId),
+        isNull(submissions.checkRevision),
+        inArray(submissions.verdict, ["PENDING", "JUDGING"]),
+      ),
+    );
+  if (queued >= MAX_QUEUED_PER_USER) return { ok: false, error: "還有提交在等待 Judge，請稍候" };
+  return null;
 }

@@ -161,6 +161,11 @@ export function allowedHere(lock: ExamLock, examId: number): boolean {
   return list.check(lock.ip, isIP(lock.ip) === 6 ? "ipv6" : "ipv4");
 }
 
+/** The exams of `lock` this client may take from where it is: whose submissions it may see, too. */
+export function examsHere(lock: ExamLock): number[] {
+  return lock.exams.filter((e) => allowedHere(lock, e.id)).map((e) => e.id);
+}
+
 /** The exams of a problem this client can't take from here (all of them must allow it). */
 export function blockedForProblem(lock: ExamLock, problemId: number): boolean {
   return (lock.problems.get(problemId) ?? []).some((id) => !allowedHere(lock, id));

@@ -217,7 +217,7 @@ PK 是 (`course_id`, `account`)。
 | `message` | text | CE 的編譯訊息、SE 的原因 |
 | `practice` | boolean | 教師或助教在作業外的嘗試；check：練習一定沒有 `assignment_id` |
 | `check_revision` | integer | 有值 = 題目工作台的參考解驗證，跑在那個 `judge_revision`；不當成一般提交顯示 |
-| `created_at`、`judge_started_at`、`judged_at` | timestamptz | |
+| `created_at`、`judge_started_at`、`judged_at` | timestamptz | `judge_started_at` 是最近一次被領取的時間，重新排隊時保留：worker 用它讓學生輪流 |
 | `attempts` | smallint | 佇列用：領取後沒跑出結果的次數，判完歸零 |
 | `next_attempt_at` | timestamptz | 佇列用：重試的退避時間 |
 | `lease_token`、`lease_expires_at` | uuid、timestamptz | 佇列用：每次領取一個新 token，只有持有者能延長租約、寫回結果 |

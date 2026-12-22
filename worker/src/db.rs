@@ -131,7 +131,11 @@ pub async fn has_ready(pool: &PgPool) -> Result<bool> {
     bounded(QUERY_TIMEOUT, "looking at the queue", query).await
 }
 
-/// Takes the oldest submission that is due, with a lease on it. SKIP LOCKED
+/// Takes the next submission that is due, with a lease on it: students take turns, the
+/// one served longest ago first, each with their oldest, so that one's pile of slow
+/// submissions doesn't hold up everyone else (verification/SubmitQueue.tla). First of
+/// all, only everyone's oldest: a claim running at the same moment isn't in
+/// judge_started_at yet, but the row it locked still counts here. SKIP LOCKED
 /// lets several workers poll the same table without handing one out twice.
 /// The attempt is counted here, so that a job which kills the worker counts too.
 pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
@@ -141,9 +145,17 @@ pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
              next_attempt_at = NULL, lease_token = gen_random_uuid(),
              lease_expires_at = now() + make_interval(secs => $1)
          WHERE id = (
-           SELECT id FROM submissions
-           WHERE verdict = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-           ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+           SELECT s.id FROM submissions s
+           WHERE s.verdict = 'PENDING' AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now())
+           ORDER BY
+             EXISTS (
+               SELECT 1 FROM submissions e
+               WHERE e.user_id = s.user_id AND e.verdict = 'PENDING' AND e.id < s.id
+                 AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= now())
+             ),
+             (SELECT max(t.judge_started_at) FROM submissions t WHERE t.user_id = s.user_id) NULLS FIRST,
+             s.id
+           FOR UPDATE OF s SKIP LOCKED LIMIT 1
          ) AND now() <= to_timestamp($2)
          RETURNING id, problem_id, language::text AS language, code, attempts,
                    check_revision IS NOT NULL AS is_check,
@@ -272,11 +284,12 @@ pub async fn finish(pool: &PgPool, job: &Job, outcome: &Outcome) -> Result<bool>
 }
 
 /// Gives the submission back to the queue after `delay`. `refund`: the attempt
-/// doesn't count (shutdown, sandbox outage).
+/// doesn't count (shutdown, sandbox outage). judge_started_at stays: it was this
+/// student's turn (see claim).
 pub async fn requeue(pool: &PgPool, job: &Job, delay: Duration, refund: bool) -> Result<bool> {
     let query = sqlx::query(
         "UPDATE submissions
-         SET verdict = 'PENDING', judge_started_at = NULL,
+         SET verdict = 'PENDING',
              attempts = GREATEST(attempts - CASE WHEN $4 THEN 1 ELSE 0 END, 0),
              next_attempt_at = now() + make_interval(secs => $3),
              lease_token = NULL, lease_expires_at = NULL
@@ -319,7 +332,7 @@ pub async fn reap_expired(pool: &PgPool, max_attempts: i16, message: &str) -> Re
 
     let retry = sqlx::query(
         "UPDATE submissions
-         SET verdict = 'PENDING', judge_started_at = NULL, next_attempt_at = NULL,
+         SET verdict = 'PENDING', next_attempt_at = NULL,
              lease_token = NULL, lease_expires_at = NULL
          WHERE verdict = 'JUDGING' AND attempts < $1
            AND (lease_expires_at IS NULL OR lease_expires_at < now())

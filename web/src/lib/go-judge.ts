@@ -3,7 +3,12 @@ import "server-only";
 // The little of go-judge's REST API that 測試 needs. Submissions don't come through
 // here: judging them is the worker's job (worker/src/gojudge.rs).
 
-const RESPONSE_MARGIN_MS = 10_000;
+/**
+ * On top of a command's wall-clock limit. Mostly waiting in go-judge's queue, behind at most
+ * one round of other commands, 31 s each (a case with the longest time limit): less would
+ * call a busy sandbox a broken one (verification/SharedSandbox.tla).
+ */
+const RESPONSE_MARGIN_MS = 40_000;
 const DELETE_TIMEOUT_MS = 5000;
 
 /** null: the end of the pipe to the other command of runPiped. */
@@ -25,8 +30,13 @@ export type Cmd = {
   copyOutCached: string[];
 };
 
+/** Adds up how long programs ran in the sandbox (wall clock, without waiting for a turn). */
+export type Meter = { ranMs: number };
+
 export type RunResult = {
   status: string;
+  /** Wall clock, nanoseconds. */
+  runTime?: number;
   exitStatus?: number;
   error?: string;
   files?: Record<string, string>;
@@ -34,7 +44,7 @@ export type RunResult = {
   fileError?: { name?: string; type?: string }[];
 };
 
-export async function runCommand(base: string, cmd: Cmd): Promise<RunResult> {
+export async function runCommand(base: string, cmd: Cmd, meter: Meter): Promise<RunResult> {
   const res = await fetch(`${base.replace(/\/+$/, "")}/run`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -46,6 +56,7 @@ export async function runCommand(base: string, cmd: Cmd): Promise<RunResult> {
   if (!res.ok) throw new Error(`go-judge /run: HTTP ${res.status}`);
   const [result] = (await res.json()) as RunResult[];
   if (!result) throw new Error("go-judge returned no result");
+  meter.ranMs += (result.runTime ?? 0) / 1e6;
   return result;
 }
 
@@ -54,7 +65,7 @@ export async function runCommand(base: string, cmd: Cmd): Promise<RunResult> {
  * into `cmd`'s stdin (both null). As run_piped in worker/src/gojudge.rs: a feeder that
  * didn't finish cleanly may have given `cmd` half its input, so that throws.
  */
-export async function runPiped(base: string, feeder: Cmd, cmd: Cmd): Promise<RunResult> {
+export async function runPiped(base: string, feeder: Cmd, cmd: Cmd, meter: Meter): Promise<RunResult> {
   const res = await fetch(`${base.replace(/\/+$/, "")}/run`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -66,6 +77,7 @@ export async function runPiped(base: string, feeder: Cmd, cmd: Cmd): Promise<Run
   if (!res.ok) throw new Error(`go-judge /run: HTTP ${res.status}`);
   const [fed, result] = (await res.json()) as RunResult[];
   if (!fed || !result) throw new Error("go-judge returned too few results");
+  meter.ranMs += Math.max(fed.runTime ?? 0, result.runTime ?? 0) / 1e6;
   if (fed.status !== "Accepted") {
     for (const id of Object.values(result.fileIds ?? {})) await deleteCachedFile(base, id);
     throw new Error(`feeding the compiler: ${fed.status} ${fed.error ?? ""}`);

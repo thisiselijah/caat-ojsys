@@ -29,7 +29,7 @@ before(async () => {
   db = await startDatabase();
   proxy = await startProxy();
   tmp = tempDir();
-  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: proxy.url });
+  web = await startWeb(tmp.dir, { DATABASE_URL: db.url, SESSION_SECRET: secret, GO_JUDGE_URL: proxy.url, JUDGE_PARALLELISM: "3" });
   worker = startWorker({ databaseUrl: db.url, goJudgeUrl: proxy.url, cwd: tmp.dir });
   await worker.ready();
 });
@@ -421,13 +421,36 @@ describe("limits", () => {
     assert.equal((await run(p, ADD)).status, 200);
   });
 
-  test("4 at once, the others wait their turn", async () => {
+  test("one slot of the sandbox is left for judging, the others wait their turn", async () => {
     const all = await Promise.all(Array.from({ length: 7 }, () => problem()));
     proxy.fault = (r) => (r.kind === "compile" ? { delay: 2000 } : undefined);
     const results = all.map((p) => run(p, ADD));
     await sleep(1200);
-    assert.equal(proxy.count("compile"), 4);
+    assert.equal(proxy.count("compile"), 2); // of JUDGE_PARALLELISM = 3
     for (const r of await Promise.all(results)) assert.deepEqual(r.json.samples, ["pass", "pass"]);
+  });
+
+  test("after a program that only waits, a rest as long as it ran", async () => {
+    const p = await problem();
+    const res = await run(p, main("sleep(100);", "#include <unistd.h>\n"));
+    assert.deepEqual(res.json.samples, ["endless", "skipped"]);
+    await sleep(3000); // longer than the shortest rest
+    const again = await run(p, ADD);
+    assert.equal(again.status, 429);
+    assert.match(again.json.error, /請稍候 1[0-5] 秒/);
+    await sleep(14_000);
+    assert.equal((await run(p, ADD)).status, 200);
+  });
+
+  test("waiting behind others isn't held against anyone", async () => {
+    const p = await problem();
+    // As a busy go-judge: longer than the 10 s that were once taken for a broken one.
+    proxy.fault = (r) => (r.kind === "case" ? { delay: 27_000 } : undefined);
+    const res = await run({ ...p }, ADD);
+    assert.equal(res.status, 200);
+    proxy.fault = () => undefined;
+    await sleep(3000);
+    assert.equal((await run(p, ADD)).status, 200);
   });
 
   test("a broken sandbox is an error of ours, and frees the turn", async () => {

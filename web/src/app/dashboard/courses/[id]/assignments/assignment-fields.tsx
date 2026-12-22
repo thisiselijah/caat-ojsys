@@ -322,7 +322,7 @@ export function AssignmentFields({
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span>
-          說明 <span className="text-zinc-500">（Markdown，選填）</span>
+          說明 <span className="text-zinc-500">（Markdown，選填；開始前學生就看得到，不要寫考題內容）</span>
         </span>
         <textarea
           name="description"

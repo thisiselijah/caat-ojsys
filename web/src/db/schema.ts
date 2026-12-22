@@ -398,6 +398,7 @@ export const submissions = pgTable(
     // Compiler output for CE, reason for SE.
     message: text("message"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // The last claim; kept when it goes back to the queue (students take turns: worker/src/db.rs, claim).
     judgeStartedAt: timestamp("judge_started_at", { withTimezone: true }),
     judgedAt: timestamp("judged_at", { withTimezone: true }),
     // Queue bookkeeping, written only by the worker (worker/src/db.rs).

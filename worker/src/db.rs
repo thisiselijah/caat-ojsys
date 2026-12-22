@@ -14,6 +14,19 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 /// A check can store tens of MB of output. Must stay below the lease.
 const CHECK_SAVE_TIMEOUT: Duration = Duration::from_secs(30);
 
+// The order of the queue: see claim().
+const USAGE_WINDOW: Duration = Duration::from_secs(30 * 60);
+const USAGE_WEIGHT: f64 = 5.0;
+const AHEAD_PENALTY: Duration = Duration::from_secs(60);
+const MAX_PENALTY: Duration = Duration::from_secs(600);
+/// Seconds of judging in USAGE_WINDOW that make a student a heavy user.
+const HEAVY_USE: f64 = 120.0;
+
+/// One claim at a time in this process: two at the same moment wouldn't see each other's,
+/// and both could take one of the same student. (Workers in other processes may still:
+/// that student then has one more slot for a while.)
+static CLAIMING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(sqlx::FromRow, Debug)]
 pub struct Job {
     pub id: i32,
@@ -30,6 +43,8 @@ pub struct Job {
 
 #[derive(sqlx::FromRow)]
 pub struct Problem {
+    /// Raised by a trigger with every change to what is judged, the test cases too.
+    pub judge_revision: i32,
     pub time_limit_ms: i32,
     pub memory_limit_kb: i32,
     /// "program" | "function"
@@ -131,29 +146,66 @@ pub async fn has_ready(pool: &PgPool) -> Result<bool> {
     bounded(QUERY_TIMEOUT, "looking at the queue", query).await
 }
 
-/// Takes the next submission that is due, with a lease on it: students take turns, the
-/// one served longest ago first, each with their oldest, so that one's pile of slow
-/// submissions doesn't hold up everyone else (verification/SubmitQueue.tla). First of
-/// all, only everyone's oldest: a claim running at the same moment isn't in
-/// judge_started_at yet, but the row it locked still counts here. SKIP LOCKED
-/// lets several workers poll the same table without handing one out twice.
-/// The attempt is counted here, so that a job which kills the worker counts too.
-pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
+/// Takes the next submission that is due, with a lease on it. The one that has waited
+/// longest goes first, but it counts as sent later than it was, by a penalty:
+/// USAGE_WEIGHT × the seconds of judging its student had in the last USAGE_WINDOW, plus
+/// AHEAD_PENALTY for each of their own that is before it, waiting or being judged: so that one's pile, or slow
+/// submissions, don't hold up everyone else. Never more than MAX_PENALTY: whatever was sent more than that after it goes behind it, so nothing
+/// waits forever (verification/SubmitQueue.tla). SE isn't held against the student.
+/// Judged before (put back by hand, to be judged again): after everything new.
+///
+/// The order alone can't keep anyone from filling the `slots` while nobody waits, and what
+/// is being judged isn't interrupted. So a student gets a second slot, or more, only if one
+/// is still free after it; and heavy users (HEAVY_USE) have one each, and all of them
+/// together leave one. The staff's checks are not limited.
+///
+/// SKIP LOCKED lets several workers poll the same table without handing one out twice.
+/// A claim of another worker running at the same moment isn't seen as JUDGING yet, but the row it locked
+/// still counts as ahead. The attempt is counted here, so that a job which kills the
+/// worker counts too.
+pub async fn claim(pool: &PgPool, lease: Duration, slots: usize) -> Result<Option<Job>> {
+    let _one_at_a_time = CLAIMING.lock().await;
     let query = sqlx::query_as::<_, Job>(
-        "UPDATE submissions
+        "WITH used AS (
+           SELECT user_id, sum(extract(epoch FROM
+                    CASE WHEN verdict = 'JUDGING' THEN now() ELSE judged_at END - judge_started_at)) AS seconds
+           FROM submissions
+           WHERE (verdict = 'JUDGING' AND lease_expires_at > now())
+              OR (judged_at > now() - make_interval(secs => $3) AND verdict NOT IN ('PENDING', 'JUDGING', 'SE'))
+           GROUP BY user_id
+         ), running AS (
+           SELECT r.user_id, r.check_revision IS NOT NULL AS is_check, COALESCE(used.seconds, 0) >= $7 AS heavy
+           FROM submissions r LEFT JOIN used ON used.user_id = r.user_id
+           WHERE r.verdict = 'JUDGING' AND r.lease_expires_at > now()
+         )
+         UPDATE submissions
          SET verdict = 'JUDGING', judge_started_at = now(), attempts = attempts + 1,
              next_attempt_at = NULL, lease_token = gen_random_uuid(),
              lease_expires_at = now() + make_interval(secs => $1)
          WHERE id = (
            SELECT s.id FROM submissions s
+           LEFT JOIN used ON used.user_id = s.user_id
            WHERE s.verdict = 'PENDING' AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now())
+             AND CASE
+               WHEN s.check_revision IS NOT NULL THEN true
+               WHEN COALESCE(used.seconds, 0) < $7 THEN
+                 NOT EXISTS (SELECT 1 FROM running WHERE user_id = s.user_id AND NOT is_check)
+                 OR (SELECT count(*) FROM running) + 2 <= $8
+               ELSE
+                 NOT EXISTS (SELECT 1 FROM running WHERE user_id = s.user_id AND NOT is_check)
+                 AND (SELECT count(*) FROM running WHERE heavy AND NOT is_check) < GREATEST(1, $8 - 1)
+             END
            ORDER BY
-             EXISTS (
-               SELECT 1 FROM submissions e
-               WHERE e.user_id = s.user_id AND e.verdict = 'PENDING' AND e.id < s.id
-                 AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= now())
-             ),
-             (SELECT max(t.judge_started_at) FROM submissions t WHERE t.user_id = s.user_id) NULLS FIRST,
+             s.judged_at IS NOT NULL,
+             s.created_at + make_interval(secs => LEAST($4,
+               $5 * COALESCE(used.seconds, 0)::float8
+               + $6 * (
+                 SELECT count(*) FROM submissions e
+                 WHERE e.user_id = s.user_id
+                   AND ((e.verdict = 'JUDGING' AND e.lease_expires_at > now())
+                     OR (e.verdict = 'PENDING' AND e.id < s.id AND e.judged_at IS NULL
+                         AND (e.next_attempt_at IS NULL OR e.next_attempt_at <= now())))
+               ))),
              s.id
            FOR UPDATE OF s SKIP LOCKED LIMIT 1
          ) AND now() <= to_timestamp($2)
@@ -163,6 +215,12 @@ pub async fn claim(pool: &PgPool, lease: Duration) -> Result<Option<Job>> {
     )
     .bind(lease.as_secs_f64())
     .bind(deadline(QUERY_TIMEOUT))
+    .bind(USAGE_WINDOW.as_secs_f64())
+    .bind(MAX_PENALTY.as_secs_f64())
+    .bind(USAGE_WEIGHT)
+    .bind(AHEAD_PENALTY.as_secs_f64())
+    .bind(HEAVY_USE)
+    .bind(slots as i64)
     .fetch_optional(pool);
     bounded(QUERY_TIMEOUT, "claiming a submission", query).await
 }
@@ -184,7 +242,7 @@ pub async fn renew(pool: &PgPool, job: &Job, lease: Duration) -> Result<bool> {
 
 pub async fn problem(pool: &PgPool, problem_id: i32, language: &str) -> Result<Option<Problem>> {
     let query = sqlx::query_as::<_, Problem>(
-        "SELECT time_limit_ms, memory_limit_kb, mode::text AS mode, pl.starter_code, pl.driver_code,
+        "SELECT judge_revision, time_limit_ms, memory_limit_kb, mode::text AS mode, pl.starter_code, pl.driver_code,
                 EXISTS (
                   SELECT 1 FROM submissions s
                   WHERE s.problem_id = p.id AND s.check_revision = p.judge_revision
@@ -284,8 +342,7 @@ pub async fn finish(pool: &PgPool, job: &Job, outcome: &Outcome) -> Result<bool>
 }
 
 /// Gives the submission back to the queue after `delay`. `refund`: the attempt
-/// doesn't count (shutdown, sandbox outage). judge_started_at stays: it was this
-/// student's turn (see claim).
+/// doesn't count (shutdown, sandbox outage).
 pub async fn requeue(pool: &PgPool, job: &Job, delay: Duration, refund: bool) -> Result<bool> {
     let query = sqlx::query(
         "UPDATE submissions

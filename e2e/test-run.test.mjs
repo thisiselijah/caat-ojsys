@@ -432,7 +432,7 @@ describe("limits", () => {
 
   test("after a program that only waits, a rest as long as it ran", async () => {
     const p = await problem();
-    const res = await run(p, main("sleep(100);", "#include <unistd.h>\n"));
+    const res = await run(p, main("timespec t{100, 0}; syscall(SYS_nanosleep, &t, 0);", "#include <sys/syscall.h>\n#include <unistd.h>\n"));
     assert.deepEqual(res.json.samples, ["endless", "skipped"]);
     await sleep(3000); // longer than the shortest rest
     const again = await run(p, ADD);

@@ -7,10 +7,11 @@ import { databaseState } from "@/db/health";
 import { requireTeacher } from "@/lib/auth";
 import { getSession } from "@/lib/session";
 import { SHARED_MIN_ACCOUNTS, SHARED_WINDOW_MINUTES } from "@/lib/shared-networks";
-import { getMonitor, getSharedNetworks, type HealthState, type Monitor, TIMELINE_MINUTES } from "./data";
+import { getMonitor, getSharedNetworks, type HealthState, type Monitor, SUSPICIOUS_HOURS, SUSPICIOUS_PER_STUDENT, TIMELINE_MINUTES } from "./data";
 import { MonitorRefresh } from "./monitor-refresh";
 import { UsageChart } from "./usage-chart";
 import { VerdictGrid } from "./verdict-grid";
+import { VerdictBadge } from "@/app/(app)/verdict-badge";
 import { formatRef } from "@/lib/submission-ref";
 
 export const metadata: Metadata = { title: "系統監控 | CAAT OJ" };
@@ -50,7 +51,7 @@ async function MonitorView() {
     if (isDatabaseUnavailable(err) && (await getSession())) return <DatabaseDown busy={(await databaseState()) !== "down"} />;
     throw err;
   }
-  const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams } = monitor;
+  const { worker, sandbox, health, overall, queue, day, verdicts, active, errors, hasMore, perMinute, exams, suspicious } = monitor;
 
   return (
     <div className="flex flex-col gap-6">
@@ -68,14 +69,17 @@ async function MonitorView() {
         {overall.text}
       </p>
 
-      {exams.length > 0 && (
+      {exams.length > 0 ? (
         <Section title="考試" note="進行中，以及 1 小時內開始的">
           <div className="grid gap-3 md:grid-cols-2">
             {exams.map((e) => (
               <ExamCard key={e.id} exam={e} />
             ))}
+            <SuspiciousCard {...suspicious} />
           </div>
         </Section>
+      ) : (
+        suspicious.total > 0 && <SuspiciousCard {...suspicious} />
       )}
 
       <div className="grid gap-3 sm:grid-cols-3">
@@ -363,6 +367,46 @@ function ExamCard({ exam: e }: { exam: Monitor["exams"][number] }) {
     </div>
   );
 }
+
+/** As tall as the exam's card beside it, whatever it holds: the list scrolls inside. */
+function SuspiciousCard({ students, total, more }: Monitor["suspicious"]) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="font-medium" title="自動檢查：程式碼裡有解題用不到的呼叫（等待、開新程式、連網路、干擾其他程式、讀系統檔案）。不影響結果與成績，也不代表有惡意，請點進去看程式碼">
+          可疑的提交
+          {total > 0 && <span className="ml-2 text-sm text-warning tabular-nums">{`${total} 人${more ? "以上" : ""}`}</span>}
+        </p>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          {more || total > students.length ? `只列最新的 ${students.length} 人` : `最近 ${SUSPICIOUS_HOURS} 小時`}
+        </span>
+      </div>
+      {total === 0 ? (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">沒有。</p>
+      ) : (
+        <ul className="min-h-24 flex-1 basis-0 overflow-y-auto text-xs">
+          {students.map((s) => (
+            <li key={s.userId}>
+              <Link href={`/submissions/${s.ref}`} className="group flex items-center gap-3 py-1">
+                <span className="text-sm tabular-nums underline-offset-4 group-hover:underline">{s.account}</span>
+                <span className="min-w-0 flex-1 truncate" title={`${s.assignmentTitle ?? "練習"} · ${s.problemTitle}`}>
+                  <span className="text-warning">使用 {s.calls.join("、")}</span>
+                  <span className="ml-2 text-zinc-500 dark:text-zinc-400">{s.problemTitle}</span>
+                </span>
+                {s.count > 1 && <span className="shrink-0 text-zinc-500 tabular-nums dark:text-zinc-400">{`${s.count} 筆${s.count >= SUSPICIOUS_PER_STUDENT ? "以上" : ""}`}</span>}
+                <VerdictBadge verdict={s.verdict} />
+                <span className="w-16 shrink-0 text-right text-zinc-500 tabular-nums dark:text-zinc-400">{ago(s.ago)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const ago = (s: number) =>
+  s < 60 ? `${Math.max(0, Math.round(s))} 秒前` : s < 3600 ? `${Math.floor(s / 60)} 分前` : `${Math.floor(s / 3600)} 小時前`;
 
 function StatCards({ wide = true, children }: { wide?: boolean; children: ReactNode }) {
   // Four cards, 2×2 on a phone and in a row otherwise; not wide: 2×2 again on a wide screen.

@@ -96,6 +96,9 @@ pub struct RunResult {
     /// CPU time, nanoseconds.
     #[serde(default)]
     pub time: u64,
+    /// Wall-clock time, nanoseconds.
+    #[serde(default)]
+    pub run_time: u64,
     /// Bytes.
     #[serde(default)]
     pub memory: u64,

@@ -4,3 +4,4 @@
 !Cargo.lock
 !src
 !src/**
+!go-judge-seccomp.yaml

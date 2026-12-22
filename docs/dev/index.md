@@ -6,7 +6,7 @@
 
 - Git 與 Docker（Mac 用 Docker Desktop 或 OrbStack；Windows 用 Docker Desktop 加 WSL 2，repo 放在 WSL 的 Ubuntu 裡、指令也在那裡執行）。
 - Node.js 22.18 以上（`web/package.json` 的 `engines`；開發與測試用 26）。
-- 選用：`cargo`（[e2e 測試](./testing)）；Java 11 以上與 z3（[形式化驗證](./testing#z3-檢查)）。
+- 選用：`cargo`（[e2e 測試](./testing)）；Java 11 以上與 z3（[形式化驗證](./testing#形式化驗證)）。
 
 ```bash
 # 1. 取得原始碼：repo 是私人的，用有權限的 GitHub 帳號（例如先 gh auth login）
@@ -93,7 +93,7 @@ NEXT_PUBLIC_SITE_NAME=CAAT OJ   # 只有 NEXT_PUBLIC_ 開頭的變數會送到�
 | 寄件者 | `MAIL_FROM` |
 | go-judge 網址 | `GO_JUDGE_URL` |
 
-程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。它每次都查 DB、刻意不快取（見 [Next.js 快速複習的「快取」](./nextjs#cache)）。
+程式中一律用 `getSettings()`（`@/lib/settings`）讀取，不要直接讀 `process.env`。它每次都查 DB、刻意不快取（見[快取](./nextjs#cache)）。
 `DATABASE_URL`、`SESSION_SECRET` 刻意不開放在網頁修改：前者是讀設定本身的前提，後者外流就能偽造任何人的登入。
 
 ## 匯入其他資料庫

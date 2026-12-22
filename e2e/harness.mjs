@@ -229,7 +229,7 @@ export function buildWorker() {
   execFileSync("cargo", ["build", "--locked"], { cwd: path.join(ROOT, "worker"), stdio: "inherit" });
 }
 
-export function startWorker({ databaseUrl, goJudgeUrl, concurrency = 2, cwd }) {
+export function startWorker({ databaseUrl, goJudgeUrl, concurrency = 2, cwd, env = {} }) {
   // cwd outside the repo, so worker/.env (the development database) is not loaded.
   const child = spawn(path.join(ROOT, "worker/target/debug/caat-worker"), [], {
     cwd,
@@ -240,6 +240,7 @@ export function startWorker({ databaseUrl, goJudgeUrl, concurrency = 2, cwd }) {
       WORKER_CONCURRENCY: String(concurrency),
       RUST_LOG: "info",
       NO_COLOR: "1",
+      ...env,
     },
   });
   const worker = { child, log: "" };

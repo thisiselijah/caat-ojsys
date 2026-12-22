@@ -22,6 +22,6 @@ features:
     details: 主機需求、第一次安裝、Nginx、備份與還原、更新、給學生使用前的檢查。
     link: /deploy/
   - title: 開發
-    details: 開發環境、評測 worker、測試與 Z3 驗證，以及 Next.js 與 Drizzle 的快速複習。
+    details: 開發環境、評測 worker、測試與形式化驗證，以及網站與資料庫的寫法。
     link: /dev/
 ---

@@ -920,6 +920,55 @@ describe("monitor", () => {
     await db.rows("delete from submissions where id = $1", [sent]);
   });
 
+  test("suspicious submissions: one row a student, students only, never the code", async () => {
+    const f = await fixture();
+    const show = async (who = teacher) => (await page(who.cookie, "/dashboard/monitor")).replaceAll("<!-- -->", "");
+    const send = async (code, set = "") => {
+      const sent = await submission(f);
+      await db.rows(`update submissions set code = $2, judged_at = now(), created_at = now() ${set} where id = $1`, [sent, code]);
+      return db.one("select s.id, s.ref, s.user_id, u.account from submissions s join users u on u.id = s.user_id where s.id = $1", [sent]);
+    };
+    const NAP = "#include <unistd.h>\n// CODE_NOT_SENT\nint main(){sleep(5);}";
+    const made = [];
+    // Exams that other tests left on: the section would be there for them.
+    await db.rows("update assignments set starts_at = now() - interval '3 days', ends_at = now() - interval '2 days' where kind = 'exam' and ends_at > now()");
+    try {
+      made.push(await send("int main(){} // sleep(1)"), await send(NAP, "- interval '4 hours'"));
+      assert.doesNotMatch(await show(), /可疑的提交/, "a comment, or long ago: nothing to list, no exam");
+      made.push(await send(NAP), await send(NAP.replace("sleep", "usleep")));
+      const last = made.at(-1);
+      let html = await show();
+      assert.equal(html.match(/使用 \w*sleep</g)?.length, 1, "one row");
+      assert.match(html, /使用 usleep</, "the latest");
+      assert.match(html, />1 人</);
+      assert.match(html, />2 筆</);
+      assert.ok(html.includes(last.account) && html.includes(`/submissions/${last.ref}`));
+      assert.ok(!html.includes("CODE_NOT_SENT"));
+      assert.doesNotMatch(await show(ta), /可疑的提交/, "teachers only");
+
+      await db.rows(
+        `with u as (insert into users (account, password, identity) select 'MANY' || i, 'x', 'student' from generate_series(1, 104) i returning id)
+         insert into submissions (user_id, problem_id, language, code, practice, verdict, score, judged_at) select id, $1, 'cpp', $2, true, 'TLE', 0, now() from u`,
+        [f.problem, NAP],
+      );
+      html = await show();
+      assert.match(html, />105 人</, "all are counted");
+      assert.match(html, /只列最新的 100 人/);
+      assert.equal(html.match(/使用 \w*sleep</g).length, 100);
+      await db.rows("delete from submissions where user_id in (select id from users where account like 'MANY%')");
+      await db.rows("delete from users where account like 'MANY%'");
+
+      await db.rows("update users set identity = 'teacher' where id = $1", [last.user_id]);
+      assert.doesNotMatch(await show(), /可疑的提交/, "a teacher trying something");
+      await db.rows("update assignments set kind = 'exam' where id = $1", [f.assignment]);
+      html = await show();
+      assert.match(html, /可疑的提交[\s\S]*?沒有。/, "during an exam it says there are none");
+    } finally {
+      for (const s of made) await db.rows("update users set identity = 'student' where id = $1", [s.user_id]);
+      await db.rows("delete from submissions where id = any($1)", [made.map((s) => s.id)]);
+    }
+  });
+
   test("the last hour, minute by minute: submissions counted, checks left out", async () => {
     await db.rows("delete from submissions");
     const f = await fixture();

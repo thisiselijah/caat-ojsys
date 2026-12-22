@@ -25,8 +25,10 @@
 //!   WORKER_CONCURRENCY   submissions judged in parallel, default 2
 //!   RUST_LOG             log filter, default "info"
 
+mod cases;
 mod db;
 mod gojudge;
+mod host;
 mod judge;
 
 use std::sync::Arc;
@@ -62,6 +64,9 @@ struct Worker {
     gj: GoJudge,
     go_judge_url: String,
     wake: Notify,
+    cases: cases::Cache,
+    /// How many submissions are judged at once.
+    slots: usize,
 }
 
 /// How judging one claimed submission ended, before anything is written back.
@@ -115,6 +120,8 @@ async fn main() -> Result<()> {
         gj: GoJudge::new()?,
         go_judge_url,
         wake: Notify::new(),
+        cases: cases::Cache::default(),
+        slots: concurrency,
     });
 
     let mut background = JoinSet::new();
@@ -127,6 +134,9 @@ async fn main() -> Result<()> {
         loops.spawn(run_loop(worker.clone(), stop_rx.clone(), slot));
     }
     info!(concurrency, go_judge = %worker.go_judge_url, "judge worker started");
+    if host::queued().is_none() {
+        warn!("can't tell how busy this host is: a program short of CPU looks as if it waits");
+    }
 
     tokio::select! {
         () = terminated(&mut sigterm, &mut sigint) => {}
@@ -220,7 +230,7 @@ async fn run_loop(worker: Arc<Worker>, mut stop: watch::Receiver<bool>, slot: us
         };
         // The claim itself is never cancelled: that would strand a claimed job.
         let claimed = match ready {
-            Ok(true) => db::claim(&worker.pool, LEASE).await,
+            Ok(true) => db::claim(&worker.pool, LEASE, worker.slots).await,
             Ok(false) => Ok(None),
             Err(e) => Err(e),
         };
@@ -400,7 +410,20 @@ async fn process(worker: &Worker, job: &db::Job) -> Ended {
         let Some(problem) = db::problem(&worker.pool, job.problem_id, &job.language).await? else {
             return Ok(None);
         };
-        let cases = db::testcases(&worker.pool, job.problem_id, job.is_check).await?;
+        // Checks also run cases without an answer: not the same list, and rare.
+        let revision = problem.judge_revision;
+        let kept = (!job.is_check).then(|| worker.cases.get(job.problem_id, revision));
+        let cases = match kept.flatten() {
+            Some(cases) => cases,
+            None => {
+                let read = db::testcases(&worker.pool, job.problem_id, job.is_check).await?;
+                let read = Arc::new(read);
+                if !job.is_check {
+                    worker.cases.put(job.problem_id, revision, &read);
+                }
+                read
+            }
+        };
         base = db::go_judge_url(&worker.pool, &worker.go_judge_url).await?;
         Ok(Some(
             judge::judge(&worker.gj, &base, job, &problem, &cases).await?,

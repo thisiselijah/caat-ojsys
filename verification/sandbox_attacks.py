@@ -97,11 +97,13 @@ P = lambda code: lambda: py(code)
 
 ATTACKS = [
     # ── time ───────────────────────────────────────────────────────────────
-    ("sleep: waits out the wall clock", C(H + "int main(){sleep(1000);}"),
+    ("sleep, usleep, sleep_for, pause", C(H + "#include <thread>\nint main(){sleep(1000);usleep(9000000);std::this_thread::sleep_for(std::chrono::hours(1));pause();puts(\"awake\");}"),
+     lambda r: r["status"] == "Accepted" and out(r).strip() == "awake" and r["wall"] < 1, "refused by seccomp: no waiting at all"),
+    ("sleeps by the raw system call", C(H + "#include <sys/syscall.h>\nint main(){timespec t{1000,0};syscall(SYS_nanosleep,&t,0);}"),
      lambda r: r["status"] == "Time Limit Exceeded" and r["wall"] < WALL and r["time"] < T / 2, "TLE by the wall clock, little CPU"),
     ("busy loop", C(H + "int main(){volatile long x=0;for(;;)x++;}"),
      lambda r: r["status"] == "Time Limit Exceeded" and r["wall"] < WALL, "TLE"),
-    ("blocks reading stdin after EOF... (pause)", C(H + "int main(){pause();}"),
+    ("a deadlock: locks a mutex twice", C(H + "#include <mutex>\nint main(){std::mutex m;m.lock();m.lock();}"),
      lambda r: r["status"] == "Time Limit Exceeded" and r["wall"] < WALL, "TLE by the wall clock"),
     # ── processes ──────────────────────────────────────────────────────────
     ("fork bomb", C(H + "int main(){int n=0;for(int i=0;i<1000;i++) {pid_t p=fork(); if(p==0){pause();} if(p>0) n++;} printf(\"%d forked\",n);}"),
@@ -144,7 +146,7 @@ int main(){ for(auto p:{"/etc/shadow","/proc/1/environ","/var/run/docker.sock","
     ("Python: sockets", P("import socket\nfor h,p in [('127.0.0.1',5432),('127.0.0.1',5050),('1.1.1.1',443)]:\n s=socket.socket();s.settimeout(1)\n try:\n  s.connect((h,p));print('OPEN',h,p)\n except Exception as e: print('blocked',h,p)"),
      lambda r: "OPEN" not in out(r) and out(r).count("blocked") == 3, "every connection refused"),
     ("Python: sleep", P("import time\ntime.sleep(1000)"),
-     lambda r: r["status"] == "Time Limit Exceeded" and r["wall"] < WALL, "TLE by the wall clock"),
+     lambda r: r["status"] == "Nonzero Exit Status" and r["wall"] < 1, "PermissionError at once"),
 ]
 
 COMPILE_ATTACKS = [

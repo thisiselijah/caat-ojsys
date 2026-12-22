@@ -1,9 +1,13 @@
 // The judge worker against real PostgreSQL and real go-judge, including failures.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { buildWorker, sleep, startDatabase, startDbProxy, startProxy, startWorker, tempDir, until } from "./harness.mjs";
 
 const B = "#include <bits/stdc++.h>\n";
+// Waits in a way the sandbox's rules can't refuse (worker/go-judge-seccomp.yaml).
+const NAP = "#include <sys/syscall.h>\n#include <unistd.h>\nvoid nap(long ms){timespec t{ms/1000,ms%1000*1000000};syscall(SYS_nanosleep,&t,nullptr);}\n";
 const ADD = `${B}int main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}\n`;
 const internalError = { status: 200, json: [{ status: "Internal Error", error: "injected" }] };
 const only = (kind, fault) => (r) => (r.kind === kind ? fault : undefined);
@@ -40,8 +44,8 @@ afterEach(async () => {
   await Promise.all(running.map((w) => w.stop()));
 });
 
-async function worker(concurrency = 2, { databaseUrl = db.url } = {}) {
-  const w = startWorker({ databaseUrl, goJudgeUrl: proxy.url, concurrency, cwd: tmp.dir });
+async function worker(concurrency = 2, { databaseUrl = db.url, env } = {}) {
+  const w = startWorker({ databaseUrl, env, goJudgeUrl: proxy.url, concurrency, cwd: tmp.dir });
   workers.push(w);
   await w.ready();
   return w;
@@ -69,6 +73,25 @@ const judged = (id, timeoutMs = 60_000) =>
 const judging = (id, kind = "case") => until(`${kind} running`, async () => proxy.count(kind) > 0 && (await get(id)).verdict === "JUDGING");
 
 describe("verdicts", () => {
+  test("test cases kept in memory: a change is seen by the next submission", async () => {
+    const w = await worker(1);
+    try {
+      const p = await problem([["1 2", "3"], ["2 2", "4"]]);
+      const judged = async () => {
+        const id = await submit(ADD, p);
+        return until("a verdict", () => db.one("select verdict, score from submissions where id = $1 and judged_at is not null", [id]));
+      };
+      assert.deepEqual(await judged(), { verdict: "AC", score: 100 });
+      assert.deepEqual(await judged(), { verdict: "AC", score: 100 }, "from memory");
+      await db.rows("update testcases set output = '5' where problem_id = $1 and position = 2", [p]);
+      assert.deepEqual(await judged(), { verdict: "WA", score: 50 }, "an answer changed");
+      await db.rows("delete from testcases where problem_id = $1 and position = 2", [p]);
+      assert.deepEqual(await judged(), { verdict: "AC", score: 100 }, "a case deleted");
+    } finally {
+      await w.stop?.();
+    }
+  });
+
   const table = [
     ["correct", ADD, "AC", 100],
     ["wrong", `${B}int main(){std::cout<<3;}`, "WA", 50],
@@ -352,13 +375,47 @@ describe("process and queue", () => {
   test("a program that waits is stopped after one case, and every case still counts", async () => {
     const p = await problem([["1 2\n", "3\n"], ["40 2\n", "42\n"], ["1 1\n", "2\n"], ["2 2\n", "4\n"]]);
     await worker(1);
-    const id = await submit(`${B}#include <unistd.h>\nint main(){int a,b;std::cin>>a>>b;if(a==40)sleep(100);std::cout<<a+b;}`, p);
+    const id = await submit(`${B}${NAP}int main(){int a,b;std::cin>>a>>b;if(a==40)nap(100000);std::cout<<a+b;}`, p);
     const s = await judged(id);
     assert.deepEqual([s.verdict, s.score], ["TLE", 25]);
     const results = await db.rows("select verdict, testcase_id from submission_results where submission_id = $1 order by position", [id]);
     assert.deepEqual(results.map((r) => r.verdict), ["AC", "TLE", "TLE", "TLE"]);
     assert.equal(new Set(results.map((r) => r.testcase_id)).size, 4);
     assert.equal(proxy.count("case"), 2, "the last two were not run");
+  });
+
+  const NAPS = `${B}${NAP}int main(){int a,b;std::cin>>a>>b;nap(2500);std::cout<<a+b;}`;
+  const six = () => problem(Array.from({ length: 6 }, (_, i) => [`${i} 1\n`, `${i + 1}\n`]));
+
+  test("waking up before the limit doesn't help: the waiting adds up", async () => {
+    const w = await worker(1);
+    const id = await submit(NAPS, await six());
+    const s = await judged(id);
+    assert.deepEqual([s.verdict, s.score], ["TLE", 33]);
+    assert.equal(proxy.count("case"), 2, "2.5 s each, with a budget of 3 s");
+    assert.match(w.log, /waits instead of computing/);
+  });
+
+  test("on a busy host the same isn't held against the program", async () => {
+    // As /proc would say it: a program waited for a CPU all the time.
+    const dir = path.join(tmp.dir, "proc");
+    fs.mkdirSync(dir, { recursive: true });
+    const write = () => {
+      const file = path.join(dir, "schedstat");
+      fs.writeFileSync(`${file}.new`, `version 15\ncpu0 0 0 0 0 0 0 1 ${Math.round(performance.now() * 1e6)} 1\n`);
+      fs.renameSync(`${file}.new`, file);
+    };
+    fs.writeFileSync(path.join(dir, "stat"), "cpu  1 1 1 1 1 1 1 0 0 0\n");
+    write();
+    const timer = setInterval(write, 5);
+    try {
+      await worker(1, { env: { HOST_PROC: dir } });
+      const s = await judged(await submit(NAPS, await six()), 60_000);
+      assert.deepEqual([s.verdict, s.score], ["AC", 100]);
+      assert.equal(proxy.count("case"), 6);
+    } finally {
+      clearInterval(timer);
+    }
   });
 
   test("out of CPU time in one case: the others are still run", async () => {
@@ -369,7 +426,7 @@ describe("process and queue", () => {
   });
 
   for (const concurrency of [1, 2]) {
-    test(`students take turns, one pile doesn't hold up the others (${concurrency} at a time)`, async () => {
+    test(`one student's pile doesn't hold up the others (${concurrency} at a time)`, async () => {
       const other = (await db.one("insert into users (account, password, identity) values ($1, 'x', 'student') returning id", [`turn${concurrency}`])).id;
       const pile = [];
       for (let i = 0; i < 4; i++) pile.push(await submit(`// pile ${i}\n${ADD}`));
@@ -382,6 +439,125 @@ describe("process and queue", () => {
       assert.deepEqual(order.filter((id) => id !== one), pile, "a student's own, in order");
     });
   }
+
+  describe("the order of the queue", () => {
+    // Everything is queued before the worker starts; one at a time, so judge_started_at is the order.
+    let n = 0;
+    const student = async () => (await db.one("insert into users (account, password, identity) values ($1, 'x', 'student') returning id", [`order${n++}`])).id;
+    /** A submission of `user`, sent `ago` seconds ago. */
+    const sent = async (user, ago, more = "") => {
+      const id = await submit(`// ${n++}\n${ADD}`);
+      await db.rows(`update submissions set user_id = $1, created_at = now() - make_interval(secs => $2) ${more} where id = $3`, [user, ago, id]);
+      return id;
+    };
+    /** `user` had `seconds` of judging that ended `ago` seconds ago. */
+    const used = (user, seconds, ago = 60, verdict = "TLE") =>
+      sent(user, 7200, `, verdict = '${verdict}', judged_at = now() - interval '${ago} seconds', judge_started_at = now() - interval '${ago + seconds} seconds'`);
+    const order = async (ids) => {
+      await worker(1);
+      for (const id of ids) await judged(id);
+      return (await db.rows("select id from submissions where id = any($1) order by judge_started_at", [ids])).map((r) => r.id);
+    };
+
+    test("the same use: first sent, first judged", async () => {
+      const [a, b, c] = [await sent(await student(), 10), await sent(await student(), 30), await sent(await student(), 20)];
+      assert.deepEqual(await order([a, b, c]), [b, c, a]);
+    });
+
+    test("who used more judging time goes later, by its weight", async () => {
+      const [heavy, light, fresh] = [await student(), await student(), await student()];
+      await used(heavy, 40); // 200 s later
+      await used(light, 4); // 20 s later
+      const [h, l, f] = [await sent(heavy, 100), await sent(light, 90), await sent(fresh, 80)];
+      assert.deepEqual(await order([h, l, f]), [f, l, h]);
+    });
+
+    test("no starvation: after the longest penalty the heaviest user goes first", async () => {
+      const heavy = await student();
+      await used(heavy, 1500);
+      const [h, before, after] = [await sent(heavy, 700), await sent(await student(), 110), await sent(await student(), 90)];
+      assert.deepEqual(await order([h, before, after]), [before, h, after]);
+    });
+
+    test("use long ago, and system errors, don't count", async () => {
+      const [old, unlucky] = [await student(), await student()];
+      await used(old, 100, 1900);
+      await used(unlucky, 100, 60, "SE");
+      const [a, b, c] = [await sent(old, 40), await sent(unlucky, 30), await sent(await student(), 20)];
+      assert.deepEqual(await order([a, b, c]), [a, b, c]);
+    });
+
+    test("judged again by hand: after what is new", async () => {
+      const again = await student();
+      const old = await used(again, 1);
+      await db.rows("update submissions set verdict = 'PENDING' where id = $1", [old]);
+      const mine = await sent(again, 20);
+      const other = await sent(await student(), 10);
+      assert.deepEqual(await order([old, mine, other]), [mine, other, old]);
+    });
+  });
+
+  describe("how many of one student's are judged at once", () => {
+    const BUSY = `${B}int main(){while(clock()<0.7*CLOCKS_PER_SEC);int a,b;std::cin>>a>>b;std::cout<<a+b;}`; // 1.4 s in two cases
+    let n = 0;
+    const student = async (seconds = 0) => {
+      const { id } = await db.one("insert into users (account, password, identity) values ($1, 'x', 'student') returning id", [`atonce${n++}`]);
+      if (seconds) {
+        const past = await submit(`// ${n++}\n${ADD}`);
+        await db.rows("update submissions set user_id = $1, verdict = 'TLE', judged_at = now() - interval '60 s', judge_started_at = now() - make_interval(secs => 60 + $2) where id = $3", [id, seconds, past]);
+      }
+      return id;
+    };
+    /** `count` submissions of each user, all there at the same moment. */
+    const send = async (users, count, more = "null") =>
+      (await db.rows(`insert into submissions (user_id, problem_id, language, code, check_revision)
+                      select u, $2, 'cpp', $3, ${more}::int from unnest($1::int[]) u, generate_series(1, $4) returning id`, [users, problemId, BUSY, count])).map((r) => r.id);
+    /** The most of `ids` that were being judged at the same moment. */
+    const atOnce = async (ids) => {
+      for (const id of ids) await judged(id);
+      return (await db.one(`select max(c)::int as most from (
+        select (select count(*) from submissions o where o.id = any($1) and o.judge_started_at <= s.judge_started_at and o.judged_at > s.judge_started_at) c
+        from submissions s where s.id = any($1)) t`, [ids])).most;
+    };
+
+    test("a second slot only if one is left for the others", async () => {
+      const ids = await send([await student()], 5);
+      await worker(3);
+      assert.equal(await atOnce(ids), 2);
+    });
+
+    test("a heavy user has one", async () => {
+      const ids = await send([await student(130)], 3);
+      await worker(3);
+      assert.equal(await atOnce(ids), 1);
+    });
+
+    test("heavy users together leave a slot, and all get their turn", async () => {
+      const heavy = [];
+      for (let i = 0; i < 4; i++) heavy.push(await student(130));
+      const ids = await send(heavy, 2);
+      await worker(3);
+      await until("the heavy have theirs", async () => (await db.one("select count(*)::int as c from submissions where verdict = 'JUDGING'")).c === 2);
+      await sleep(500);
+      const [one] = await send([await student()], 1);
+      await judged(one);
+      const { waited } = await db.one("select extract(epoch from judge_started_at - created_at)::float8 as waited from submissions where id = $1", [one]);
+      assert.ok(waited < 0.5, `waited ${waited} s`);
+      assert.equal(await atOnce(ids), 2);
+    });
+
+    test("one slot: heavy users are judged too", async () => {
+      const ids = await send([await student(130), await student(130)], 1);
+      await worker(1);
+      assert.equal(await atOnce(ids), 1);
+    });
+
+    test("the staff's checks are not limited", async () => {
+      const ids = await send([await student(130)], 3, "1");
+      await worker(3);
+      assert.equal(await atOnce(ids), 3);
+    });
+  });
 
   test("NOTIFY wakes an idle worker", async () => {
     await worker();

@@ -23,9 +23,10 @@ const toolchains: Record<LanguageId, { source: string; program: string; build: s
 };
 const SEC = 1e9;
 const MB = 1 << 20;
-/** Function problems: force-included, so that neither side needs headers. */
+/** Function problems: force-included, so that neither side needs headers. C++ also gets
+ * bits/stdc++.h, by an -include of its own: see CPP_HEADER in the worker. */
 const PRELUDES = {
-  cpp: "#include <bits/stdc++.h>\nusing namespace std;\n",
+  cpp: "using namespace std;\n",
   c: ["stdio", "stdlib", "string", "math", "stdbool", "stdint", "limits", "ctype"].map((h) => `#include <${h}.h>\n`).join(""),
 };
 
@@ -122,7 +123,9 @@ const buildLimits = {
  */
 function compiler(language: "c" | "cpp", solution: string, { withDriver, output }: { withDriver: boolean; output: boolean }): Cmd {
   const l = linked[language];
-  const args: string[] = [...l.cc, ...(withDriver ? DRIVER_GCC_FLAGS : GCC_FLAGS), "-include", "prelude.h"];
+  const args: string[] = [...l.cc, ...(withDriver ? DRIVER_GCC_FLAGS : GCC_FLAGS)];
+  if (language === "cpp") args.push("-include", "bits/stdc++.h");
+  args.push("-include", "prelude.h");
   if (output) args.push("-o", "main");
   else args.push("-fsyntax-only");
   args.push(...(withDriver ? ["-x", l.x, "-"] : [l.solution]));

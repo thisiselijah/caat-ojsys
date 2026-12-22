@@ -18,9 +18,11 @@
 use std::collections::HashMap;
 
 use anyhow::{Result, bail};
+use tracing::info;
 
 use crate::db::{CaseResult, Job, Outcome, Problem, Testcase};
 use crate::gojudge::{Cmd, CopyIn, GoJudge, RunResult, StdFile};
+use crate::host;
 
 const ENV: &str = "PATH=/usr/local/bin:/usr/bin:/bin";
 /// From the python:3.12 base image of the sandbox (go-judge.Dockerfile).
@@ -29,8 +31,11 @@ const SEC: u64 = 1_000_000_000;
 const MB: u64 = 1 << 20;
 /// Compiler output kept for CE (characters).
 const MESSAGE_MAX_CHARS: usize = 8000;
-/// Force-included in C++ function problems, so that neither side needs headers.
-const PRELUDE: &str = "#include <bits/stdc++.h>\nusing namespace std;\n";
+/// Force-included in C++ function problems, so that neither side needs headers. The
+/// header by its own -include: GCC takes the precompiled one (go-judge.Dockerfile) only
+/// when nothing comes before it and no other header includes it.
+const CPP_HEADER: &str = "bits/stdc++.h";
+const PRELUDE: &str = "using namespace std;\n";
 /// The same for C.
 const C_PRELUDE: &str = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n\
 #include <stdbool.h>\n#include <stdint.h>\n#include <limits.h>\n#include <ctype.h>\n";
@@ -40,6 +45,9 @@ const ANSWER_MAX: usize = 3 << 20;
 const CHECK_OUTPUT_MAX: usize = 32 << 20;
 /// Of a wrong output or of stderr, for a check (characters).
 const PREVIEW_MAX_CHARS: usize = 4000;
+
+/// Between a run's wall-clock and CPU time without any waiting: under 2 ms, measured.
+const IDLE_GRACE: u64 = 50_000_000;
 
 const MISMATCH: &str =
     "無法和本題的 Judge 程式一起編譯：請保持起始碼裡的函式簽名不變，而且不要自己寫 main()";
@@ -145,7 +153,7 @@ pub async fn judge(
 
     // ── Run each test case ────────────────────────────────────────────────
     Ok(aggregate(
-        run_cases(gj, base, lang, &exe.files, problem, cases, job.is_check).await?,
+        run_cases(gj, base, lang, &exe.files, problem, cases, job).await?,
     ))
 }
 
@@ -425,6 +433,9 @@ fn c_with_driver<'a>(
     } else {
         &GCC_FLAGS[..]
     });
+    if lang == Lang::Cpp {
+        args.extend(["-include", CPP_HEADER]);
+    }
     args.extend(["-include", "prelude.h"]);
     if output {
         args.extend(["-o", "main"]);
@@ -573,12 +584,14 @@ async fn run_cases(
     exe: &[(String, String)],
     problem: &Problem,
     cases: &[Testcase],
-    is_check: bool,
+    job: &Job,
 ) -> Result<Vec<CaseResult>> {
+    let is_check = job.is_check;
     let cpu = problem.time_limit_ms as u64 * 1_000_000;
     let memory = problem.memory_limit_kb as u64 * 1024;
     let mut results = Vec::with_capacity(cases.len());
     let mut room = CHECK_OUTPUT_MAX;
+    let mut idled = 0;
 
     for case in cases {
         // Generous enough for correct output, small enough to stop runaway printing.
@@ -587,6 +600,7 @@ async fn run_cases(
             Some(expected) => (expected.len() as u64 * 2 + MB).min(64 * MB),
             None => ANSWER_MAX as u64,
         };
+        let queued = host::queued();
         let r = gj
             .run(
                 base,
@@ -635,6 +649,11 @@ async fn run_cases(
             )
             .await?;
 
+        let queued = match (queued, host::queued()) {
+            (Some(before), Some(after)) => after.saturating_sub(before),
+            _ => 0,
+        };
+
         let verdict = case_verdict(&r, case.output.as_deref())?;
         let (actual_output, stderr) = if is_check {
             for_staff(&r, verdict, case.output.is_some(), &mut room)
@@ -649,11 +668,18 @@ async fn run_cases(
             actual_output,
             stderr,
         });
-        // A program that waits (sleep, a deadlock) would hold this slot for the wall-clock
-        // limit in every case, over three times what the slowest honest one needs. Its
-        // input is all there, so it waits for nothing: the cases left count as TLE too
-        // (stored, as the site counts the rows). Not in checks: the staff want every case.
-        if !is_check && waited(&r, cpu) {
+        // A program that waits would hold this slot for up to the wall-clock limit in every
+        // case, over three times what the slowest honest one needs. Its input is all there,
+        // so it waits for nothing: past the budget the cases left count as TLE too (stored,
+        // as the site counts the rows). Not in checks: the staff want every case.
+        idled += idle(&r, queued);
+        if !is_check && idled >= idle_budget(cpu) {
+            info!(
+                submission = job.id,
+                idle_ms = idled / 1_000_000,
+                ran = results.len(),
+                "waits instead of computing, stopped"
+            );
             results.extend(cases[results.len()..].iter().map(|case| CaseResult {
                 testcase_id: case.id,
                 verdict: Some("TLE"),
@@ -668,11 +694,19 @@ async fn run_cases(
     Ok(results)
 }
 
-/// Killed by the wall clock with CPU time to spare: it was waiting, not computing. (Or
-/// starved of CPU, under a third of one: go-judge's -parallelism keeps a CPU for each
-/// program, see go-judge.Dockerfile and verification/JudgeAdversary.tla.)
-fn waited(r: &RunResult, cpu_limit: u64) -> bool {
-    r.status == "Time Limit Exceeded" && r.time < cpu_limit
+/// Time a run spent waiting of its own accord (sleep, a deadlock): neither computing, nor
+/// ready to but `queued` for a CPU on a busy host (host.rs), beyond what any run has.
+fn idle(r: &RunResult, queued: u64) -> u64 {
+    r.run_time
+        .saturating_sub(r.time)
+        .saturating_sub(queued)
+        .saturating_sub(IDLE_GRACE)
+}
+
+/// How long a submission may wait in all its cases together: what a program killed by
+/// the wall clock (clock_limit) in one case has at least waited.
+fn idle_budget(cpu_limit: u64) -> u64 {
+    cpu_limit * 2 + SEC
 }
 
 /// What a check keeps of one case: (output, stderr).
@@ -791,14 +825,20 @@ mod tests {
 
     #[test]
     fn waiting_is_not_computing() {
-        let r = |status: &str, time| RunResult {
-            status: status.into(),
+        let r = |time, run_time| RunResult {
             time,
+            run_time,
             ..Default::default()
         };
-        assert!(waited(&r("Time Limit Exceeded", SEC / 100), SEC));
-        assert!(!waited(&r("Time Limit Exceeded", SEC + 1), SEC));
-        assert!(!waited(&r("Accepted", SEC / 100), SEC));
+        let ms = SEC / 1000;
+        assert_eq!(idle(&r(SEC, SEC + 2 * ms), 0), 0, "computing");
+        assert_eq!(idle(&r(SEC, 4 * SEC), 3 * SEC), 0, "short of CPU");
+        assert_eq!(idle(&r(SEC, 2 * SEC), 9 * SEC), 0);
+        assert_eq!(idle(&r(0, 3900 * ms), 0), 3850 * ms, "asleep");
+        // Killed by the wall clock without having computed: one case is enough.
+        for limit in [100 * ms, SEC, 10 * SEC] {
+            assert!(idle(&r(ms, 3 * limit + SEC), 0) >= idle_budget(limit));
+        }
     }
 
     fn case(verdict: &'static str, time_ms: i32) -> CaseResult {

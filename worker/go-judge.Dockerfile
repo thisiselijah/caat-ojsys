@@ -12,7 +12,14 @@ FROM python:3.12-slim-trixie
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc g++ libc6-dev \
     && rm -rf /var/lib/apt/lists/*
+# bits/stdc++.h precompiled (about 130 MB): reading it is most of a small program's
+# compile time. GCC takes the .gch next to the header by itself, and only when that gives
+# the same program: with the flags of worker/src/judge.rs (keep them the same here), as
+# the first include, without a #pragma or a macro before it that would change it.
+RUN header=$(echo '#include <bits/stdc++.h>' | g++ -x c++ -M - | tr ' ' '\n' | grep '/bits/stdc++\.h$') \
+    && g++ -std=gnu++17 -O2 -DONLINE_JUDGE -x c++-header "$header" -o "$header.gch"
 COPY --from=go-judge /opt/go-judge /opt/mount.yaml /opt/
+COPY go-judge-seccomp.yaml /opt/seccomp.yaml
 WORKDIR /opt
 EXPOSE 5050
 # Listen on all interfaces inside the container; compose only publishes it on 127.0.0.1.
@@ -27,4 +34,4 @@ EXPOSE 5050
 ENTRYPOINT ["/bin/sh", "-c", "\
   cpus=$(nproc); mem=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo); \
   n=$((cpus - 1)); [ $n -le $((mem - 1)) ] || n=$((mem - 1)); [ $n -ge 1 ] || n=1; \
-  exec /opt/go-judge -http-addr=0.0.0.0:5050 -file-timeout=3h -parallelism=${JUDGE_PARALLELISM:-$n}"]
+  exec /opt/go-judge -http-addr=0.0.0.0:5050 -seccomp-conf=/opt/seccomp.yaml -file-timeout=3h -parallelism=${JUDGE_PARALLELISM:-$n}"]

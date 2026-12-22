@@ -70,9 +70,8 @@ export default defineConfig({
         {
           text: "Next.js 與資料庫",
           items: [
-            { text: "Next.js 快速複習", link: "/dev/nextjs" },
+            { text: "網站的寫法（Next.js）", link: "/dev/nextjs" },
             { text: "資料庫（PostgreSQL + Drizzle）", link: "/dev/database" },
-            { text: "速查表", link: "/dev/cheatsheet" },
           ],
         },
       ],

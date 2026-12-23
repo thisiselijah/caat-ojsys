@@ -359,12 +359,29 @@ ui_menu mode "部署方式：
   server "正式主機（有網域，長期使用）" \
   classroom "電腦教室，一次性（只用區網 IP）"
 
+# An earlier run that got past step 6 (and stopped at 7, e.g. DNS not there yet for
+# Let's Encrypt) left its data done: kept, and neither asked nor done again. Only while
+# its database is still there (destroy.sh removes it but keeps the checkout).
+data_mark="$TARGET/.git/caat-install-data" # in .git: no clean-tree check sees it
+data_done=0
+if [ "$installed" -eq 1 ] && $SUDO test -f "$data_mark" 2>/dev/null &&
+  [ -n "$($DOCKER volume ls -q --filter "label=com.docker.compose.project=$($SUDO sed -n 's/^name: *//p' "$TARGET/compose.yaml")" \
+    --filter "label=com.docker.compose.volume=pgdata" 2>/dev/null)" ]; then
+  data_done=1
+  data="$($SUDO sed -n 's/^data=//p' "$data_mark")"
+  teacher="$($SUDO sed -n 's/^teacher=//p' "$data_mark")"
+  ui_msg "上次安裝已經$(case "$data" in restore) echo "還原好資料" ;; problems) echo "建立教師帳號 ${teacher}、匯入題庫" ;; *) echo "建立教師帳號 ${teacher}" ;; esac)，這次沿用，不再問、也不再做。
+要換成別的資料，先執行 ${TARGET}/scripts/destroy.sh 再安裝。"
+else
 ui_menu data "資料：重新安裝或搬家時，用 export.sh、destroy.sh 匯出的 .dump 檔；
 只要題目（例如換學期、電腦教室考試）用 export.sh --problems-only 匯出的題庫 .sql 檔" \
   new "全新安裝，建立第一個教師帳號" \
   problems "全新安裝，匯入題庫（不含帳號、課程、提交）" \
   restore "使用之前匯出的資料"
-if [ "$data" = restore ]; then
+fi
+if [ "$data_done" -eq 1 ]; then
+  :
+elif [ "$data" = restore ]; then
   latest="$(ls -t "$HOME"/caat-oj-backups/*.dump 2>/dev/null | head -n 1 || true)"
   ask dump check_dump "匯出檔的路徑：" "$latest"
 elif [ "$data" = problems ]; then
@@ -378,13 +395,17 @@ if $SUDO test -f "$TARGET/.env" 2>/dev/null && $SUDO test -f "$TARGET/web/.env.l
   settings_kept=1
   old_url="$($SUDO sed -n 's#^APP_URL=https\{0,1\}://##p' "$TARGET/web/.env.local" | tr -d '"/' | tail -n 1)"
 fi
-if [ "$mode" = classroom ]; then
-  # On a VM with a bridged network, the LAN address isn't necessarily the one with
-  # the default route: all of them are listed.
-  # Docker's own bridges (docker0, br-…) are left out: students can't reach those.
+# This host's IPv4 addresses (ips) and the one with the default route (route_ip).
+# On a VM with a bridged network, the LAN address isn't necessarily the one with
+# the default route: all of them are listed.
+# Docker's own bridges (docker0, br-…) are left out: students can't reach those.
+host_ips() {
   ips="$(ip -4 -o addr show scope global 2>/dev/null |
     awk '$2 !~ /^(docker|br-|veth)/ { sub(/\/.*/, "", $4); printf "%s ", $4 }' || true)"
   route_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+}
+if [ "$mode" = classroom ]; then
+  host_ips
   if is_ipv4 "${old_url:-}"; then default_ip="$old_url"; else default_ip="${route_ip:-${ips%% *}}"; fi
   ask domain check_ipv4 "學生連線用的 IP（這台主機在電腦教室網路上的 IPv4）。
 這台主機的 IPv4：${ips:-（找不到）}
@@ -429,7 +450,7 @@ ask concurrency check_count "同時評測幾份（WORKER_CONCURRENCY；每份最
   "$suggested"
 fi
 
-if [ "$data" != restore ]; then
+if [ "$data" != restore ] && [ "$data_done" -eq 0 ]; then
   ask teacher check_account "第一個教師帳號：" "teacher"
   while :; do
     ui_password teacher_pass "教師「${teacher}」的密碼（至少 8 個字元）："
@@ -458,15 +479,33 @@ Let's Encrypt 需要 DNS 已經指到這台、80 port 連得進來；
   files "已經有憑證檔（例如學校提供的）" \
   skip "先跳過 Nginx"
 fi
+interim_ip="" # Let's Encrypt without DNS yet: the IP used until it works
 case "$tls" in
   letsencrypt)
-    ask le_email check_any "Let's Encrypt 用來通知憑證到期的 email（可留空）："
-    ui_yesno "申請憑證要同意 Let's Encrypt 的服務條款：
+    # A new record can take minutes to hours, and Let's Encrypt validates through it.
+    # Until then: a self-signed certificate for the domain and an IP, and Nginx answers
+    # that IP as well. The next run, once DNS works, gets the real one.
+    if ! getent ahosts "$domain" >/dev/null 2>&1; then
+      host_ips
+      ui_msg "還查不到 ${domain} 的 DNS 紀錄（剛設定的可能要幾分鐘到幾小時才生效），現在申請不到 Let's Encrypt 憑證。
+
+先用自簽憑證（同時給 ${domain} 與這台的 IP）裝好，網站暫時用 https://<IP> 連線：
+  - 瀏覽器會警告憑證不受信任，略過即可
+  - 信裡的連結（邀請、重設密碼）用網域，DNS 生效前打不開
+DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt（資料都保留，不會重新問）。"
+      ask interim_ip check_ipv4 "暫時連線用的 IP。這台主機的 IPv4：${ips:-（找不到）}
+從外面經過 NAT 連進來的話，填轉送到這台的那個對外 IP。" "${route_ip:-${ips%% *}}"
+      cert=/etc/ssl/certs/caat-oj.crt
+      key=/etc/ssl/private/caat-oj.key
+    else
+      ask le_email check_any "Let's Encrypt 用來通知憑證到期的 email（可留空）："
+      ui_yesno "申請憑證要同意 Let's Encrypt 的服務條款：
 https://letsencrypt.org/repository/
 
 同意嗎？" || cancelled
-    cert="/etc/letsencrypt/live/$domain/fullchain.pem"
-    key="/etc/letsencrypt/live/$domain/privkey.pem"
+      cert="/etc/letsencrypt/live/$domain/fullchain.pem"
+      key="/etc/letsencrypt/live/$domain/privkey.pem"
+    fi
     ;;
   files)
     ask cert check_file "憑證檔（含中繼憑證的 fullchain）的路徑："
@@ -488,7 +527,7 @@ fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 case "$tls" in
-  letsencrypt) tls_label="Let's Encrypt" ;;
+  letsencrypt) tls_label="$([ -n "$interim_ip" ] && echo "DNS 生效前先用自簽憑證（${domain} 與 ${interim_ip}），之後再執行一次換成 Let's Encrypt" || echo "Let's Encrypt")" ;;
   files) tls_label="$cert" ;;
   selfsigned) tls_label="自簽憑證（自動產生，給 ${domain}）" ;;
   *) tls_label="先跳過 Nginx" ;;
@@ -502,7 +541,7 @@ summary="確認以下設定，按「是」開始安裝（會花幾分鐘）：
   學校信箱   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || echo "${mail_domain:-（之後在系統設定填）}"; })
   SMTP       $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || { [ -n "$smtp_url" ] && echo "${smtp_host}:${smtp_port}，寄件者 ${mail_from}" || echo "（之後在系統設定填）"; }; })
   同時評測   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || echo "${concurrency} 份")
-  資料       $(case "$data" in
+  資料       $([ "$data_done" -eq 1 ] && echo "沿用上次安裝的資料庫" || case "$data" in
     new) echo "全新，教師帳號 ${teacher}" ;;
     problems) echo "全新，教師帳號 ${teacher}；匯入題庫 ${problems_file}
              （$($SUDO sed -n '5s/^-- 內容：//p' "$problems_file")）" ;;
@@ -524,6 +563,20 @@ on_exit() {
   [ "$code" -ne 0 ] && [ -n "$stage" ] || return 0
   echo >&2
   warn "安裝停在「${stage}」（上面是錯誤訊息）"
+  if [ "${db_made_here:-0}" -eq 1 ]; then
+    # Left in place, a second run would find data in it: a restore refuses that, and a
+    # new install already has its teacher. Nobody has used it yet: the install didn't finish.
+    $SUDO systemctl stop caat-oj >/dev/null 2>&1 || true
+    if compose_at down --volumes --remove-orphans >/dev/null 2>&1; then
+      echo "  這次建立的資料庫已經刪掉，再執行一次會從空的資料庫開始$([ "$data" = restore ] && echo "（匯出檔 ${dump} 還在）" || true)。" >&2
+    else
+      warn "這次建立的資料庫沒刪掉：再執行一次前先執行 cd $TARGET && $DOCKER compose down --volumes"
+    fi
+  fi
+  if [ "${stage%% *}" = 7/7 ] && [ "${tls:-}" = letsencrypt ]; then
+    echo "  資料庫與網站都保留。DNS 還沒生效、或 80 port 連不進來的話，等好了再執行一次 scripts/install.sh，" >&2
+    echo "  只會補做 HTTPS 與 Nginx（中間會再建置一次網站）。" >&2
+  fi
   echo "  修好後再執行一次 scripts/install.sh：已完成的步驟會跳過，已產生的設定與密碼會保留。" >&2
   echo "  手動完成的話，從 docs/deploy/install.md 對應的段落接著做。" >&2
 }
@@ -595,7 +648,18 @@ run $SUDO systemctl daemon-reload
 run $SUDO systemctl enable docker caat-oj
 
 compose_at() { (cd "$TARGET" && $DOCKER compose "$@"); }
-if [ "$data" = restore ]; then
+# Whether this run makes the database (step 4 or deploy.sh): if so, a failure from here
+# on removes it again (on_exit). One that was here before is never touched.
+db_made_here=0
+if [ "$dry" -eq 0 ]; then
+  project="$($SUDO sed -n 's/^name: *//p' "$TARGET/compose.yaml")"
+  [ -n "$($DOCKER volume ls -q --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.volume=pgdata")" ] || db_made_here=1
+fi
+if [ "$data_done" -eq 1 ]; then
+  info "4/7 資料庫（沿用上次安裝的）"
+  stage="4/7 資料庫（沿用上次安裝的）"
+elif [ "$data" = restore ]; then
   info "4/7 還原匯出檔"
   stage="4/7 還原匯出檔"
   run compose_at up -d --wait db
@@ -621,7 +685,9 @@ run "$TARGET/scripts/deploy.sh" --yes
 stage="6/7 教師帳號"
 [ "$data" != problems ] || stage="6/7 教師帳號與題庫"
 info "$stage"
-if [ "$data" = restore ]; then
+if [ "$data_done" -eq 1 ]; then
+  echo "    上次安裝已經完成"
+elif [ "$data" = restore ]; then
   echo "    用匯出檔裡的帳號登入"
 elif [ "$dry" -eq 1 ]; then
   run npm run user:create -- "$teacher" teacher "（密碼由這個工具輸入）"
@@ -630,7 +696,7 @@ elif printf '%s\n' "$teacher_pass" | (cd "$TARGET/web" && as_oj npm run --silent
 else
   warn "沒有建立教師帳號（已經有了？）。之後可以：cd $TARGET/web && sudo -u $OJ -H npm run user:create -- <帳號> teacher"
 fi
-if [ "$data" = problems ]; then
+if [ "$data" = problems ] && [ "$data_done" -eq 0 ]; then
   # The file refuses a database that has problems already (an earlier run imported it).
   if [ "$dry" -eq 1 ]; then
     run compose_at exec -T db psql … "< $problems_file"
@@ -642,13 +708,25 @@ if [ "$data" = problems ]; then
   fi
 fi
 
+# The data is done: from here on a failure keeps the database, and the next run skips
+# steps 4 and 6 (above, data_done) instead of finding data it may not overwrite.
+db_made_here=0
+if [ "$dry" -eq 0 ] && [ "$data_done" -eq 0 ]; then
+  printf 'data=%s\nteacher=%s\n' "$data" "${teacher:-}" | put root 600 "$data_mark"
+fi
+
 if [ "$tls" = skip ]; then
   info "7/7 略過 Nginx"
   stage="7/7 略過 Nginx"
 else
   info "7/7 HTTPS 憑證與 Nginx"
   stage="7/7 HTTPS 憑證與 Nginx"
-  if [ "$tls" = letsencrypt ]; then
+  if [ "$tls" = letsencrypt ] && [ -n "$interim_ip" ]; then
+    # Made again every time: cheap, and the IP may have changed since.
+    run $SUDO sh -c 'umask 077; openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj "/CN=$1" \
+      -addext "subjectAltName=DNS:$1,IP:$2" -keyout "$3" -out "$4" 2>/dev/null && chmod 644 "$4"' \
+      sh "$domain" "$interim_ip" "$key" "$cert"
+  elif [ "$tls" = letsencrypt ]; then
     if $SUDO test -f "$cert" 2>/dev/null; then
       echo "    ${domain} 已經有 Let's Encrypt 憑證"
     else
@@ -686,7 +764,7 @@ else
     "$TEMPLATES/nginx.conf" |
     if [ "$ipv6" -eq 1 ]; then cat; else grep -v 'listen \[::\]'; fi |
     if [ "$tls" = letsencrypt ]; then cat; else grep -v "acme-challenge\|Let's Encrypt 續期"; fi |
-    if [ "$mode" = classroom ]; then
+    if [ "$mode" = classroom ] || [ -n "$interim_ip" ]; then
       # Reached by IP: browsers send no SNI then, so the server that refuses unknown
       # names has to go and ours becomes the default. No HSTS for a self-signed
       # certificate on an address that may belong to another machine tomorrow.
@@ -713,6 +791,9 @@ fi
 # ── Done ──────────────────────────────────────────────────────────────────────
 stage=""
 [ "$dry" -eq 0 ] || { info "dry-run 完成：以上步驟都沒有執行"; exit 0; }
+# Installed: a later run starts over (and refuses to restore over this data). Not yet with
+# the interim certificate: the run that gets the real one keeps the data.
+[ -n "$interim_ip" ] || $SUDO rm -f "$data_mark"
 check="（略過 Nginx，沒有檢查）"
 if [ "$tls" != skip ]; then
   # Through Nginx on this host; -k: a certificate browsers don't trust yet (self-signed,
@@ -722,6 +803,9 @@ if [ "$tls" != skip ]; then
     check="https://${domain} 回應 ${code:-（連不上）}：檢查 Nginx 與網站（sudo nginx -t、sudo journalctl -u caat-oj）"
   elif [ "$tls" = selfsigned ]; then
     check="https://${domain} 回應正常。憑證是自簽的：學生的瀏覽器第一次連線會警告，略過即可"
+  elif [ -n "$interim_ip" ]; then
+    check="網站回應正常。DNS 生效前先用 https://${interim_ip} 連線（自簽憑證，瀏覽器會警告，略過即可）。
+DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt"
   elif curl -s -o /dev/null --resolve "$domain:443:127.0.0.1" "https://$domain/"; then
     check="https://${domain} 回應正常"
   else

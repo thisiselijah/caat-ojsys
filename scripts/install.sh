@@ -616,8 +616,11 @@ info "5/7 建置並啟動（scripts/deploy.sh）"
 stage="5/7 建置並啟動（scripts/deploy.sh）"
 run "$TARGET/scripts/deploy.sh" --yes
 
-info "6/7 教師帳號$([ "$data" = problems ] && echo 與題庫)"
-stage="6/7 教師帳號$([ "$data" = problems ] && echo 與題庫)"
+# Not stage="…$([ … ] && echo …)": an assignment fails with its last command
+# substitution, and set -e then ends the script here without a word.
+stage="6/7 教師帳號"
+[ "$data" != problems ] || stage="6/7 教師帳號與題庫"
+info "$stage"
 if [ "$data" = restore ]; then
   echo "    用匯出檔裡的帳號登入"
 elif [ "$dry" -eq 1 ]; then

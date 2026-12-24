@@ -13,11 +13,6 @@ scripts/deploy.sh
 
 完成後照[快速檢查](./install#快速檢查)看一遍。
 
-::: tip 2026-12 之前安裝的主機
-新版多了畫 TikZ 圖的容器（`tikz`）。`deploy.sh` 會提醒 `compose.prod.yaml` 裡沒有它：照[設定](./install#設定)裡的內容，在 `services` 加 `tikz: { networks: [tikz], logging: *logging }`、在 `networks` 加 `tikz:`，再執行 `sudo docker compose up -d tikz`。
-沒加也能用（它單獨在預設網路上，碰不到資料庫），只是 log 不限大小。
-:::
-
 `deploy.sh` 依序：
 
 1. 檢查設定：Node 版本、兩個設定檔的資料庫密碼一致、程式目錄沒有未 commit 的修改、連得到 Google Fonts（還沒建過畫圖的容器時，也檢查連得到 TeX Live 的下載點）。有問題就停在這裡，網站不受影響。

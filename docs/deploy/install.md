@@ -11,28 +11,12 @@ caat-ojsys/scripts/install.sh --dry-run                     # 只問問題並列
 caat-ojsys/scripts/install.sh
 ```
 
-要裝 `main` 以外的分支時，clone 加上 `-b <分支>`。
+- **部署方式**：有網域、長期使用選「正式主機」；只在電腦教室用一次選[電腦教室，一次性](#classroom)。每個問題的說明與建議值見[附錄](#install-questions)。
+- **缺少的軟體**：Docker、Node.js 等會問要不要用 apt 安裝（只支援 Ubuntu、Debian）。
+- **中途失敗**：修好後再執行一次，會從沒完成的地方繼續，設定與密碼都會保留。
+- **還拿不到憑證**（DNS 還沒生效、80 port 沒有對外開放）：會先用自簽憑證裝好，瀏覽器會警告。之後再執行一次就能換成正式憑證，資料不受影響。
 
-- 開始前會檢查[需要準備](./#需要準備)的軟體。缺 Docker、Node.js、Git、curl、OpenSSL 時會列出來，問要不要用 apt 安裝：
-  Docker 用 Docker 官方的套件庫，Node.js 用 NodeSource 的套件庫，其他用 Ubuntu 內建的。目前只支援 Ubuntu、Debian；
-  已經有別的方式裝的 Docker（例如 snap）不會去動，請自己補上 Compose。
-- 程式會從這個 clone 複製到 `/opt/caat-oj`，跑網站的 `oj` 不需要 repo 的權限。裝的是目前分支已經 commit 的版本。
-- 問完所有問題、看過摘要後才開始；中途失敗時修好再執行一次，已完成的步驟會跳過，已產生的設定與密碼會保留。
-  在第 4–6 步（資料庫、建置、教師帳號）失敗時，這次建立的資料庫會一起刪掉，下次從空的資料庫重新建立或還原；原本就有的資料庫不會動。
-  在最後一步（HTTPS 與 Nginx）失敗時，資料庫與網站都保留，再執行一次不會再問資料、也不會重做，只補做 HTTPS 與 Nginx。
-  用 Let's Encrypt 但還查不到網域的 DNS 時，會先用自簽憑證（同時給網域與這台的 IP）裝好，網站暫時用 `https://<IP>` 連線（瀏覽器會警告，信裡的連結要等 DNS 生效）；
-  DNS 生效後再執行一次，換成 Let's Encrypt，資料不會重新問、也不會重做。
-- DNS 已經生效、但還拿不到憑證時（例如 80 port 沒有對外開放），HTTPS 憑證選「還沒有憑證」：用自簽憑證，只能用網域連線，直接打 IP 會斷線。
-  選 Let's Encrypt 但申請失敗時也會先裝成這樣，並說明失敗的原因（公開的 DNS 查不到網域、或原本用的是自己的憑證檔時除外，那時設定不變）。
-- 裝好之後也可以再執行一次，用來換憑證、或補上當初跳過的 Nginx：資料庫沿用現有的；版本沒變、網站也有回應時不會重新建置，網站不會停。
-  要換成別的資料，先執行 `destroy.sh`。
-- `/opt/caat-oj` 的版本比這個 clone 舊時，會問要不要更新。
-- 可以選擇還原之前匯出的資料（重新安裝、搬家），這時不會建立新的教師帳號；或全新安裝並匯入題庫（`export.sh --problems-only`，[只匯出題庫](./operations#只匯出題庫)）。
-- 一開始先選部署方式：**正式主機**（有網域，長期使用），或**電腦教室，一次性**（只用區網 IP，見[下面](#classroom)）。
-- 正式主機的憑證可以用 Let's Encrypt 申請、用現有的憑證檔，或先跳過 Nginx。
-- 有 `whiptail`（Ubuntu 內建）時是全螢幕的對話框，沒有時改用一般的文字提問（`--plain` 也一樣）。
-
-裝好後照[快速檢查](#快速檢查)檢查。想先在自己的電腦上試裝，見[在虛擬機測試部署](/dev/vm)。下面是工具做的每一步，要手動安裝、或想知道工具改了什麼時參考。
+裝好後照[快速檢查](#快速檢查)檢查。要手動安裝，或想知道工具做了什麼，見[手動安裝](#手動安裝)。
 
 ### 電腦教室，一次性部署 {#classroom}
 
@@ -78,7 +62,7 @@ sudo -u oj git clone https://github.com/thisiselijah/caat-ojsys.git /opt/caat-oj
 ```
 
 repo 是私人的，clone 時要輸入有權限的 GitHub 帳號與 personal access token。不想把 token 交給 `oj` 時改用 bundle：在開發機執行 `git bundle create caat-oj.bundle <分支>`，複製到主機的 `/tmp`，
-再 `sudo -u oj git clone -b <分支> /tmp/caat-oj.bundle /opt/caat-oj`。`go-judge` submodule 不用抓，映像會直接下載官方版本。
+再 `sudo -u oj git clone -b <分支> /tmp/caat-oj.bundle /opt/caat-oj`。
 
 ## 設定
 
@@ -127,8 +111,8 @@ EOF
 
 - `.env` 給 Docker Compose（資料庫與 worker），`web/.env.local` 給網站。兩邊的資料庫密碼必須一樣，`deploy.sh` 會檢查。
 - **一定要設 `POSTGRES_PASSWORD`**，不設會用 compose 裡的弱預設值。資料庫第一次建立後，再改 `.env` 不會改到資料庫裡的密碼。
-- 密碼和密鑰用 hex 是刻意的：Next.js 會展開值裡的 `$`，含 `$` 的密碼會被改掉。SMTP 帳密有特殊字元時要 percent-encode。
-- `WORKER_CONCURRENCY` 是同時評測幾份，設成 CPU 數減 1（上面的指令就是這樣算的）。原因與相關設定見[評測 worker](../dev/worker#設定)。
+- 密碼不要含 `$`，會被改掉（上面產生的不會有）。SMTP 帳密有特殊字元時要 percent-encode。
+- `WORKER_CONCURRENCY` 是同時評測幾份，設成 CPU 數減 1（上面的指令就是這樣算的），留一顆給網站。
 
 ## 啟動
 
@@ -165,7 +149,7 @@ scripts/deploy.sh              # 起資料庫與 sandbox → npm ci、build、mi
 cd web && sudo -u oj -H npm run user:create -- <教師帳號> teacher
 ```
 
-- `deploy.sh` 照正確的順序啟動：資料庫先起來，schema 建好才啟動 worker。不會啟動開發用的 Mailpit。
+- `deploy.sh` 照正確的順序啟動：資料庫先起來，schema 建好才啟動 worker。
 - build 時會從 Google Fonts 下載中文字型，主機要能連外 HTTPS；腳本會先檢查。
 - 也會從 GitHub 下載學生用的 C/C++ 參考文件（cppreference 的離線版，約 350 MB）。下載失敗不影響網站，
   只是編輯器旁沒有「C++ 參考」，下次部署會再試。
@@ -314,7 +298,7 @@ sudo certbot renew --dry-run --run-deploy-hooks
 ### 流量限制的門檻
 
 上面的設定已經考慮到整間電腦教室共用一個對外 IP：100 個學生同時登入、在截止前一起提交，都不會被擋。
-通常不用改；學生看到「請求太頻繁」時，再請開發者照[流量限制](../dev/features#流量限制)調整。
+通常不用改；學生看到「請求太頻繁」時，再請開發者調整。
 
 **已經安裝好的主機要更新這份設定時**（`deploy.sh` 不會動 Nginx）：
 

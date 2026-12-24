@@ -19,7 +19,7 @@ npm run preview   # 在本機看建置結果
 `main` 的 `docs/` 有變動時，GitHub Actions（`.github/workflows/docs.yml`）會建置並發布到
 <https://thisiselijah.github.io/caat-ojsys/>；也可以在 Actions 頁面手動執行 `docs`。Pull request 只建置、不發布。
 
-這個網站**任何人都能開**（repo 是私人的也一樣），裡面包含部署方式與系統已知的弱點（例如[給學生使用前](./operations#給學生使用前)）。
+這個網站**任何人都能開**（repo 是私人的也一樣），裡面包含部署方式與系統已知的弱點（例如[給學生使用前](/deploy/operations#給學生使用前)）。
 頁面加了 `noindex`，請搜尋引擎不要收錄，但擋不住知道網址的人。要收回時，到 repo 的 Settings → Pages 取消發布。
 
 ### 放在 OJ 主機上

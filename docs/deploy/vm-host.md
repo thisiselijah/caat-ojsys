@@ -2,7 +2,7 @@
 
 OJ 系統要跑在 Linux 上。如果欲部署的機器不是 Linux 時，在上面開一台 Ubuntu 24.04 虛擬機，把它當成主機，再照[第一次安裝](./install)把 OJ 裝在虛擬機裡。
 
-和[開發用的測試機](/dev/vm)不同，正式用的虛擬機要做到三件事：
+虛擬機要做到三件事：
 
 1. **區域網路連得到**：用橋接網路，讓虛擬機在學校網路上有自己的 IP，網域指向這個 IP
    （[電腦教室，一次性部署](./install#classroom)時直接用這個 IP 連線）。
@@ -192,8 +192,7 @@ Start-VM -Name oj
 
 ## macOS：Multipass
 
-Apple Silicon 的 Mac 只能開 **arm64** 的虛擬機。網站、worker、go-judge 在 arm64 上都能跑（開發環境就是 arm64），
-但正式環境只在 x86-64 上跑過；Intel 的 Mac 開出來的是 x86-64。
+Apple Silicon 的 Mac 只能開 **arm64** 的虛擬機。OJ 在 arm64 上能跑，但正式環境只在 x86-64 上跑過；Intel 的 Mac 開出來的是 x86-64。
 
 安裝 Multipass（`brew install --cask multipass`），用 `--network` 接上學校網路：
 

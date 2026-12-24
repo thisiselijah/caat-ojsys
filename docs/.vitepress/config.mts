@@ -1,7 +1,7 @@
 import { defineConfig } from "vitepress";
 
 // CAAT OJ documentation. `npm run dev` here to write, `npm run build` for the
-// static site in .vitepress/dist (see deploy/docs.md for serving it).
+// static site in .vitepress/dist (see dev/docs.md for serving it).
 export default defineConfig({
   lang: "zh-Hant-TW",
   title: "CAAT OJ",
@@ -51,7 +51,6 @@ export default defineConfig({
             { text: "日常維運", link: "/deploy/operations" },
             { text: "更新與解除安裝", link: "/deploy/update" },
             { text: "搬家與重新安裝", link: "/deploy/migrate" },
-            { text: "架設這份文件", link: "/deploy/docs" },
           ],
         },
       ],
@@ -65,6 +64,7 @@ export default defineConfig({
             { text: "資料表設計", link: "/dev/schema" },
             { text: "功能實作筆記", link: "/dev/features" },
             { text: "在虛擬機測試部署", link: "/dev/vm" },
+            { text: "架設這份文件", link: "/dev/docs" },
           ],
         },
         {

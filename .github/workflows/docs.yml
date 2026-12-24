@@ -1,7 +1,7 @@
 # Builds the documentation site (docs/, VitePress) whenever it changes. The build
 # fails on a dead link, so a broken page or sidebar entry is caught here.
 # Pushes to main (and manual runs) then publish it on GitHub Pages:
-# https://thisiselijah.github.io/caat-ojsys/ (public, see docs/deploy/docs.md).
+# https://thisiselijah.github.io/caat-ojsys/ (public, see docs/dev/docs.md).
 # Pull requests only build.
 name: docs
 

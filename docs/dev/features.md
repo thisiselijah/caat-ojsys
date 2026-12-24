@@ -17,6 +17,8 @@
 - 閒置登出由瀏覽器計時（`src/components/idle-logout.tsx`），分頁共用 `localStorage`。考試中不登出，免得草稿被清掉。
 - 草稿依「帳號 × 題目 × 語言」存在 `localStorage`，登出時全部清掉：教室電腦會換人用。
 - 信件裡的驗證連結打開不會改變資料，要送出表單才生效：信箱的掃描器會自動點連結。
+- 新密碼的規則在 `src/lib/new-password.ts`，網站和指令共用；常見密碼的清單在 `src/lib/weak-passwords.ts`（約 3.9 萬個，出自 SecLists，加上自己補的），要加就加在 `LOCAL`。
+  `install.sh` 會先用同樣的規則檢查一次，改規則時兩邊都要改。
 - 用指令建帳號、重設密碼：`npm run user:create -- <帳號> [student|teacher]`、`npm run user:password -- <帳號>`。
 
 ## 權限

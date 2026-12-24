@@ -9,7 +9,7 @@ import { sameAccount } from "@/lib/accounts";
 import { claimsAccount } from "@/lib/join";
 import { appUrl, sendMail } from "@/lib/mail";
 import { hashPassword } from "@/lib/password";
-import { newPasswordError } from "@/lib/password-rules";
+import { newPasswordError } from "@/lib/new-password";
 import { createSession } from "@/lib/session";
 import { setPassword } from "@/lib/set-password";
 import { getSettings } from "@/lib/settings";
@@ -134,14 +134,18 @@ export async function completeJoin(
   const [invite] = await db.select({ account: courseInvitations.account }).from(courseInvitations).where(valid).limit(1);
   if (!invite) return fail(expired);
 
-  const userColumns = { id: users.id, identity: users.identity, emailVerified: users.emailVerified };
+  const userColumns = { id: users.id, account: users.account, identity: users.identity, emailVerified: users.emailVerified };
   const [existing] = await db.select(userColumns).from(users).where(sameAccount(invite.account)).limit(1);
 
   // A new or claimed account: validate the password before touching the DB.
   let passwordHash: string | undefined;
   if (!existing || (await claimsAccount(db, existing))) {
     const password = String(formData.get("password") ?? "");
-    const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""));
+    // Teachers never get here (claimsAccount).
+    const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""), {
+      account: existing?.account ?? invite.account,
+      identity: "student",
+    });
     if (invalid) return fail(invalid);
     passwordHash = await hashPassword(password);
   }

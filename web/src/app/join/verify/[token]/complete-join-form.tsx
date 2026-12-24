@@ -2,6 +2,8 @@
 
 import { useActionState } from "react";
 import { fieldClass, primaryButtonClass } from "@/components/form-styles";
+import { PasswordHint } from "@/components/password-field";
+import { PASSWORD_MAX, PASSWORD_MIN } from "@/lib/password-rules";
 import type { CompleteJoinState } from "../../actions";
 import { Flash } from "@/components/flash";
 
@@ -35,8 +37,8 @@ export function CompleteJoinForm({
               name="password"
               type="password"
               required
-              minLength={8}
-              maxLength={256}
+              minLength={PASSWORD_MIN}
+              maxLength={PASSWORD_MAX}
               autoComplete="new-password"
               className={`w-full font-normal ${fieldClass}`}
             />
@@ -47,12 +49,13 @@ export function CompleteJoinForm({
               name="confirm"
               type="password"
               required
-              minLength={8}
-              maxLength={256}
+              minLength={PASSWORD_MIN}
+              maxLength={PASSWORD_MAX}
               autoComplete="new-password"
               className={`w-full font-normal ${fieldClass}`}
             />
           </label>
+          <PasswordHint />
         </>
       ) : (
         <p className="text-sm">

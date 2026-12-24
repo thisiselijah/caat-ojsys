@@ -558,6 +558,41 @@ describe("accounts and passwords", () => {
     assert.equal((await login("mixed_case1", PASSWORD)).location, "/");
   });
 
+  test("new passwords: not common, not the account, longer for teachers; wherever one is set", async () => {
+    const create = async (name, password, identity) =>
+      (await act(teacher.cookie, "/dashboard/accounts", "createAccount", [undefined, form({ account: name, password, identity })])).value;
+    for (const [name, password, identity, why] of [
+      ["E77770001", "short 1", "student", /8–256/],
+      ["E77770001", "PassWord", "student", /太常見/], // any case
+      ["E77770001", "１２３４５６７８", "student", /太常見/], // full width: hashed as 12345678
+      ["E77770001", "e77770001", "student", /包含帳號/],
+      ["E77770001", "my-e77770001!", "student", /包含帳號/],
+      ["E77770001", "77770001", "student", /帳號的一部分/],
+      ["weak_teacher", "elevenchars", "teacher", /教師.*12–256/],
+      ["weak_teacher", "password1234", "teacher", /太常見/],
+    ]) {
+      const res = await create(name, password, identity);
+      assert.equal(res.status, "error", password);
+      assert.match(res.message, why, password);
+    }
+    assert.equal(await n("users where account in ('E77770001', 'weak_teacher')"), 0);
+    assert.equal((await create("weak_teacher", "twelve chars", "teacher")).status, "success");
+    // A short account name turns up in a good password by chance.
+    assert.equal((await create("abc", "xabcx horse 1", "student")).status, "success");
+
+    const t = await db.one("select id from users where account = 'weak_teacher'");
+    const cookie = jar((await login("weak_teacher", "twelve chars")).cookies);
+    assert.match((await change(cookie, "twelve chars", "elevenchars")).value.message, /12–256/);
+    assert.match((await change(cookie, "twelve chars", "my weak_teacher")).value.message, /包含帳號/);
+
+    // Refused on the reset page: the link stays usable.
+    const made = (await act(teacher.cookie, "/dashboard/accounts", "createResetLink", [t.id])).value;
+    const raw = made.url.split("/reset/")[1];
+    const reset = (password) => act(null, `/reset/${raw}`, "completeReset", [raw, undefined, form({ password, confirm: password })]);
+    assert.match((await reset("elevenchars")).value.message, /12–256/);
+    assert.equal((await reset("twelve chars 2")).location, "/?reset=1");
+  });
+
   test("the invite list template, with English headers, imports as it is", async () => {
     const f = await fixture();
     const file = new File([fs.readFileSync(path.join(WEB, "public/templates/invite-list.csv"))], "invite-list.csv", { type: "text/csv" });

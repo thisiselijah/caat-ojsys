@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { hashPassword, verifyPassword } from "@/lib/password";
-import { newPasswordError } from "@/lib/password-rules";
+import { newPasswordError } from "@/lib/new-password";
 import { createSession } from "@/lib/session";
 import { setPassword } from "@/lib/set-password";
 import { allowAttempt, LOCKED_MESSAGE, throttleKeys } from "@/lib/throttle";
@@ -21,7 +21,7 @@ export async function changePassword(_prev: ChangePasswordState, formData: FormD
   const password = String(formData.get("password") ?? "");
   const fail = (message: string) => ({ status: "error" as const, message });
 
-  const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""));
+  const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""), me);
   if (invalid) return fail(invalid);
   if (!current || current.length > 256) return fail("目前的密碼錯誤");
   // Or a borrowed session could be used to guess the password.

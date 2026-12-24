@@ -21,7 +21,7 @@ cd web
 npm install
 # 建立 .env.local，內容見下方「環境變數」
 npm run db:migrate                     # 建立資料表
-npm run user:create -- <帳號> teacher  # 第一個教師帳號，密碼在提示時輸入（至少 8 個字元）
+npm run user:create -- <帳號> teacher  # 第一個教師帳號，密碼在提示時輸入（教師至少 12 個字元）
 npm run dev                            # http://localhost:3000
 ```
 

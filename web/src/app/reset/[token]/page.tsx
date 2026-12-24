@@ -4,6 +4,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { passwordResets, users } from "@/db/schema";
 import { hashToken } from "@/lib/tokens";
+import { passwordMin } from "@/lib/password-rules";
 import { CenteredCard } from "@/components/centered-card";
 import { completeReset } from "../actions";
 import { ResetForm } from "./reset-form";
@@ -29,7 +30,7 @@ export default function ResetPage(props: PageProps<"/reset/[token]">) {
 async function Reset({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const [reset] = await db
-    .select({ account: users.account })
+    .select({ account: users.account, identity: users.identity })
     .from(passwordResets)
     .innerJoin(users, eq(users.id, passwordResets.userId))
     .where(and(eq(passwordResets.tokenHash, hashToken(token)), gt(passwordResets.expiresAt, sql`now()`)))
@@ -50,7 +51,7 @@ async function Reset({ params }: { params: Promise<{ token: string }> }) {
     <>
       <h1 className="mb-1 text-xl font-semibold">重設密碼</h1>
       <p className="mb-6 text-sm text-zinc-500 dark:text-zinc-400">帳號 {reset.account}</p>
-      <ResetForm action={completeReset.bind(null, token)} account={reset.account} />
+      <ResetForm action={completeReset.bind(null, token)} account={reset.account} min={passwordMin(reset.identity)} />
     </>
   );
 }

@@ -487,22 +487,16 @@ export const submissionResults = pgTable(
 );
 
 export type User = typeof users.$inferSelect;
-export type NewUser = typeof users.$inferInsert;
 export type Identity = (typeof identityEnum.enumValues)[number];
 export type ScoringMode = (typeof scoringModeEnum.enumValues)[number];
 export type Announcement = typeof announcements.$inferSelect;
 export type Course = typeof courses.$inferSelect;
-export type NewCourse = typeof courses.$inferInsert;
-export type CourseMember = typeof courseMembers.$inferSelect;
 export type CourseRole = (typeof courseRoleEnum.enumValues)[number];
 export type Problem = typeof problems.$inferSelect;
-export type NewProblem = typeof problems.$inferInsert;
 export type Testcase = typeof testcases.$inferSelect;
 export type Language = (typeof languageEnum.enumValues)[number];
 export type ProblemMode = (typeof problemModeEnum.enumValues)[number];
 export type Verdict = (typeof verdictEnum.enumValues)[number];
 export type Submission = typeof submissions.$inferSelect;
 export type Assignment = typeof assignments.$inferSelect;
-export type NewAssignment = typeof assignments.$inferInsert;
 export type AssignmentKind = (typeof assignmentKindEnum.enumValues)[number];
-export type AssignmentProblem = typeof assignmentProblems.$inferSelect;

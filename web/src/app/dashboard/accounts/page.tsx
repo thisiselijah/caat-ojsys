@@ -6,6 +6,7 @@ import { courseMembers, courses, submissions, users } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
 import { keptSubmissionCounts } from "@/lib/deletion";
 import { PurgeButton } from "@/components/purge-button";
+import { dateTimeFormat } from "@/lib/dates";
 import { deleteAccount } from "./actions";
 import { CreateAccountForm } from "./create-account-form";
 import { AccountSearch } from "./account-search";
@@ -18,12 +19,6 @@ export default function AccountsPage() {
     </Suspense>
   );
 }
-
-const dateFormat = new Intl.DateTimeFormat("zh-TW", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Asia/Taipei",
-});
 
 async function Accounts() {
   const me = await requireTeacher();
@@ -60,15 +55,13 @@ async function Accounts() {
 
       <AccountSearch
         head={
-          <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-            <tr>
-              <th className="px-4 py-2 font-medium">ID</th>
-              <th className="px-4 py-2 font-medium">帳號</th>
-              <th className="px-4 py-2 font-medium">身分</th>
-              <th className="px-4 py-2 font-medium">建立時間</th>
-              <th className="px-4 py-2 font-medium">操作</th>
-            </tr>
-          </thead>
+          <>
+            <th className="px-4 py-2 font-medium">ID</th>
+            <th className="px-4 py-2 font-medium">帳號</th>
+            <th className="px-4 py-2 font-medium">身分</th>
+            <th className="px-4 py-2 font-medium">建立時間</th>
+            <th className="px-4 py-2 font-medium">操作</th>
+          </>
         }
         rows={list.map((u) => ({
           id: u.id,
@@ -99,7 +92,7 @@ async function Accounts() {
                 )}
               </td>
               <td className="px-4 py-2 tabular-nums whitespace-nowrap text-zinc-500">
-                {dateFormat.format(u.createdAt)}
+                {dateTimeFormat.format(u.createdAt)}
               </td>
               <td className="px-4 py-2">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 whitespace-nowrap">

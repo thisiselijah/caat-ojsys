@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { and, eq, gt, sql } from "drizzle-orm";
+import { CenteredCard } from "@/components/centered-card";
 import { db } from "@/db";
 import { courseInvitations, courseMembers, courses, users } from "@/db/schema";
 import { sameAccount } from "@/lib/accounts";
 import { claimsAccount } from "@/lib/join";
 import { hashToken } from "@/lib/tokens";
 import { completeJoin } from "../../actions";
-import { JoinCard } from "../../join-card";
 import { CompleteJoinForm } from "./complete-join-form";
 
 export const metadata: Metadata = {
@@ -17,11 +17,11 @@ export const metadata: Metadata = {
 
 export default function VerifyPage(props: PageProps<"/join/verify/[token]">) {
   return (
-    <JoinCard>
+    <CenteredCard>
       <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
         <Verify params={props.params} />
       </Suspense>
-    </JoinCard>
+    </CenteredCard>
   );
 }
 

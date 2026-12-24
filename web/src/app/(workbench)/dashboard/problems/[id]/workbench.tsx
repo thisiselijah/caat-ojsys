@@ -17,6 +17,7 @@ import { functionLanguages, studentTemplate } from "@/lib/problem-templates";
 import { isFinal } from "@/lib/verdicts";
 import { deleteProblem } from "@/app/dashboard/problems/actions";
 import { DESCRIPTION_MAX, MEMORY_LIMIT_MB, TIME_LIMIT_MS, TITLE_MAX } from "@/app/dashboard/problems/constants";
+import { Badge } from "@/components/badge";
 import { saveWorkbench, type SaveResult } from "./actions";
 import { CasesPanel } from "./cases-panel";
 import { CheckPanel } from "./check-panel";
@@ -81,11 +82,7 @@ function readiness({ cases, checks }: Data, dirty: boolean): Readiness {
   return warn ? named(warn) : { text: "已驗證", tone: "ok" };
 }
 
-const toneClass = {
-  ok: "bg-success-soft text-success-strong",
-  warn: "bg-warning-soft text-warning-strong",
-  busy: "bg-info-soft text-info-strong",
-};
+const badgeTone = { ok: "success", warn: "warning", busy: "info" } as const;
 
 /** `teacher`: may delete it with everything that uses it (the server checks). */
 export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
@@ -180,13 +177,13 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
           {values.title}
         </h1>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span id="readiness" className={`rounded-full px-2 py-0.5 font-medium ${toneClass[status.tone]}`}>
+          <Badge id="readiness" tone={badgeTone[status.tone]}>
             {status.text}
-          </span>
-          {data.cases.length === 0 && <span className={`rounded-full px-2 py-0.5 ${toneClass.warn}`}>沒有測資</span>}
-          {unanswered > 0 && <span className={`rounded-full px-2 py-0.5 ${toneClass.warn}`}>{unanswered} 筆沒有答案</span>}
+          </Badge>
+          {data.cases.length === 0 && <Badge tone="warning">沒有測資</Badge>}
+          {unanswered > 0 && <Badge tone="warning">{unanswered} 筆沒有答案</Badge>}
           {live > 0 && (
-            <span className={`rounded-full px-2 py-0.5 ${toneClass.warn}`}>{live} 份進行中的作業在用，儲存後立即生效</span>
+            <Badge tone="warning">{live} 份進行中的作業在用，儲存後立即生效</Badge>
           )}
         </div>
         <p role="status" className="min-w-0 text-xs">

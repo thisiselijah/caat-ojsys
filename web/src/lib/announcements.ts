@@ -30,10 +30,3 @@ export const announcementStatusLabels: Record<AnnouncementStatus, string> = {
   showing: "顯示中",
   ended: "已結束",
 };
-
-/** "12月11日" in Taiwan: when an announcement went up. */
-export const announcementDateFormat = new Intl.DateTimeFormat("zh-TW", {
-  month: "long",
-  day: "numeric",
-  timeZone: "Asia/Taipei",
-});

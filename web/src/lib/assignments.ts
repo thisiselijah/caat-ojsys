@@ -1,3 +1,4 @@
+import type { BadgeTone } from "@/components/badge";
 import type { AssignmentKind, ScoringMode } from "@/db/schema";
 
 export const kindLabels: Record<AssignmentKind, string> = { homework: "作業", exam: "考試" };
@@ -33,12 +34,6 @@ export function examLocksSoon(kind: string, startsAt: string, endsAt: string, no
   return end.getTime() > now && start.getTime() <= now + 60 * 60 * 1000;
 }
 
-/** "YYYY-MM-DDTHH:mm" plus some minutes, or null if malformed. */
-export function addMinutes(value: string, minutes: number): string | null {
-  const date = parseTaipeiInput(value);
-  return date && toTaipeiInput(new Date(date.getTime() + minutes * 60 * 1000));
-}
-
 export const TITLE_MAX = 200;
 export const DESCRIPTION_MAX = 50_000;
 export const SCORE_MAX = 1000;
@@ -59,17 +54,6 @@ export function parseTaipeiInput(value: string): Date | null {
   return !Number.isNaN(date.getTime()) && toTaipeiInput(date) === value ? date : null;
 }
 
-// Zero-padded (2026/01/05 09:05): every date is as wide, so they line up in columns.
-export const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-  timeZone: "Asia/Taipei",
-});
-
 /** Problem label inside an assignment by its order: A, B, …, Z, then 27, 28, … */
 export function problemLabel(index: number): string {
   return index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
@@ -77,17 +61,8 @@ export function problemLabel(index: number): string {
 
 export type AssignmentStatus = "upcoming" | "open" | "ended";
 
-export const statusLabels: Record<AssignmentStatus, { label: string; className: string }> = {
-  upcoming: {
-    label: "未開始",
-    className: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
-  },
-  open: {
-    label: "進行中",
-    className: "bg-success-soft text-success-strong",
-  },
-  ended: {
-    label: "已結束",
-    className: "bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500",
-  },
+export const statusLabels: Record<AssignmentStatus, { label: string; tone: BadgeTone }> = {
+  upcoming: { label: "未開始", tone: "neutral" },
+  open: { label: "進行中", tone: "success" },
+  ended: { label: "已結束", tone: "muted" },
 };

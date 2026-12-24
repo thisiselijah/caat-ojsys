@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { Badge } from "@/components/badge";
 import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { saveSettings } from "./actions";
@@ -64,12 +65,8 @@ export function SettingsForm({
 }
 
 function SourceBadge({ overridden, envValue }: { overridden: boolean; envValue?: string }) {
-  const [text, cls] = overridden
-    ? ["此頁設定", "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"]
-    : envValue
-      ? ["環境變數", "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"]
-      : ["未設定", "bg-warning-soft text-warning-strong"];
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-normal ${cls}`}>{text}</span>;
+  if (overridden) return <Badge tone="strong">此頁設定</Badge>;
+  return envValue ? <Badge>環境變數</Badge> : <Badge tone="warning">未設定</Badge>;
 }
 
 function Field({

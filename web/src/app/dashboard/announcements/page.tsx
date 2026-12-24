@@ -5,8 +5,9 @@ import { db } from "@/db";
 import { announcements } from "@/db/schema";
 import { requireTeacher } from "@/lib/auth";
 import { announcementStatus, announcementStatusLabels, type AnnouncementStatus } from "@/lib/announcements";
-import { dateTimeFormat } from "@/lib/assignments";
 import { DeleteButton } from "@/components/delete-button";
+import { EmptyState } from "@/components/empty-state";
+import { dateTimeFormat } from "@/lib/dates";
 import { createAnnouncement, deleteAnnouncement } from "./actions";
 import { AnnouncementForm } from "./announcement-form";
 
@@ -45,9 +46,9 @@ async function Announcements() {
           所有公告 <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
         </h2>
         {list.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
+          <EmptyState>
             還沒有公告。
-          </p>
+          </EmptyState>
         ) : (
           <ul className="flex flex-col divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {list.map((a) => (

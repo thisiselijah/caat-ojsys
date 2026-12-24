@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import type { Announcement } from "@/db/schema";
-import { announcementDateFormat, getVisibleAnnouncements } from "@/lib/announcements";
+import { getVisibleAnnouncements } from "@/lib/announcements";
 import { logout } from "@/app/actions/auth";
 import { getCurrentUser, isStaff } from "@/lib/auth";
 import { TuiWindow } from "@/components/tui-frame";
 import { TuiMenu, TuiMenuHint, type TuiMenuItem } from "@/components/tui-menu";
+import { monthDayFormat } from "@/lib/dates";
 import { TuiLogin } from "./tui-login";
 import { enforceExamLock } from "@/lib/exam";
 
@@ -79,7 +80,7 @@ function Announcements({ list }: { list: Announcement[] }) {
               {a.pinned && <span className="text-term-yellow">[置頂] </span>}
               {a.title}
             </Link>
-            <span className="shrink-0 tabular-nums text-zinc-400">{announcementDateFormat.format(a.startsAt)}</span>
+            <span className="shrink-0 tabular-nums text-zinc-400">{monthDayFormat.format(a.startsAt)}</span>
           </li>
         ))}
       </ul>

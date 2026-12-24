@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { ScoringMode, Verdict } from "@/db/schema";
+import { timeFormat } from "@/lib/dates";
 import { casesLabel, pointsLabel } from "@/lib/scoring";
 import { formatRef } from "@/lib/submission-ref";
 import { isFinal } from "@/lib/verdicts";
@@ -68,8 +69,6 @@ export function useRecentSubmissions(problemId: number) {
   const reload = useCallback(() => setRound((n) => n + 1), []);
   return { recent, judging, reload, stale };
 }
-
-const timeFormat = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Taipei" });
 
 export function RecentSubmissionsTable({ recent, stale }: { recent: RecentSubmission[] | null; stale: boolean }) {
   const warning = stale && (

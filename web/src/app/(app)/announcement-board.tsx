@@ -1,6 +1,6 @@
 import type { Announcement } from "@/db/schema";
-import { announcementDateFormat } from "@/lib/announcements";
 import { Markdown } from "@/components/markdown";
+import { monthDayFormat } from "@/lib/dates";
 
 /** The announcements showing now, on 總覽; nothing at all when there are none. */
 export function AnnouncementBoard({ list }: { list: Announcement[] }) {
@@ -26,7 +26,7 @@ export function AnnouncementBoard({ list }: { list: Announcement[] }) {
                   {a.title}
                 </h3>
                 <time dateTime={a.startsAt.toISOString()} className="text-xs tabular-nums text-zinc-500">
-                  {announcementDateFormat.format(a.startsAt)}
+                  {monthDayFormat.format(a.startsAt)}
                 </time>
               </header>
               {a.body && <Markdown>{a.body}</Markdown>}

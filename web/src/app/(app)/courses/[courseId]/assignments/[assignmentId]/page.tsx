@@ -3,13 +3,16 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { canManageCourse, getCurrentUser } from "@/lib/auth";
 import { allowedHere, enforceExamLock } from "@/lib/exam";
-import { dateTimeFormat, problemLabel, scoringLabels } from "@/lib/assignments";
+import { problemLabel, scoringLabels } from "@/lib/assignments";
 import { languageNames, sortLanguages } from "@/lib/languages";
 import { examStartsIn, getAssignmentForViewer } from "@/lib/student";
 import { RefreshAtExamStart } from "@/app/(app)/refresh-at-exam-start";
 import { countedRule, formatPoints, myGrades } from "@/lib/grades";
 import { Markdown } from "@/components/markdown";
-import { KindBadge, StatusBadge } from "../../../../assignment-badges";
+import { KindBadge, StatusBadge } from "@/components/assignment-badges";
+import { EmptyState } from "@/components/empty-state";
+import { Table } from "@/components/table";
+import { dateTimeFormat } from "@/lib/dates";
 import { Narrow } from "../../../../narrow";
 
 export default function AssignmentPage(props: PageProps<"/courses/[courseId]/assignments/[assignmentId]">) {
@@ -85,9 +88,9 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
             。請在考場作答，或告知監考人員。
           </p>
         ) : problems === null ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
+          <EmptyState>
             尚未開始，題目將於 {dateTimeFormat.format(assignment.startsAt)} 開放。
-          </p>
+          </EmptyState>
         ) : (
           <>
             <h2 className="font-medium">
@@ -110,49 +113,46 @@ async function Assignment({ params }: { params: Promise<{ courseId: string; assi
             {problems.length === 0 ? (
               <p className="text-sm text-zinc-500">這份{assignment.kind === "exam" ? "考試" : "作業"}還沒有題目。</p>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-                    <tr>
-                      <th className="w-14 px-4 py-2 font-medium">題號</th>
-                      <th className="px-4 py-2 font-medium">題目</th>
-                      <th className="px-4 py-2 font-medium whitespace-nowrap">限制</th>
-                      <th className="px-4 py-2 text-right font-medium">得分／配分</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                    {problems.map((p, i) => (
-                      <tr key={p.problemId}>
-                        <td className="px-4 py-3 font-semibold">{problemLabel(i)}</td>
-                        <td className="px-4 py-3">
-                          <Link href={`/problems/${p.problemId}?a=${assignment.id}`} className="font-medium underline-offset-4 hover:underline">
-                            {p.title}
-                          </Link>
-                          {/* A problem that takes fewer languages than the assignment (a function problem). */}
-                          {sortLanguages(assignment.languages).some((l) => !p.languages.includes(l)) && (
-                            <span className="ml-2 text-xs text-zinc-500">只能用 {languageNames(p.languages.filter((l) => (assignment.languages as string[]).includes(l)))}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
-                          {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
-                          {scoresHidden ? (
-                            <span className="text-zinc-400">—</span>
-                          ) : tried.has(p.problemId) ? (
-                            <span className={p.score > 0 && earned(p) >= p.score ? "font-semibold text-success" : ""}>
-                              {formatPoints(earned(p))}
-                            </span>
-                          ) : (
-                            <span className="text-zinc-400">—</span>
-                          )}
-                          <span className="text-zinc-400">／{p.score}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table
+                head={
+                  <>
+                    <th className="w-14 px-4 py-2 font-medium">題號</th>
+                    <th className="px-4 py-2 font-medium">題目</th>
+                    <th className="px-4 py-2 font-medium whitespace-nowrap">限制</th>
+                    <th className="px-4 py-2 text-right font-medium">得分／配分</th>
+                  </>
+                }
+              >
+                {problems.map((p, i) => (
+                  <tr key={p.problemId}>
+                    <td className="px-4 py-3 font-semibold">{problemLabel(i)}</td>
+                    <td className="px-4 py-3">
+                      <Link href={`/problems/${p.problemId}?a=${assignment.id}`} className="font-medium underline-offset-4 hover:underline">
+                        {p.title}
+                      </Link>
+                      {/* A problem that takes fewer languages than the assignment (a function problem). */}
+                      {sortLanguages(assignment.languages).some((l) => !p.languages.includes(l)) && (
+                        <span className="ml-2 text-xs text-zinc-500">只能用 {languageNames(p.languages.filter((l) => (assignment.languages as string[]).includes(l)))}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 tabular-nums whitespace-nowrap text-zinc-500">
+                      {p.timeLimitMs} ms · {p.memoryLimitKb / 1024} MB
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                      {scoresHidden ? (
+                        <span className="text-zinc-400">—</span>
+                      ) : tried.has(p.problemId) ? (
+                        <span className={p.score > 0 && earned(p) >= p.score ? "font-semibold text-success" : ""}>
+                          {formatPoints(earned(p))}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">—</span>
+                      )}
+                      <span className="text-zinc-400">／{p.score}</span>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
             )}
           </>
         )}

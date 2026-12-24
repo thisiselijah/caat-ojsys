@@ -5,8 +5,11 @@ import { db } from "@/db";
 import { courseMembers, submissions, users, verdictEnum, type Verdict } from "@/db/schema";
 import { AutoRefresh } from "@/app/(app)/submissions/auto-refresh";
 import { VerdictBadge } from "@/app/(app)/verdict-badge";
+import { EmptyState } from "@/components/empty-state";
 import { fieldClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
+import { Table } from "@/components/table";
+import { dateTimeSecondsFormat } from "@/lib/dates";
 import { assignmentProblemsForGrading, formatPoints, pointsFor } from "@/lib/grades";
 import { formatRef } from "@/lib/submission-ref";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
@@ -18,13 +21,6 @@ const PAGE_SIZE = 50;
 
 type Search = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
-
-const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
-  dateStyle: "short",
-  timeStyle: "medium",
-  hourCycle: "h23",
-  timeZone: "Asia/Taipei",
-});
 
 export default function SubmissionsPage(
   props: PageProps<"/dashboard/courses/[id]/assignments/[assignmentId]/submissions">,
@@ -154,81 +150,78 @@ async function Submissions({
       </form>
 
       {shown.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700">
+        <EmptyState>
           {filtered ? "沒有符合條件的提交。" : "還沒有提交。"}
-        </p>
+        </EmptyState>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-              <tr>
-                <th className="px-3 py-2 font-medium">提交</th>
-                <th className="px-3 py-2 font-medium">學號</th>
-                <th className="px-3 py-2 font-medium">題目</th>
-                <th className="px-3 py-2 font-medium">結果</th>
-                <th className="px-3 py-2 text-right font-medium">得分</th>
-                <th className="px-3 py-2 text-right font-medium whitespace-nowrap">時間／記憶體</th>
-                <th className="px-3 py-2 font-medium">提交時間</th>
+        <Table
+          head={
+            <>
+              <th className="px-3 py-2 font-medium">提交</th>
+              <th className="px-3 py-2 font-medium">學號</th>
+              <th className="px-3 py-2 font-medium">題目</th>
+              <th className="px-3 py-2 font-medium">結果</th>
+              <th className="px-3 py-2 text-right font-medium">得分</th>
+              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">時間／記憶體</th>
+              <th className="px-3 py-2 font-medium">提交時間</th>
+            </>
+          }
+        >
+          {shown.map((s) => {
+            const p = labelOf.get(s.problemId);
+            const score = scoreOf.get(s.problemId) ?? 0;
+            const suspicious = suspiciousCalls(s.code, s.language);
+            return (
+              <tr key={s.ref}>
+                <td className="px-3 py-2">
+                  <Link href={`/submissions/${s.ref}`} className="font-mono underline-offset-4 hover:underline">
+                    {formatRef(s.ref)}
+                  </Link>
+                </td>
+                <td className="px-3 py-2 tabular-nums whitespace-nowrap">
+                  {s.account}
+                  {s.role === "ta" && <span className="ml-1 text-xs text-zinc-500">（助教）</span>}
+                  {s.role === null && <span className="ml-1 text-xs text-warning">（已退出）</span>}
+                </td>
+                <td className="px-3 py-2" title={p?.title}>
+                  <span className="font-semibold">{p?.label ?? "?"}</span> {p?.title}
+                </td>
+                <td className="px-3 py-2">
+                  <VerdictBadge verdict={s.verdict} />
+                  {suspicious.length > 0 && (
+                    <span
+                      className="ml-2 text-xs whitespace-nowrap text-warning"
+                      title="自動檢查：程式碼裡有解題用不到的呼叫（等待、開新程式、連網路、干擾其他程式、讀系統檔案）。只是提醒，不影響結果與成績"
+                    >
+                      使用 {suspicious.join("、")}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                  {isFinal(s.verdict) ? (
+                    <>
+                      {formatPoints(pointsFor(score, s.passed, s.total, a.scoring))}
+                      <span className="text-zinc-400">／{score}</span>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-zinc-500">
+                  {s.timeMs !== null ? `${s.timeMs} ms · ${((s.memoryKb ?? 0) / 1024).toFixed(1)} MB` : "—"}
+                </td>
+                <td className="px-3 py-2 tabular-nums whitespace-nowrap text-zinc-500">
+                  {dateTimeSecondsFormat.format(s.createdAt)}
+                  {s.late && (
+                    <span className="ml-1 text-xs text-warning" title="在目前的截止時間之後送出，成績不計">
+                      （截止後，不計分）
+                    </span>
+                  )}
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {shown.map((s) => {
-                const p = labelOf.get(s.problemId);
-                const score = scoreOf.get(s.problemId) ?? 0;
-                const suspicious = suspiciousCalls(s.code, s.language);
-                return (
-                  <tr key={s.ref}>
-                    <td className="px-3 py-2">
-                      <Link href={`/submissions/${s.ref}`} className="font-mono underline-offset-4 hover:underline">
-                        {formatRef(s.ref)}
-                      </Link>
-                    </td>
-                    <td className="px-3 py-2 tabular-nums whitespace-nowrap">
-                      {s.account}
-                      {s.role === "ta" && <span className="ml-1 text-xs text-zinc-500">（助教）</span>}
-                      {s.role === null && <span className="ml-1 text-xs text-warning">（已退出）</span>}
-                    </td>
-                    <td className="px-3 py-2" title={p?.title}>
-                      <span className="font-semibold">{p?.label ?? "?"}</span> {p?.title}
-                    </td>
-                    <td className="px-3 py-2">
-                      <VerdictBadge verdict={s.verdict} />
-                      {suspicious.length > 0 && (
-                        <span
-                          className="ml-2 text-xs whitespace-nowrap text-warning"
-                          title="自動檢查：程式碼裡有解題用不到的呼叫（等待、開新程式、連網路、干擾其他程式、讀系統檔案）。只是提醒，不影響結果與成績"
-                        >
-                          使用 {suspicious.join("、")}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
-                      {isFinal(s.verdict) ? (
-                        <>
-                          {formatPoints(pointsFor(score, s.passed, s.total, a.scoring))}
-                          <span className="text-zinc-400">／{score}</span>
-                        </>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-zinc-500">
-                      {s.timeMs !== null ? `${s.timeMs} ms · ${((s.memoryKb ?? 0) / 1024).toFixed(1)} MB` : "—"}
-                    </td>
-                    <td className="px-3 py-2 tabular-nums whitespace-nowrap text-zinc-500">
-                      {dateTimeFormat.format(s.createdAt)}
-                      {s.late && (
-                        <span className="ml-1 text-xs text-warning" title="在目前的截止時間之後送出，成績不計">
-                          （截止後，不計分）
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+            );
+          })}
+        </Table>
       )}
 
       {(page > 1 || hasNext) && (

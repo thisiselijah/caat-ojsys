@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { AutoRefresh } from "@/app/(app)/submissions/auto-refresh";
-import { dateTimeFormat, scoringLabels } from "@/lib/assignments";
+import { scoringLabels } from "@/lib/assignments";
 import {
   assignmentGrades,
   countedRuleLabels,
@@ -14,6 +14,9 @@ import {
 import { formatRef } from "@/lib/submission-ref";
 import { verdictInfo } from "@/lib/verdicts";
 import { ActionButton } from "@/components/delete-button";
+import { EmptyState } from "@/components/empty-state";
+import { Table } from "@/components/table";
+import { dateTimeFormat } from "@/lib/dates";
 import { setResultsReleased } from "../../actions";
 import { AssignmentHeader } from "../assignment-header";
 import { loadAssignment } from "../data";
@@ -107,9 +110,9 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
       )}
 
       {problems.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700">
+        <EmptyState>
           這份{a.kind === "exam" ? "考試" : "作業"}還沒有題目。
-        </p>
+        </EmptyState>
       ) : (
         <>
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -138,76 +141,73 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
             {rows.length === 0 ? (
               <p className="text-sm text-zinc-500">這門課還沒有學生。</p>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-                    <tr>
-                      <th className={th}>學號</th>
-                      {problems.map((p) => (
-                        <th key={p.problemId} className={`${th} text-right`} title={p.title}>
-                          {p.label}
-                          <span className="font-normal text-zinc-400">／{p.score}</span>
-                        </th>
-                      ))}
-                      <th className={`${th} text-right`}>總分</th>
-                      <th className={`${th} text-right`}>測資</th>
-                      <th className={th}>狀態</th>
-                      <th className={`${th} text-right`}>提交</th>
-                      <th className={th}>最後提交</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                    {rows.map((r) => (
-                      <tr key={r.userId}>
-                        <td className="px-3 py-2 font-medium tabular-nums">{r.account}</td>
-                        {problems.map((p) => {
-                          const b = r.counted.get(p.problemId);
-                          return (
-                            <td key={p.problemId} className="px-3 py-2 text-right tabular-nums">
-                              {b ? (
-                                <Link
-                                  href={`/submissions/${b.ref}`}
-                                  title={`${formatRef(b.ref)}：通過 ${b.passed}／${b.total} 筆測資`}
-                                  className={
-                                    "underline-offset-4 hover:underline " +
-                                    (p.score > 0 && b.points >= p.score ? "font-semibold text-success" : "")
-                                  }
-                                >
-                                  {formatPoints(b.points)}
-                                </Link>
-                              ) : (
-                                <span className="text-zinc-400">—</span>
-                              )}
-                            </td>
-                          );
-                        })}
-                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatPoints(r.points)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-zinc-500">
-                          {r.passed}／{r.total}
-                        </td>
-                        <td className={`px-3 py-2 whitespace-nowrap ${statusClass[r.status]}`}>
-                          {gradeStatusLabels[r.status]}
-                        </td>
-                        <td className="px-3 py-2 text-right tabular-nums">
-                          {r.submissions > 0 ? (
+              <Table
+                head={
+                  <>
+                    <th className={th}>學號</th>
+                    {problems.map((p) => (
+                      <th key={p.problemId} className={`${th} text-right`} title={p.title}>
+                        {p.label}
+                        <span className="font-normal text-zinc-400">／{p.score}</span>
+                      </th>
+                    ))}
+                    <th className={`${th} text-right`}>總分</th>
+                    <th className={`${th} text-right`}>測資</th>
+                    <th className={th}>狀態</th>
+                    <th className={`${th} text-right`}>提交</th>
+                    <th className={th}>最後提交</th>
+                  </>
+                }
+              >
+                {rows.map((r) => (
+                  <tr key={r.userId}>
+                    <td className="px-3 py-2 font-medium tabular-nums">{r.account}</td>
+                    {problems.map((p) => {
+                      const b = r.counted.get(p.problemId);
+                      return (
+                        <td key={p.problemId} className="px-3 py-2 text-right tabular-nums">
+                          {b ? (
                             <Link
-                              href={`${base}/submissions?student=${encodeURIComponent(r.account)}`}
-                              className="underline-offset-4 hover:underline"
+                              href={`/submissions/${b.ref}`}
+                              title={`${formatRef(b.ref)}：通過 ${b.passed}／${b.total} 筆測資`}
+                              className={
+                                "underline-offset-4 hover:underline " +
+                                (p.score > 0 && b.points >= p.score ? "font-semibold text-success" : "")
+                              }
                             >
-                              {r.submissions}
+                              {formatPoints(b.points)}
                             </Link>
                           ) : (
-                            <span className="text-zinc-400">0</span>
+                            <span className="text-zinc-400">—</span>
                           )}
                         </td>
-                        <td className="px-3 py-2 tabular-nums whitespace-nowrap text-zinc-500">
-                          {r.lastSubmittedAt ? dateTimeFormat.format(r.lastSubmittedAt) : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      );
+                    })}
+                    <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatPoints(r.points)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-zinc-500">
+                      {r.passed}／{r.total}
+                    </td>
+                    <td className={`px-3 py-2 whitespace-nowrap ${statusClass[r.status]}`}>
+                      {gradeStatusLabels[r.status]}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {r.submissions > 0 ? (
+                        <Link
+                          href={`${base}/submissions?student=${encodeURIComponent(r.account)}`}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {r.submissions}
+                        </Link>
+                      ) : (
+                        <span className="text-zinc-400">0</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums whitespace-nowrap text-zinc-500">
+                      {r.lastSubmittedAt ? dateTimeFormat.format(r.lastSubmittedAt) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
             )}
           </section>
 
@@ -263,32 +263,29 @@ async function Grades({ params }: { params: Promise<{ id: string; assignmentId: 
 
                 <div className="flex flex-col gap-2">
                   <h4 className="text-sm font-medium">各題平均得分</h4>
-                  <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-                        <tr>
-                          <th className={th}>題目</th>
-                          <th className={`${th} text-right`}>平均</th>
-                          <th className={`${th} text-right`}>配分</th>
-                          <th className={`${th} text-right`}>得分率</th>
-                          <th className={`${th} text-right`}>滿分人數</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                        {stats.perProblem.map((p) => (
-                          <tr key={p.problemId}>
-                            <td className="px-3 py-2">
-                              <span className="font-semibold">{p.label}</span> {p.title}
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatPoints(p.average)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{p.score}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{p.rate === null ? "—" : percent(p.rate)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{p.full}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <Table
+                    head={
+                      <>
+                        <th className={th}>題目</th>
+                        <th className={`${th} text-right`}>平均</th>
+                        <th className={`${th} text-right`}>配分</th>
+                        <th className={`${th} text-right`}>得分率</th>
+                        <th className={`${th} text-right`}>滿分人數</th>
+                      </>
+                    }
+                  >
+                    {stats.perProblem.map((p) => (
+                      <tr key={p.problemId}>
+                        <td className="px-3 py-2">
+                          <span className="font-semibold">{p.label}</span> {p.title}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatPoints(p.average)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{p.score}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{p.rate === null ? "—" : percent(p.rate)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{p.full}</td>
+                      </tr>
+                    ))}
+                  </Table>
                 </div>
               </div>
 

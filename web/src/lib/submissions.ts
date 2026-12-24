@@ -142,8 +142,6 @@ export async function listMySubmissions(
   return rows.map((row) => shown(viewer, row));
 }
 
-export type SubmissionListItem = Awaited<ReturnType<typeof listMySubmissions>>[number];
-
 /**
  * A submission by its public `ref` (src/lib/submission-ref.ts), with per-case
  * results, for its owner, teachers and the TAs of its course; null otherwise (→ 404).

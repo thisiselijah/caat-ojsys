@@ -72,8 +72,6 @@ export async function getListedCourses(viewer: Viewer) {
   return list.map((c) => ({ ...c, assignments: rows.filter((a) => a.courseId === c.id) }));
 }
 
-export type ListedCourse = Awaited<ReturnType<typeof getListedCourses>>[number];
-
 /**
  * A course page is open to its members; teachers may open any course (to
  * preview what students see). Returns null otherwise, which callers turn into a 404.

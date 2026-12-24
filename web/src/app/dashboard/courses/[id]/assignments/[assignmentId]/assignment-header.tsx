@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { dateTimeFormat, kindLabels, statusLabels } from "@/lib/assignments";
+import { KindBadge, StatusBadge } from "@/components/assignment-badges";
+import { dateTimeFormat } from "@/lib/dates";
 import { semesterLabels } from "../../../constants";
 import type { LoadedAssignment } from "./data";
 
@@ -29,13 +30,9 @@ export function AssignmentHeader({ data, tab }: { data: LoadedAssignment; tab: A
           {course.nameZh} · {course.year} 學年度 {semesterLabels[course.semester]}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium dark:bg-zinc-800">
-            {kindLabels[a.kind]}
-          </span>
+          <KindBadge kind={a.kind} />
           <h2 className="text-xl font-semibold tracking-tight">{a.title}</h2>
-          <span className={`rounded-full px-2 py-0.5 text-xs ${statusLabels[status].className}`}>
-            {statusLabels[status].label}
-          </span>
+          <StatusBadge status={status} />
         </div>
         <p className="text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
           {dateTimeFormat.format(a.startsAt)} ~ {dateTimeFormat.format(a.endsAt)}

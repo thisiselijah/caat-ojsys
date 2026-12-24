@@ -8,12 +8,12 @@ import {
   TITLE_MAX,
   countedRule,
   countedRuleLabels,
-  dateTimeFormat,
   kindLabels,
   parseTaipeiInput,
   scoringLabels,
 } from "@/lib/assignments";
 import type { AssignmentKind } from "@/db/schema";
+import { dateTimeFormat } from "@/lib/dates";
 import { ALL_LANGUAGES, languages as languageList } from "@/lib/languages";
 import type { AssignmentField } from "./actions";
 import { UseNetworkButton } from "./use-network-button";

@@ -2,12 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { timeFormat } from "@/lib/dates";
 
 const INTERVAL_MS = 5000;
 /** Three refreshes missed: say the figures may be old. */
 const STALE_AFTER_MS = 15_000;
-
-const clock = new Intl.DateTimeFormat("zh-TW", { timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Taipei" });
 
 /**
  * `serverNow` null: the page could not reach the database, and has no figures.
@@ -65,9 +64,9 @@ export function MonitorRefresh({ serverNow }: { serverNow: number | null }) {
   if (serverNow === null) return <p className="text-xs text-zinc-500">每 5 秒重試</p>;
   return stale ? (
     <p role="alert" className="text-xs font-medium tabular-nums text-danger">
-      資料停在 {clock.format(new Date(serverNow))}，可能已過時：連不上網站，請檢查網路或網站是否還在執行
+      資料停在 {timeFormat.format(new Date(serverNow))}，可能已過時：連不上網站，請檢查網路或網站是否還在執行
     </p>
   ) : (
-    <p className="text-xs tabular-nums text-zinc-500">更新於 {clock.format(new Date(serverNow))}，每 5 秒更新</p>
+    <p className="text-xs tabular-nums text-zinc-500">更新於 {timeFormat.format(new Date(serverNow))}，每 5 秒更新</p>
   );
 }

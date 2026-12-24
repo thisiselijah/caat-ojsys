@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useMemo, useState, type ReactNode } from "react";
 import { fieldClass } from "@/components/form-styles";
+import { Table } from "@/components/table";
 
 export type AccountRow = {
   id: number;
@@ -18,7 +19,7 @@ const fold = (s: string) => s.normalize("NFKC").toLowerCase();
  * The account table, with a search above it. Every word must be found (in any
  * order): "助教 程式" is the TAs of a course with 程式 in its name.
  */
-export function AccountSearch({ rows, head }: { rows: AccountRow[]; head: ReactNode }) {
+export function AccountSearch({ rows, head }: { rows: AccountRow[]; /** The header cells. */ head: ReactNode }) {
   const [query, setQuery] = useState("");
   // Typing stays quick with thousands of rows: the table follows a beat behind.
   const words = fold(useDeferredValue(query)).split(/\s+/).filter(Boolean);
@@ -45,21 +46,16 @@ export function AccountSearch({ rows, head }: { rows: AccountRow[]; head: ReactN
           className={`w-full sm:w-72 ${fieldClass}`}
         />
       </div>
-      <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-        <table className="w-full text-left text-sm">
-          {head}
-          <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-            {shown.map((r) => r.row)}
-            {shown.length === 0 && (
-              <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
-                  沒有符合「{query.trim()}」的帳號。
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <Table head={head}>
+        {shown.map((r) => r.row)}
+        {shown.length === 0 && (
+          <tr>
+            <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
+              沒有符合「{query.trim()}」的帳號。
+            </td>
+          </tr>
+        )}
+      </Table>
     </section>
   );
 }

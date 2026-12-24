@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
+import { Table } from "@/components/table";
 import { getCurrentUser } from "@/lib/auth";
+import { dateTimeSecondsFormat } from "@/lib/dates";
 import { languageLabel } from "@/lib/languages";
 import { casesLabel, pointsLabel } from "@/lib/scoring";
 import { formatRef, parseRef } from "@/lib/submission-ref";
@@ -11,13 +13,6 @@ import { Narrow } from "../../narrow";
 import { VerdictBadge } from "../../verdict-badge";
 import { AutoRefresh } from "../auto-refresh";
 import { allowedHere, enforceExamLock } from "@/lib/exam";
-
-const dateTimeFormat = new Intl.DateTimeFormat("zh-TW", {
-  dateStyle: "medium",
-  timeStyle: "medium",
-  hourCycle: "h23",
-  timeZone: "Asia/Taipei",
-});
 
 export default function SubmissionPage(props: PageProps<"/submissions/[ref]">) {
   return (
@@ -88,7 +83,7 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
           <dt className="text-zinc-500">語言</dt>
           <dd>{languageLabel(s.language)}</dd>
           <dt className="text-zinc-500">提交時間</dt>
-          <dd className="tabular-nums">{dateTimeFormat.format(s.createdAt)}</dd>
+          <dd className="tabular-nums">{dateTimeSecondsFormat.format(s.createdAt)}</dd>
           {s.timeMs !== null && (
             <>
               <dt className="text-zinc-500">最長時間／最大記憶體</dt>
@@ -114,33 +109,30 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
           <h2 className="font-medium">
             測資結果 <span className="text-sm font-normal text-zinc-500">（通過 {passed}／{s.results.length}）</span>
           </h2>
-          <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-                <tr>
-                  <th className="px-4 py-2 font-medium">#</th>
-                  <th className="px-4 py-2 font-medium">結果</th>
-                  <th className="px-4 py-2 text-right font-medium">時間</th>
-                  <th className="px-4 py-2 text-right font-medium">記憶體</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {s.results.map((r) => (
-                  <tr key={r.position}>
-                    <td className="px-4 py-2 tabular-nums">
-                      {r.position}
-                      {r.isSample && <span className="ml-2 text-xs text-info">範例</span>}
-                    </td>
-                    <td className="px-4 py-2">
-                      <VerdictBadge verdict={r.verdict} />
-                    </td>
-                    <td className="px-4 py-2 text-right tabular-nums">{r.timeMs} ms</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{(r.memoryKb / 1024).toFixed(1)} MB</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table
+            head={
+              <>
+                <th className="px-4 py-2 font-medium">#</th>
+                <th className="px-4 py-2 font-medium">結果</th>
+                <th className="px-4 py-2 text-right font-medium">時間</th>
+                <th className="px-4 py-2 text-right font-medium">記憶體</th>
+              </>
+            }
+          >
+            {s.results.map((r) => (
+              <tr key={r.position}>
+                <td className="px-4 py-2 tabular-nums">
+                  {r.position}
+                  {r.isSample && <span className="ml-2 text-xs text-info">範例</span>}
+                </td>
+                <td className="px-4 py-2">
+                  <VerdictBadge verdict={r.verdict} />
+                </td>
+                <td className="px-4 py-2 text-right tabular-nums">{r.timeMs} ms</td>
+                <td className="px-4 py-2 text-right tabular-nums">{(r.memoryKb / 1024).toFixed(1)} MB</td>
+              </tr>
+            ))}
+          </Table>
         </section>
       )}
 

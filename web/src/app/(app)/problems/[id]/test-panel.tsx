@@ -1,4 +1,4 @@
-import { sampleVerdictInfo, type LinePiece, type SampleDiff, type TestResult } from "@/lib/test-run";
+import type { LinePiece, SampleDiff, TestResult } from "@/lib/test-run";
 
 export type TestState =
   | { status: "idle" }
@@ -41,19 +41,13 @@ export function TestPanel({ test, code, sampleCount }: { test: TestState; code: 
         <span className={`font-medium ${all ? "text-success" : "text-danger"}`}>
           {all ? "範例全部正確" : "範例未全部正確"}（{passed}／{result.samples.length}）
         </span>
-        {/* <span className="text-zinc-500">測試只看範例測資、不看時間，不算提交</span> */}
         {stale}
       </p>
       <ul className="flex flex-col gap-1.5">
-        {result.samples.map((verdict, i) => (
+        {result.samples.map((_, i) => (
           // The samples have no identity of their own here: their order is the statement's.
           <li key={i} className="flex flex-col gap-1">
-            <span className="flex items-center gap-2">
-              <span className="w-14 shrink-0 text-zinc-500">範例 {i + 1}</span>
-              {/* <span className={`rounded px-1.5 py-0.5 font-medium ${sampleVerdictInfo[verdict].className}`}>
-                {sampleVerdictInfo[verdict].label}
-              </span> */}
-            </span>
+            <span className="w-14 shrink-0 text-zinc-500">範例 {i + 1}</span>
             {result.diffs?.[i] && <Difference diff={result.diffs[i]} />}
           </li>
         ))}

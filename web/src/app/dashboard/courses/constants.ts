@@ -20,8 +20,3 @@ export function compareMembers(
 ): number {
   return roleOrder.indexOf(a.role) - roleOrder.indexOf(b.role) || a.account.localeCompare(b.account);
 }
-
-export const dateFormat = new Intl.DateTimeFormat("zh-TW", {
-  dateStyle: "medium",
-  timeZone: "Asia/Taipei",
-});

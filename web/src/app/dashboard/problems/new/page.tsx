@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { requireStaff } from "@/lib/auth";
-import { createProblem } from "../actions";
 import { ProblemForm } from "../problem-form";
 
 export default function NewProblemPage() {
@@ -26,5 +25,5 @@ export default function NewProblemPage() {
 
 async function Form() {
   await requireStaff();
-  return <ProblemForm action={createProblem} submitLabel="建立並繼續" />;
+  return <ProblemForm />;
 }

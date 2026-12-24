@@ -249,13 +249,6 @@ export function EditorPanel({
           <div className="h-105 overflow-hidden rounded-lg border border-zinc-300 text-sm @4xl:h-auto @4xl:min-h-0 @4xl:flex-1 dark:border-zinc-700">
             <SourceEditor language={lang} value={code} onChange={editCode} />
           </div>
-
-          <p className="flex flex-wrap gap-x-3 text-xs text-zinc-500">
-            {/* <span className="tabular-nums">
-              {code.split("\n").length} 行 · {(bytes / 1024).toFixed(1)} KB
-            </span>
-            <span>草稿已自動儲存在瀏覽器</span> */}
-          </p>
         </div>
       }
       second={
@@ -290,7 +283,7 @@ export function EditorPanel({
                 title={cantSubmit ?? (coolingDown ? `${cooldown} 秒後可以再提交` : undefined)}
                 className={primaryButton}
               >
-                {submitting ? (mine && mine.failures === 0 ? "提交中…" : "等待送出…") : coolingDown ? `提交（${cooldown}）` : "提交"}
+                {submitting ? (mine && mine.failures === 0 ? "提交中…" : "等待送出…") : coolingDown ? `提交 (${cooldown})` : "提交"}
               </button>
             </span>
             <SubmitNote outcome={note} onGone={clearOutcome} blocked={blockedNotes(cantTest, cantSubmit)} />

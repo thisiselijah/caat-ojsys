@@ -3,13 +3,14 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser, isTeacher } from "@/lib/auth";
-import { dateTimeFormat } from "@/lib/assignments";
 import { examStartsIn, getListedCourses } from "@/lib/student";
 import { RefreshAtExamStart } from "@/app/(app)/refresh-at-exam-start";
 import { roleLabels, semesterLabels } from "@/app/dashboard/courses/constants";
 import { getVisibleAnnouncements } from "@/lib/announcements";
 import { AnnouncementBoard } from "../announcement-board";
-import { KindBadge, StatusBadge } from "../assignment-badges";
+import { KindBadge, StatusBadge } from "@/components/assignment-badges";
+import { EmptyState } from "@/components/empty-state";
+import { dateTimeFormat } from "@/lib/dates";
 import { Narrow } from "../narrow";
 import { enforceExamLock } from "@/lib/exam";
 
@@ -63,9 +64,9 @@ async function Overview() {
       <section className="flex flex-col gap-3">
         <h2 className="font-medium">{teacher ? "所有課程" : "我的課程"}</h2>
         {courses.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
+          <EmptyState>
             {teacher ? "還沒有任何課程，請到管理後台的課程管理建立。" : "尚未加入任何課程。請向授課教師索取課程邀請連結。"}
-          </p>
+          </EmptyState>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {courses.map((c) => (

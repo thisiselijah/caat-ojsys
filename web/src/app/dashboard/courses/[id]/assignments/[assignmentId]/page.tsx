@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { and, asc, count, countDistinct, eq, isNull, not, notInArray, sql } from "drizzle-orm";
+import { Badge } from "@/components/badge";
 import { db } from "@/db";
 import { assignmentProblems, problems, submissions, testcases } from "@/db/schema";
 import { PurgeButton } from "@/components/purge-button";
@@ -162,15 +163,15 @@ async function Assignment({
                       {p.judgeable === 0 && (
                         <Link
                           href={`/dashboard/problems/${p.problemId}`}
-                          className="ml-2 rounded-full bg-warning-soft px-2 py-0.5 text-xs text-warning-strong hover:underline"
+                          className="ml-2 hover:underline"
                         >
-                          沒有可 Judge 的測資，提交都會是 0 分
+                          <Badge tone="warning">沒有可 Judge 的測資，提交都會是 0 分</Badge>
                         </Link>
                       )}
                       {!usable(p.can) && (
-                        <span className="ml-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger-strong">
+                        <Badge tone="danger" className="ml-2">
                           只能用 {languageNames(p.can)}，不在本作業的可用語言中：學生無法提交
-                        </span>
+                        </Badge>
                       )}
                     </td>
                     <td className="py-2 pr-4 tabular-nums text-zinc-500">

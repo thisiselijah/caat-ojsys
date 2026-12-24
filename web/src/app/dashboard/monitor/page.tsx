@@ -12,6 +12,9 @@ import { MonitorRefresh } from "./monitor-refresh";
 import { UsageChart } from "./usage-chart";
 import { VerdictGrid } from "./verdict-grid";
 import { VerdictBadge } from "@/app/(app)/verdict-badge";
+import { EmptyState } from "@/components/empty-state";
+import { Table } from "@/components/table";
+import { dateTimeFormat } from "@/lib/dates";
 import { formatRef } from "@/lib/submission-ref";
 
 export const metadata: Metadata = { title: "系統監控 | CAAT OJ" };
@@ -23,13 +26,6 @@ export default function MonitorPage() {
     </Suspense>
   );
 }
-
-const dateTime = new Intl.DateTimeFormat("zh-TW", {
-  dateStyle: "short",
-  timeStyle: "short",
-  hourCycle: "h23",
-  timeZone: "Asia/Taipei",
-});
 
 function duration(seconds: number | null): string {
   if (seconds === null) return "—";
@@ -112,15 +108,15 @@ async function MonitorView() {
             <Stat label="提交到出結果（中位數）" value={duration(day.median)} />
             <Stat label="最慢的 5% 等超過" value={duration(day.p95)} />
           </StatCards>
-          {verdicts.length > 0 ? <VerdictGrid verdicts={verdicts} /> : <Empty>過去 24 小時沒有完成的 Judge。</Empty>}
+          {verdicts.length > 0 ? <VerdictGrid verdicts={verdicts} /> : <EmptyState>過去 24 小時沒有完成的 Judge。</EmptyState>}
         </div>
       </Section>
 
       <Section title="佇列" note={hasMore ? `只列最早的 ${active.length} 筆` : undefined}>
         {active.length === 0 ? (
-          <Empty>佇列是空的。</Empty>
+          <EmptyState>佇列是空的。</EmptyState>
         ) : (
-          <Table head={["#", "類型", "題目", "狀態", "已經過", "次數"]}>
+          <Table head={headCells(["#", "類型", "題目", "狀態", "已經過", "次數"])}>
             {active.map((s) => (
               <tr key={s.id}>
                 <td className="px-4 py-2 tabular-nums">
@@ -145,9 +141,9 @@ async function MonitorView() {
 
       <Section title="最近 7 天的系統錯誤" note="最多 20 筆，含參考解驗證">
         {errors.length === 0 ? (
-          <Empty>沒有系統錯誤。</Empty>
+          <EmptyState>沒有系統錯誤。</EmptyState>
         ) : (
-          <Table head={["#", "類型", "題目", "時間", "原因"]}>
+          <Table head={headCells(["#", "類型", "題目", "時間", "原因"])}>
             {errors.map((s) => (
               <tr key={s.id} className="align-top">
                 <td className="px-4 py-2 tabular-nums">
@@ -156,7 +152,7 @@ async function MonitorView() {
                 <td className="px-4 py-2 whitespace-nowrap">{kindOf(s)}</td>
                 <td className="px-4 py-2">{s.problemTitle}</td>
                 <td className="px-4 py-2 tabular-nums whitespace-nowrap">
-                  {s.judgedAt ? dateTime.format(s.judgedAt) : "—"}
+                  {s.judgedAt ? dateTimeFormat.format(s.judgedAt) : "—"}
                 </td>
                 <td className="min-w-48 px-4 py-2 break-words text-zinc-500">{s.message ?? "—"}</td>
               </tr>
@@ -167,10 +163,10 @@ async function MonitorView() {
 
       <Section title="共用網路" note={`最近 ${SHARED_WINDOW_MINUTES} 分鐘，${SHARED_MIN_ACCOUNTS} 個帳號以上從同一個 IP 連線`}>
         {shared.length === 0 ? (
-          <Empty>沒有。</Empty>
+          <EmptyState>沒有。</EmptyState>
         ) : (
           <>
-            <Table head={["IP", "帳號數", "帳號"]}>
+            <Table head={headCells(["IP", "帳號數", "帳號"])}>
               {shared.map((n) => (
                 <tr key={n.ip} className="align-top">
                   <td className="px-4 py-2 font-mono">{n.ip}</td>
@@ -472,29 +468,9 @@ function SharedAccounts({ accounts }: { accounts: string[] }) {
   );
 }
 
-function Empty({ children }: { children: ReactNode }) {
-  return (
-    <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-      {children}
-    </p>
-  );
-}
-
-function Table({ head, children }: { head: string[]; children: ReactNode }) {
-  return (
-    <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-      <table className="w-full text-left text-sm">
-        <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-          <tr>
-            {head.map((h) => (
-              <th key={h} className="px-4 py-2 font-medium whitespace-nowrap">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">{children}</tbody>
-      </table>
-    </div>
-  );
-}
+const headCells = (names: string[]) =>
+  names.map((name) => (
+    <th key={name} className="px-4 py-2 font-medium whitespace-nowrap">
+      {name}
+    </th>
+  ));

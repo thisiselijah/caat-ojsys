@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { asc, count, desc, eq, inArray } from "drizzle-orm";
+import { Badge } from "@/components/badge";
+import { EmptyState } from "@/components/empty-state";
 import { db } from "@/db";
 import { assignments, courseMembers, courses, submissions } from "@/db/schema";
 import { isTeacher, requireStaff } from "@/lib/auth";
@@ -92,9 +94,9 @@ async function Courses() {
           {teacher ? "所有課程" : "我擔任助教的課程"} <span className="text-sm font-normal text-zinc-500">（{list.length}）</span>
         </h2>
         {list.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+          <EmptyState>
             尚無課程，用上方表單新增第一門課。
-          </p>
+          </EmptyState>
         ) : (
           <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {list.map((c) => (
@@ -146,9 +148,9 @@ function CourseItem({
           <p className="truncate font-medium">{course.nameZh}</p>
           <p className="truncate text-sm text-zinc-500 dark:text-zinc-400">{course.nameEn}</p>
         </div>
-        <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs tabular-nums text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+        <Badge className="shrink-0 tabular-nums">
           {course.year} {semesterLabels[course.semester]}
-        </span>
+        </Badge>
         <span className="hidden w-16 shrink-0 text-right text-xs tabular-nums text-zinc-500 sm:block">
           {memberCount} 人
         </span>

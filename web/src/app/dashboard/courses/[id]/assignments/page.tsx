@@ -2,6 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { asc, count, eq, sql } from "drizzle-orm";
+import { KindBadge, StatusBadge } from "@/components/assignment-badges";
+import { EmptyState } from "@/components/empty-state";
+import { Table } from "@/components/table";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courses, submissions } from "@/db/schema";
 import { isTeacher, requireCourseManager } from "@/lib/auth";
@@ -9,17 +12,12 @@ import { keptSubmissionCounts, keptSubmitterCounts } from "@/lib/deletion";
 import { AssignmentDelete } from "./assignment-delete";
 import { semesterLabels } from "../../constants";
 import { createAssignment } from "./actions";
-import {
-  EXAM_DEFAULT_MINUTES,
-  dateTimeFormat,
-  kindLabels,
-  statusLabels,
-  toTaipeiInput,
-} from "@/lib/assignments";
+import { EXAM_DEFAULT_MINUTES, toTaipeiInput } from "@/lib/assignments";
 import type { AssignmentKind } from "@/db/schema";
 import type { Schedule } from "./assignment-fields";
 import { CreateAssignmentForm } from "./create-assignment-form";
 import { assignmentStatusSql } from "@/lib/assignment-status";
+import { dateTimeFormat } from "@/lib/dates";
 import { currentNetwork } from "@/lib/exam";
 
 export default function CourseAssignmentsPage(props: PageProps<"/dashboard/courses/[id]/assignments">) {
@@ -106,89 +104,75 @@ async function Assignments({ params }: { params: Promise<{ id: string }> }) {
           }
         />
         {list.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+          <EmptyState>
             尚無作業或考試。
-          </p>
+          </EmptyState>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
-                <tr>
-                  <th className="px-4 py-2 font-medium">類型</th>
-                  <th className="px-4 py-2 font-medium">名稱</th>
-                  <th className="px-4 py-2 font-medium">開放時間</th>
-                  <th className="px-4 py-2 font-medium">狀態</th>
-                  <th className="px-4 py-2 text-right font-medium">題數／總分</th>
-                  <th className="px-4 py-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {list.map((a) => (
-                  <tr key={a.id} className="align-top">
-                    <td className="px-4 py-3">
-                      <span
-                        className={
-                          "rounded-full px-2 py-0.5 text-xs font-medium " +
-                          (a.kind === "exam"
-                            ? "bg-warning-soft text-warning-strong"
-                            : "bg-info-soft text-info-strong")
-                        }
-                      >
-                        {kindLabels[a.kind]}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Link
-                        href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
-                        className="font-medium underline-offset-4 hover:underline"
-                      >
-                        {a.title}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 tabular-nums text-zinc-600 dark:text-zinc-300">
-                      {/* 「~」 after the start, so the start and end times line up on the left. */}
-                      <div className="whitespace-nowrap">
-                        {dateTimeFormat.format(a.startsAt)} <span className="text-zinc-400">~</span>
-                      </div>
-                      <div className="whitespace-nowrap">{dateTimeFormat.format(a.endsAt)}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${statusLabels[a.status].className}`}>
-                        {statusLabels[a.status].label}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums">
-                      {a.problemCount} 題／{a.totalScore} 分
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="flex flex-col items-end gap-1">
-                        <Link
-                          href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
-                          className="text-sm font-medium underline-offset-4 hover:underline"
-                        >
-                          編輯與題目 →
-                        </Link>
-                        <Link
-                          href={`/dashboard/courses/${course.id}/assignments/${a.id}/grades`}
-                          className="text-sm font-medium underline-offset-4 hover:underline"
-                        >
-                          成績 →
-                        </Link>
-                        <AssignmentDelete
-                          courseId={course.id}
-                          assignment={a}
-                          submissions={kept.get(a.id) ?? 0}
-                          students={submitters.get(a.id) ?? 0}
-                          problems={a.problemCount}
-                          teacher={teacher}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table
+            head={
+              <>
+                <th className="px-4 py-2 font-medium">類型</th>
+                <th className="px-4 py-2 font-medium">名稱</th>
+                <th className="px-4 py-2 font-medium">開放時間</th>
+                <th className="px-4 py-2 font-medium">狀態</th>
+                <th className="px-4 py-2 text-right font-medium">題數／總分</th>
+                <th className="px-4 py-2" />
+              </>
+            }
+          >
+            {list.map((a) => (
+              <tr key={a.id} className="align-top">
+                <td className="px-4 py-3">
+                  <KindBadge kind={a.kind} />
+                </td>
+                <td className="px-4 py-3">
+                  <Link
+                    href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
+                    className="font-medium underline-offset-4 hover:underline"
+                  >
+                    {a.title}
+                  </Link>
+                </td>
+                <td className="px-4 py-3 tabular-nums text-zinc-600 dark:text-zinc-300">
+                  {/* 「~」 after the start, so the start and end times line up on the left. */}
+                  <div className="whitespace-nowrap">
+                    {dateTimeFormat.format(a.startsAt)} <span className="text-zinc-400">~</span>
+                  </div>
+                  <div className="whitespace-nowrap">{dateTimeFormat.format(a.endsAt)}</div>
+                </td>
+                <td className="px-4 py-3">
+                  <StatusBadge status={a.status} />
+                </td>
+                <td className="px-4 py-3 text-right tabular-nums">
+                  {a.problemCount} 題／{a.totalScore} 分
+                </td>
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                  <div className="flex flex-col items-end gap-1">
+                    <Link
+                      href={`/dashboard/courses/${course.id}/assignments/${a.id}`}
+                      className="text-sm font-medium underline-offset-4 hover:underline"
+                    >
+                      編輯與題目 →
+                    </Link>
+                    <Link
+                      href={`/dashboard/courses/${course.id}/assignments/${a.id}/grades`}
+                      className="text-sm font-medium underline-offset-4 hover:underline"
+                    >
+                      成績 →
+                    </Link>
+                    <AssignmentDelete
+                      courseId={course.id}
+                      assignment={a}
+                      submissions={kept.get(a.id) ?? 0}
+                      students={submitters.get(a.id) ?? 0}
+                      problems={a.problemCount}
+                      teacher={teacher}
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </Table>
         )}
       </section>
     </>

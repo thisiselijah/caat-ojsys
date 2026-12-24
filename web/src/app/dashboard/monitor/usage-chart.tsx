@@ -1,10 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { hourMinuteFormat } from "@/lib/dates";
 
 type Minute = { t: number; submitted: number; median: number | null };
-
-const hhmm = new Intl.DateTimeFormat("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Taipei" });
 
 function seconds(x: number): string {
   return x < 10 ? `${x.toFixed(1)} 秒` : `${Math.round(x)} 秒`;
@@ -33,7 +32,7 @@ export function UsageChart({ minutes }: { minutes: Minute[] }) {
     <div className="flex flex-col gap-3">
       <p aria-live="polite" className="min-h-5 text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
         {picked
-          ? `${hhmm.format(picked.t)}　提交 ${picked.submitted} 筆　提交到出結果（中位數）${picked.median === null ? "—" : seconds(picked.median)}`
+          ? `${hourMinuteFormat.format(picked.t)}　提交 ${picked.submitted} 筆　提交到出結果（中位數）${picked.median === null ? "—" : seconds(picked.median)}`
           : `這 ${minutes.length} 分鐘共 ${total} 筆提交。指著任一分鐘看數字。`}
       </p>
       <Columns
@@ -56,7 +55,7 @@ export function UsageChart({ minutes }: { minutes: Minute[] }) {
         {minutes
           .filter((_, i) => i % 15 === 0 || i === minutes.length - 1)
           .map((m) => (
-            <span key={m.t}>{hhmm.format(m.t)}</span>
+            <span key={m.t}>{hourMinuteFormat.format(m.t)}</span>
           ))}
       </div>
       <details className="text-xs">
@@ -73,7 +72,7 @@ export function UsageChart({ minutes }: { minutes: Minute[] }) {
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
               {minutes.toReversed().map((m) => (
                 <tr key={m.t}>
-                  <td className="px-3 py-1">{hhmm.format(m.t)}</td>
+                  <td className="px-3 py-1">{hourMinuteFormat.format(m.t)}</td>
                   <td className="px-3 py-1 text-right">{m.submitted}</td>
                   <td className="px-3 py-1 text-right">{m.median === null ? "—" : seconds(m.median)}</td>
                 </tr>

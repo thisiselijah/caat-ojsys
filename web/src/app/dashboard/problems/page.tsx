@@ -2,6 +2,8 @@ import Link from "next/link";
 import Form from "next/form";
 import { Suspense } from "react";
 import { desc, eq, not, sql } from "drizzle-orm";
+import { Badge } from "@/components/badge";
+import { EmptyState } from "@/components/empty-state";
 import { db } from "@/db";
 import { assignmentProblems, assignments, courses, problemLanguages, problems, testcases, users, type Verdict } from "@/db/schema";
 import { isTeacher, requireStaff } from "@/lib/auth";
@@ -144,9 +146,9 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
 
   if (all.length === 0) {
     return (
-      <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+      <EmptyState>
         題庫中還沒有題目，按右上角「新增題目」開始。
-      </p>
+      </EmptyState>
     );
   }
 
@@ -181,9 +183,9 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
       </Form>
 
       {list.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+        <EmptyState>
           沒有符合的題目。
-        </p>
+        </EmptyState>
       ) : (
         // Overflow stays visible on wide screens, or the hints would be cut off.
         <div className="overflow-x-auto rounded-xl border border-zinc-200 md:overflow-visible dark:border-zinc-800">
@@ -280,9 +282,7 @@ async function ProblemTable({ searchParams }: { searchParams: Promise<Record<str
                             </ul>
                           </HoverHint>
                           {examNow.length > 0 && (
-                            <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger-strong">
-                              考試進行中
-                            </span>
+                            <Badge tone="danger">考試進行中</Badge>
                           )}
                         </span>
                       )}

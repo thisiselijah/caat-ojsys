@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { dateTimeFormat, examLocksSoon, parseTaipeiInput } from "@/lib/assignments";
+import { examLocksSoon, parseTaipeiInput } from "@/lib/assignments";
+import { dateTimeFormat } from "@/lib/dates";
 import type { Schedule } from "./assignment-fields";
 
 /**

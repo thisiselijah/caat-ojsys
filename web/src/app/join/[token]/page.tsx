@@ -4,8 +4,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { courses } from "@/db/schema";
 import { semesterLabels } from "@/app/dashboard/courses/constants";
+import { CenteredCard } from "@/components/centered-card";
 import { requestJoin } from "../actions";
-import { JoinCard } from "../join-card";
 import { RequestJoinForm } from "./request-join-form";
 
 export const metadata: Metadata = {
@@ -15,11 +15,11 @@ export const metadata: Metadata = {
 
 export default function JoinPage(props: PageProps<"/join/[token]">) {
   return (
-    <JoinCard>
+    <CenteredCard>
       <Suspense fallback={<p className="text-sm text-zinc-500">載入中…</p>}>
         <Join params={props.params} />
       </Suspense>
-    </JoinCard>
+    </CenteredCard>
   );
 }
 

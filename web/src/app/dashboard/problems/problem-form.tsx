@@ -4,7 +4,7 @@ import { useActionState, useRef, useState } from "react";
 import { useFieldErrors } from "@/components/field-errors";
 import { primaryButtonClass } from "@/components/form-styles";
 import { Markdown } from "@/components/markdown";
-import type { ProblemField, ProblemFormState } from "./actions";
+import { createProblem, type ProblemField } from "./actions";
 import { DESCRIPTION_MAX, MEMORY_LIMIT_MB, TIME_LIMIT_MS, TITLE_MAX } from "./constants";
 import { Flash } from "@/components/flash";
 
@@ -16,14 +16,8 @@ const tabClass = (active: boolean) =>
   (active ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800");
 
 /** Title, limits and statement of a new problem; editing happens in its workbench ([id]/). */
-export function ProblemForm({
-  action,
-  submitLabel,
-}: {
-  action: (prev: ProblemFormState, formData: FormData) => Promise<ProblemFormState>;
-  submitLabel: string;
-}) {
-  const [state, formAction, pending] = useActionState(action, undefined);
+export function ProblemForm() {
+  const [state, formAction, pending] = useActionState(createProblem, undefined);
   const { box, cls, props, message } = useFieldErrors<ProblemField>(state);
   const statement = useRef<HTMLTextAreaElement>(null);
   const [description, setDescription] = useState(state?.description ?? "");
@@ -130,7 +124,7 @@ export function ProblemForm({
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending} className={primaryButtonClass}>
-          {pending ? "儲存中…" : submitLabel}
+          {pending ? "儲存中…" : "建立並繼續"}
         </button>
         {state && !state.field && (
           <Flash of={state} tone={state.status}>

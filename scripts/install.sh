@@ -701,8 +701,10 @@ Let's Encrypt 需要 DNS 已經指到這台、80 port 連得進來；
 跳過的話網站只在本機 127.0.0.1:3000，之後照 docs/deploy/install.md 設定。" \
   letsencrypt "用 Let's Encrypt 免費申請" \
   files "已經有憑證檔（例如學校提供的）" \
+  interim "還沒有憑證：先用自簽的，只能用網域連線" \
   skip "先跳過 Nginx"
 fi
+certbot_reason="" # why there is no Let's Encrypt certificate, when it was refused
 interim_ip="" # Let's Encrypt without DNS yet: the IP used until it works
 case "$tls" in
   letsencrypt)
@@ -735,6 +737,10 @@ https://letsencrypt.org/repository/
     ask cert check_cert "憑證檔（含中繼憑證的 fullchain）的路徑："
     ask key check_key "私鑰檔的路徑："
     ;;
+  interim)
+    cert=/etc/ssl/certs/caat-oj.crt
+    key=/etc/ssl/private/caat-oj.key
+    ;;
 esac
 if [ "$tls" != skip ]; then
   needed=(nginx)
@@ -763,6 +769,7 @@ fi
 case "$tls" in
   letsencrypt) tls_label="$([ -n "$interim_ip" ] && echo "DNS 生效前先用自簽憑證（${domain} 與 ${interim_ip}），之後再執行一次換成 Let's Encrypt" || echo "Let's Encrypt")" ;;
   files) tls_label="$cert" ;;
+  interim) tls_label="先用自簽憑證，只能用 ${domain} 連線，之後再執行一次換成正式憑證" ;;
   selfsigned) tls_label="自簽憑證（自動產生，給 ${domain}）" ;;
   *) tls_label="先跳過 Nginx" ;;
 esac
@@ -1064,7 +1071,23 @@ ${other_error}"
       run $SUDO certbot certonly --webroot -w /var/www/html -d "$domain" "${contact[@]}"
     elif ! $SUDO certbot certonly --webroot -w /var/www/html -d "$domain" --cert-name "$domain" \
       --non-interactive --agree-tos "${contact[@]}" 2>&1 | tee "$work_dir/certbot.log"; then
-      die "申請不到憑證：$(explain_certbot "$work_dir/certbot.log")"
+      certbot_reason="$(explain_certbot "$work_dir/certbot.log")"
+      # DNS works, only the certificate is missing: no reason to leave the site down, or
+      # open to its IP from the run before DNS worked. A site with a certificate of its
+      # own (files) stays as it is.
+      if grep -E 'Type: *dns' "$work_dir/certbot.log" >/dev/null ||
+        { [ -e /etc/nginx/sites-available/caat-oj ] &&
+          ! grep -E 'ssl_certificate +(/etc/ssl/certs/caat-oj\.crt|/etc/letsencrypt/live/)' /etc/nginx/sites-available/caat-oj >/dev/null; }; then
+        die "申請不到憑證：${certbot_reason}"
+      fi
+      warn "申請不到憑證，先用自簽的：${certbot_reason}"
+      $SUDO rm -f /etc/nginx/sites-enabled/00-caat-oj-acme
+      acme_site=""
+      tls=interim
+      cert=/etc/ssl/certs/caat-oj.crt
+      key=/etc/ssl/private/caat-oj.key
+      self_signed "DNS:$domain"
+      return
     fi
     run $SUDO rm -f /etc/nginx/sites-enabled/00-caat-oj-acme
     acme_site=""
@@ -1123,6 +1146,7 @@ else
   [ -f /proc/net/if_inet6 ] && [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 0)" = 0 ] || ipv6=0
   if [ -n "$interim_ip" ]; then self_signed "DNS:$domain,IP:$interim_ip"
   elif [ "$tls" = selfsigned ]; then self_signed "IP:$domain"
+  elif [ "$tls" = interim ]; then self_signed "DNS:$domain"
   elif [ "$tls" = letsencrypt ]; then letsencrypt
   fi
   sed -e "s#/etc/letsencrypt/live/oj.example.edu.tw/fullchain.pem#$cert#" \
@@ -1138,6 +1162,7 @@ else
       sed -e '/^# 用 IP 或其他網域名稱連進來的一律不理/,/^}/d' \
         -e 's/^\(  listen [^;]*\);/\1 default_server;/' \
         -e '/Strict-Transport-Security/d' -e '/瀏覽器一年內只用 HTTPS/d'
+    elif [ "$tls" = interim ]; then sed -e '/Strict-Transport-Security/d' -e '/瀏覽器一年內只用 HTTPS/d'
     else cat; fi >"$work_dir/site.new"
   install_site <"$work_dir/site.new"
 fi
@@ -1180,6 +1205,11 @@ if [ "$tls" != skip ]; then
   elif [ -n "$interim_ip" ]; then
     check="DNS 生效前先用 https://${interim_ip} 連線（自簽憑證，瀏覽器會警告，略過即可）。
 DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt。"
+  elif [ "$tls" = interim ]; then
+    check="https://${domain} 回應正常，只能用這個網域連線，直接打 IP 會斷線。
+憑證是自簽的，瀏覽器會警告，略過即可。有正式憑證、或可以申請時，再執行一次 scripts/install.sh。"
+    [ -z "$certbot_reason" ] || check+="
+這次申請不到 Let's Encrypt：${certbot_reason}"
   elif [ "$tls" = selfsigned ]; then
     check="https://${domain} 回應正常。憑證是自簽的：學生的瀏覽器第一次連線會警告，略過即可。"
   else

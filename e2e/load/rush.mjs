@@ -151,10 +151,13 @@ function program(problem) {
   return { language, code };
 }
 
+// As if edited since: the site refuses the same code again while it waits to be judged.
+const edited = ({ language, code, ...rest }) => ({ ...rest, language, code: `${code}\n${language === "python" ? "#" : "//"} ${randomUUID()}\n` });
+
 // The browser's pending sender for one press: resend until answered.
 async function press(st, problem) {
   const key = randomUUID();
-  const { kind, language, code } = program(problem);
+  const { kind, language, code } = edited(program(problem));
   const pressedAt = now();
   events.pressed++;
   for (let failures = 0; ; failures++) {
@@ -295,7 +298,7 @@ async function troublemaker(i) {
       const problem = anyProblem();
       const [name, make] = ATTACKS[nextSubmit % ATTACKS.length];
       badEvents.pressed++;
-      const res = await action(st, page(problem), SUBMIT, [{ key: randomUUID(), problemId: problem, assignmentId: ASSIGNMENT, ...make(problem) }], "submit");
+      const res = await action(st, page(problem), SUBMIT, [{ key: randomUUID(), problemId: problem, assignmentId: ASSIGNMENT, ...edited(make(problem)) }], "submit");
       if (!res.value?.ok) return;
       nextSubmit++;
       badEvents.accepted++;

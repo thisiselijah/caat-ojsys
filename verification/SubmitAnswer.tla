@@ -61,7 +61,7 @@ VARIABLES
     answer,     \* the answer in localStorage: "none", "stored", or "taken" by the editor
     pending,    \* the press is still in the pending list
     waiting,    \* the editor's myKey, as of the last render: it waits for this answer
-    shown,      \* the editor showed the answer: 已提交 …, and the cooldown started
+    shown,      \* the editor took the answer: the button works again, and the cooldown started
     arrived     \* the server's answer came back to one of the tabs
 
 vars == <<listeners, gen, events, disp, renderDue, renders, answer, pending, waiting, shown, arrived>>

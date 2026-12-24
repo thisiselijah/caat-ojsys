@@ -11,7 +11,6 @@ import type { AssignmentStatus } from "@/lib/assignments";
 import { draftKey } from "@/lib/draft-key";
 import { addPending, dismissAnswer, newKey, onPendingChange, readAnswers } from "@/lib/pending-submissions";
 import { DEFAULT_LANGUAGE, MAX_SOURCE_BYTES, getLanguage, languageNames, type LanguageId } from "@/lib/languages";
-import { formatRef } from "@/lib/submission-ref";
 import type { TestResult } from "@/lib/test-run";
 import { SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
 import { LANG_KEY, load, remove, removeLegacyDrafts, save } from "./draft-storage";
@@ -25,7 +24,7 @@ const PRACTICE = "practice";
 const NO_TARGET = "";
 
 /** The answer to the last submit. `waiting`: not sent yet, it stays until it is. */
-type Outcome = { ok: boolean; text: string; waiting?: boolean };
+type Outcome = { text: string; waiting?: boolean };
 
 const statusNote: Record<AssignmentStatus, string> = { open: "", upcoming: "（未開始）", ended: "（已截止）" };
 
@@ -191,8 +190,8 @@ export function EditorPanel({
     dismissAnswer(myKey); // shown here, not in the banner
     setMyKey(null);
     const { result } = answer;
-    if (!result.ok) return setOutcome({ ok: false, text: result.error });
-    setOutcome({ ok: true, text: `已提交 ${formatRef(result.ref)}，Judge 完成後會顯示在下方。` });
+    if (!result.ok) return setOutcome({ text: result.error });
+    // Accepted: no note, which would move the panel below. The list there shows it.
     if (!isPractice) startCooldown();
     setPanel("submissions");
     reload();
@@ -200,7 +199,7 @@ export function EditorPanel({
   useEffect(() => onPendingChange(() => takeAnswer()), []);
   const note: Outcome | null =
     mine && mine.failures > 0
-      ? { ok: false, waiting: true, text: "伺服器暫時無法連線：這次提交存在這台電腦上，恢復後會自動送出，不用再按提交。" }
+      ? { waiting: true, text: "伺服器暫時無法連線：這次提交存在這台電腦上，恢復後會自動送出，不用再按提交。" }
       : outcome;
 
   // ── Layout: the editor above; buttons, then test results or submissions below ──
@@ -398,7 +397,7 @@ function blockedNotes(cantTest: string | null, cantSubmit: string | null): strin
 
 // ── Small parts ─────────────────────────────────────────────────────────────
 
-/** The last submit's answer (fading; "waiting" stays until it is sent), else why the buttons are off. */
+/** Why the last submit was refused (fading; "waiting" stays until it is sent), else why the buttons are off. */
 function SubmitNote({ outcome, onGone, blocked }: { outcome: Outcome | null; onGone: () => void; blocked: string[] }) {
   if (outcome?.waiting) {
     return (
@@ -409,7 +408,7 @@ function SubmitNote({ outcome, onGone, blocked }: { outcome: Outcome | null; onG
   }
   if (outcome) {
     return (
-      <Flash of={outcome} tone={outcome.ok ? "success" : "error"} small className="w-full text-right" onGone={onGone}>
+      <Flash of={outcome} tone="error" small className="w-full text-right" onGone={onGone}>
         {outcome.text}
       </Flash>
     );

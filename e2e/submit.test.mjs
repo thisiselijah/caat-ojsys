@@ -136,7 +136,7 @@ test("invalid submissions are rejected and not stored", async () => {
 
 test("sent all at once, the cooldown and the cap still hold", async () => {
   const burst = async (who, overrides) => {
-    const answers = await Promise.all(Array.from({ length: 10 }, () => submit(who, overrides)));
+    const answers = await Promise.all(Array.from({ length: 10 }, (_, i) => submit(who, { code: `${AC}// ${i}\n`, ...overrides })));
     return [answers.filter((a) => a.ok).length, [...new Set(answers.filter((a) => !a.ok).map((a) => a.error))]];
   };
   assert.deepEqual(await burst(students), [1, ["提交太頻繁，請 10 秒後再試"]]);
@@ -144,6 +144,33 @@ test("sent all at once, the cooldown and the cap still hold", async () => {
   await db.rows("alter table submissions alter column next_attempt_at set default now() + interval '1 hour'");
   try {
     assert.deepEqual(await burst(teacher, { assignmentId: null }), [3, ["還有提交在等待 Judge，請稍候"]]);
+  } finally {
+    await db.rows("alter table submissions alter column next_attempt_at drop default");
+    await db.rows("delete from submit_keys");
+    await db.rows("delete from submissions");
+  }
+});
+
+test("the same code again only once the latest is judged, or after another", async () => {
+  const same = { ok: false, error: "這份程式已經送出，正在等待評測，不用重交" };
+  const practise = (code, more) => submit(teacher, { assignmentId: null, code, ...more });
+  // Kept waiting, so that nothing is judged in between.
+  await db.rows("alter table submissions alter column next_attempt_at set default now() + interval '1 hour'");
+  try {
+    const answers = await Promise.all(Array.from({ length: 5 }, () => practise(AC)));
+    assert.equal(answers.filter((a) => a.ok).length, 1, "sent all at once: one");
+    assert.deepEqual(answers.find((a) => !a.ok), same);
+    assert.deepEqual(await practise(AC.replaceAll("\n", "\r\n")), same, "line endings don't make it another");
+    assert.equal((await practise(WA)).ok, true, "changed code");
+    assert.equal((await practise(AC)).ok, true, "back to the first: the last one counts in an exam");
+    await db.rows("update submissions set verdict = 'JUDGING', lease_token = gen_random_uuid(), lease_expires_at = now() + interval '10 minutes'");
+    assert.deepEqual(await practise(AC), same, "being judged");
+    await db.rows("update submissions set verdict = 'AC', judged_at = now(), lease_token = null, lease_expires_at = null");
+    assert.equal((await practise(AC)).ok, true, "judged");
+    // Someone else's, and for a grade: the cooldown aside, the same rule.
+    assert.equal((await submit(students)).ok, true, "another student's doesn't matter");
+    await skipCooldown();
+    assert.deepEqual(await submit(students), same);
   } finally {
     await db.rows("alter table submissions alter column next_attempt_at drop default");
     await db.rows("delete from submit_keys");
@@ -209,7 +236,7 @@ test("at most 3 submissions waiting per student", async () => {
 
 test("staff can practise, without cooldown", async () => {
   const a = await submit(teacher, { assignmentId: null });
-  const b = await submit(teacher, { assignmentId: null });
+  const b = await submit(teacher, { assignmentId: null, code: `${AC}// again\n` });
   assert.equal((await judged(a.ref)).verdict, "AC");
   assert.equal((await judged(b.ref)).verdict, "AC");
   // Practice has no points, only how many cases passed.

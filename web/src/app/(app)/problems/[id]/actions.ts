@@ -1,6 +1,6 @@
 "use server";
 
-import { and, count, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { isForeignKeyViolation } from "@/db/errors";
 import { problems, submissions, submitKeys } from "@/db/schema";
@@ -8,7 +8,7 @@ import { getCurrentUser, isLatestLogin } from "@/lib/auth";
 import { isLanguageId, languageNames, MAX_SOURCE_BYTES } from "@/lib/languages";
 import { problemLanguageListSql } from "@/lib/problem-languages";
 import { getSubmitTargets } from "@/lib/submissions";
-import { MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
+import { isFinal, MAX_QUEUED_PER_USER, SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
 import { allowedHere, examLock } from "@/lib/exam";
 
 /** `ref`: the new submission's public reference (no id: it tells how many there are). */
@@ -174,13 +174,14 @@ async function decide(
 }
 
 /**
- * The limits per student, as a refusal: a short cooldown (not for practice), and a cap
- * on submissions still waiting. In the transaction that inserts the submission, holding
- * a lock per student until it commits: requests sent together take turns, and each
- * counts the ones before it (verification/SubmitQueue.tla). Only this part, on `tx`:
- * the rest of decide() would need a second connection while holding this one.
+ * The limits per student, as a refusal: a short cooldown (not for practice), nothing
+ * identical to their latest while that one waits, and a cap on submissions still waiting.
+ * In the transaction that inserts the submission, holding a lock per student until it
+ * commits: requests sent together take turns, and each counts the ones before it
+ * (verification/SubmitQueue.tla). Only this part, on `tx`: the rest of decide() would
+ * need a second connection while holding this one.
  */
-async function throttled(tx: Tx, { userId, assignmentId }: NewSubmission): Promise<SubmitResult | null> {
+async function throttled(tx: Tx, { userId, problemId, assignmentId, language, code }: NewSubmission): Promise<SubmitResult | null> {
   // A statement of its own: the counts below must see what was committed while it waited.
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${SUBMIT_LOCK}, ${userId})`);
   if (assignmentId !== null) {
@@ -196,6 +197,24 @@ async function throttled(tx: Tx, { userId, assignmentId }: NewSubmission): Promi
         ),
       );
     if (recent > 0) return { ok: false, error: `提交太頻繁，請 ${SUBMIT_COOLDOWN_SECONDS} 秒後再試` };
+  }
+  // Only the latest (by id, as grades order them): in an exam the last one counts, so
+  // after A and then B, sending A again changes the answer and must be possible.
+  const [latest] = await tx
+    .select({ verdict: submissions.verdict, language: submissions.language, code: submissions.code })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.userId, userId),
+        eq(submissions.problemId, problemId),
+        assignmentId == null ? isNull(submissions.assignmentId) : eq(submissions.assignmentId, assignmentId),
+        isNull(submissions.checkRevision),
+      ),
+    )
+    .orderBy(desc(submissions.id))
+    .limit(1);
+  if (latest && !isFinal(latest.verdict) && latest.language === language && latest.code === code) {
+    return { ok: false, error: "這份程式已經送出，正在等待評測，不用重交" };
   }
   const [{ queued }] = await tx
     .select({ queued: count() })

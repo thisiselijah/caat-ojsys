@@ -439,8 +439,8 @@ describe("pages", () => {
 });
 
 describe("submitting", () => {
-  const submit = async (who, w, assignmentId, problemId = w.p) =>
-    (await act(who, `/problems/${problemId}`, "submitSolution", [{ key: crypto.randomUUID(), problemId, assignmentId, language: "cpp", code: "int main(){}" }])).value;
+  const submit = async (who, w, assignmentId, problemId = w.p, code = "int main(){}") =>
+    (await act(who, `/problems/${problemId}`, "submitSolution", [{ key: crypto.randomUUID(), problemId, assignmentId, language: "cpp", code }])).value;
 
   test("members submit to their course, TAs included; nobody else", async () => {
     const w = await world();
@@ -459,7 +459,7 @@ describe("submitting", () => {
     assert.equal((await submit(w.student, w, null)).error, "請選擇要提交的作業");
     const first = await submit(w.both, w, null);
     assert.equal(first.ok, true);
-    assert.equal((await submit(w.both, w, null)).ok, true, "no cooldown");
+    assert.equal((await submit(w.both, w, null, w.p, "int main(){return 0;}")).ok, true, "no cooldown");
     assert.equal((await db.one("select practice from submissions where ref = $1", [first.ref])).practice, true);
     assert.equal((await submit(w.both, w, w.hw)).ok, true);
     assert.match((await submit(w.both, w, w.hw)).error, /太頻繁|等待 Judge/);

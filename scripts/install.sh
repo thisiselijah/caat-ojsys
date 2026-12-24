@@ -21,6 +21,7 @@
 # from this one (its HEAD), so the server needs no access to the repo.
 #   INSTALL_DIR  where to install (default: /opt/caat-oj)
 #   OJ_USER      the account that runs the web app (default: oj)
+START_DIR="$PWD" # common.sh changes to the repo; paths typed here are relative to this
 source "$(dirname "$0")/common.sh"
 
 dry=0
@@ -45,16 +46,91 @@ if [ "$plain" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v whiptail >/dev/null 
 TITLE="CAAT OJ 安裝"
 W=76
 
+# ── Failures ──────────────────────────────────────────────────────────────────
+# Two kinds. Expected ones end in die, which says the one reason that was found (each
+# check has its own message; when a tool fails, its output is shown and matched).
+# Anything else is a bug here: set -e would end the script without a word, so the
+# command is named instead (as written in this file: no values, so no passwords).
+died=0
+failed=""
+stage=""      # the step running now; empty while asking and once done
+work_dir=""   # temporary files, removed on exit
+acme_site=""  # Nginx site that only exists while certbot validates
+keepalive=""
+db_made_here=0
+die() {
+  died=1
+  # In a pipe or $( ) this is a subshell: the file tells the script itself.
+  [ -z "$work_dir" ] || : >"$work_dir/died"
+  printf '\033[31merror:\033[0m %s\n' "$*" >&2
+  exit 1
+}
+set -E
+trap 'failed="第 ${LINENO} 行：${BASH_COMMAND}"' ERR
+on_exit() {
+  local code=$?
+  trap - ERR
+  set +e
+  [ -z "$keepalive" ] || kill "$keepalive" 2>/dev/null
+  [ ! -e "${work_dir:-/nonexistent}/died" ] || died=1
+  [ -z "$work_dir" ] || $SUDO rm -rf "$work_dir"
+  if [ -n "$acme_site" ]; then $SUDO rm -f "$acme_site"; $SUDO systemctl reload nginx 2>/dev/null; fi
+  [ "$code" -ne 0 ] || return 0
+  if [ "$code" -eq 130 ] || [ "$code" -eq 143 ]; then
+    printf '\n' >&2
+    warn "安裝被中斷"
+  elif [ "$died" -eq 0 ]; then
+    printf '\033[31merror:\033[0m %s\n' "install.sh 沒有預期到的錯誤（結束碼 ${code}），${failed:-位置不明}" >&2
+  fi
+  [ -n "$stage" ] || return 0
+  printf '\n%s\n' "安裝沒有完成，停在「${stage}」。" >&2
+  if [ "$db_made_here" -eq 1 ]; then
+    # Left in place, a second run would find data in it: a restore refuses that. Nobody
+    # has used it yet: the install didn't finish.
+    $SUDO systemctl stop caat-oj >/dev/null 2>&1
+    if compose_at down --volumes --remove-orphans >/dev/null 2>&1; then
+      echo "  資料庫：這次建立的已經刪掉，下次從空的開始。" >&2
+      [ "$data" != restore ] || echo "  匯出檔：${dump} 沒有動。" >&2
+    else
+      echo "  資料庫：這次建立的沒刪掉。再執行一次前先執行 cd $TARGET && $DOCKER compose down --volumes" >&2
+    fi
+  elif [ "${stage%%/*}" -ge 4 ]; then
+    echo "  資料庫：保留，沒有動。" >&2
+  fi
+  echo "  設定檔與密碼：已經產生的都保留。" >&2
+  echo "  排除上面的原因後，再執行一次 scripts/install.sh，會從沒完成的地方接著做。" >&2
+}
+trap on_exit EXIT
+
+asking=1         # until the summary is confirmed: Esc cancels
 software_added=0 # set once apt installed what was missing: then not quite nothing changed
 cancelled() {
   clear 2>/dev/null || true
   if [ "$software_added" -eq 1 ]; then die "已取消：只裝了缺少的軟體，其他什麼都沒改"; else die "已取消，什麼都沒改"; fi
 }
-lines_of() { printf '%s\n' "$1" | wc -l | tr -d ' '; }
+
+# Sets box_h (and scroll, when the terminal is too low) for TEXT in a box W wide, plus
+# EXTRA rows. Lines wrap, and Chinese characters are two columns: 3 bytes in UTF-8.
+box_h=0
+scroll=""
+fit() { # fit TEXT EXTRA
+  local line chars bytes max
+  box_h="$2"
+  scroll=""
+  while IFS= read -r line; do
+    chars=${#line}
+    bytes="$(LC_ALL=C; printf %s "${#line}")"
+    box_h=$((box_h + 1 + (chars + (bytes - chars) / 2) / (W - 5)))
+  done <<<"$1"
+  max="$(tput lines 2>/dev/null || echo 24)"
+  if [ "$box_h" -gt "$max" ]; then box_h="$max"; scroll=--scrolltext; fi
+}
 
 ui_msg() { # ui_msg TEXT
   if [ "$UI" = whiptail ]; then
-    whiptail --title "$TITLE" --msgbox "$1" $(($(lines_of "$1") + 8)) $W
+    fit "$1" 7
+    # Esc: not a reason to stop once nothing is asked any more.
+    whiptail --title "$TITLE" ${scroll:+"$scroll"} --msgbox "$1" "$box_h" $W || [ "$asking" -eq 0 ] || cancelled
   else
     printf '\n%s\n' "$1"
     read -r -p "（按 Enter 繼續）" _ || echo # end of input: a message needs no answer
@@ -63,7 +139,11 @@ ui_msg() { # ui_msg TEXT
 
 ui_yesno() { # ui_yesno TEXT → 0 yes, 1 no
   if [ "$UI" = whiptail ]; then
-    whiptail --title "$TITLE" --yes-button "是" --no-button "否" --yesno "$1" $(($(lines_of "$1") + 8)) $W
+    local rc=0
+    fit "$1" 7
+    whiptail --title "$TITLE" ${scroll:+"$scroll"} --yes-button "是" --no-button "否" --yesno "$1" "$box_h" $W || rc=$?
+    [ "$rc" -le 1 ] || cancelled # Esc is 255: not a "no"
+    return "$rc"
   else
     local a
     printf '\n%s\n' "$1"
@@ -75,7 +155,8 @@ ui_yesno() { # ui_yesno TEXT → 0 yes, 1 no
 ui_input() { # ui_input VAR TEXT [DEFAULT]
   local __r
   if [ "$UI" = whiptail ]; then
-    __r="$(whiptail --title "$TITLE" --inputbox "$2" $(($(lines_of "$2") + 9)) $W "${3:-}" 3>&1 1>&2 2>&3)" || cancelled
+    fit "$2" 8
+    __r="$(whiptail --title "$TITLE" --inputbox "$2" "$box_h" $W -- "${3:-}" 3>&1 1>&2 2>&3)" || cancelled
   else
     printf '\n%s\n' "$2"
     read -r -p "${3:+[$3] }> " __r || cancelled
@@ -87,10 +168,11 @@ ui_input() { # ui_input VAR TEXT [DEFAULT]
 ui_password() { # ui_password VAR TEXT
   local __r
   if [ "$UI" = whiptail ]; then
-    __r="$(whiptail --title "$TITLE" --passwordbox "$2" $(($(lines_of "$2") + 9)) $W 3>&1 1>&2 2>&3)" || cancelled
+    fit "$2" 8
+    __r="$(whiptail --title "$TITLE" --passwordbox "$2" "$box_h" $W 3>&1 1>&2 2>&3)" || cancelled
   else
     printf '\n%s\n' "$2"
-    read -r -s -p "> " __r || cancelled
+    IFS= read -r -s -p "> " __r || cancelled # IFS: spaces around a password are part of it
     echo
   fi
   printf -v "$1" '%s' "$__r"
@@ -100,7 +182,8 @@ ui_menu() { # ui_menu VAR TEXT TAG ITEM [TAG ITEM …]
   local var="$1" text="$2" __r
   shift 2
   if [ "$UI" = whiptail ]; then
-    __r="$(whiptail --title "$TITLE" --notags --menu "$text" $(($(lines_of "$text") + $# / 2 + 9)) $W $(($# / 2)) "$@" 3>&1 1>&2 2>&3)" ||
+    fit "$text" $(($# / 2 + 8))
+    __r="$(whiptail --title "$TITLE" --notags --menu "$text" "$box_h" $W $(($# / 2)) "$@" 3>&1 1>&2 2>&3)" ||
       cancelled
   else
     local tags=() i=1
@@ -136,9 +219,12 @@ clean_path() {
   else
     p="$(printf '%s' "$p" | sed 's/\\\(.\)/\1/g')"
   fi
+  # shellcheck disable=SC2088 # the ~ that was typed, not one to expand
   case "$p" in
     "~") p="$HOME" ;;
     "~/"*) p="$HOME/${p#"~/"}" ;;
+    "" | /*) ;;
+    *) p="$START_DIR/$p" ;; # Nginx would look for it in /etc/nginx
   esac
   printf '%s' "$p"
 }
@@ -148,8 +234,8 @@ ask() { # ask VAR CHECK TEXT [DEFAULT]
   local var="$1" check="$2" text="$3" default="${4:-}" __a err
   while :; do
     ui_input __a "$text" "$default"
-    case "$check" in check_file | check_dump | check_problems) __a="$(clean_path "$__a")" ;; esac
-    err="$($check "$__a")"
+    case "$check" in check_dump | check_problems | check_cert | check_key) __a="$(clean_path "$__a")" ;; esac
+    err="$($check "$__a" || true)"
     [ -z "$err" ] && break
     ui_msg "$err"
     default="$__a"
@@ -162,14 +248,17 @@ run() {
   if [ "$dry" -eq 1 ]; then printf '    (dry-run) %s\n' "$*"; else "$@"; fi
 }
 # Writes stdin to FILE as OWNER with MODE (secrets: their content is never printed).
+# Whole or not at all: a second run keeps a settings file it finds.
 put() { # put OWNER MODE FILE
   if [ "$dry" -eq 1 ]; then
     printf '    (dry-run) 寫入 %s（%s，%s）\n' "$3" "$1" "$2"
     cat >/dev/null
   elif [ "$1" = root ]; then
-    $SUDO sh -c 'umask 077; cat > "$1" && chmod "$2" "$1"' sh "$3" "$2"
+    $SUDO sh -c 'umask 077; cat > "$1.new" && chmod "$2" "$1.new" && mv -f "$1.new" "$1"' sh "$3" "$2" ||
+      die "寫不進 $3"
   else
-    $SUDO -u "$1" sh -c 'umask 077; cat > "$1" && chmod "$2" "$1"' sh "$3" "$2"
+    $SUDO -u "$1" sh -c 'umask 077; cat > "$1.new" && chmod "$2" "$1.new" && mv -f "$1.new" "$1"' sh "$3" "$2" ||
+      die "帳號 $1 寫不進 $3"
   fi
 }
 as_oj() { $SUDO -H -u "$OJ" "$@"; }
@@ -193,33 +282,131 @@ check_mail_domain() { [ -z "$1" ] || check_domain "$1"; }
 check_port() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || echo "「$1」不是連接埠號碼"; }
 check_count() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 64 ] || echo "請輸入 1 到 64"; }
 check_account() { [[ "$1" =~ ^[A-Za-z0-9_.-]{2,64}$ ]] || echo "帳號用 2–64 個英數字、底線、點或減號"; }
-check_file() { [ -n "$1" ] && $SUDO test -r "$1" || echo "讀不到「$1」"; }
+check_email() {
+  [ -z "$1" ] || [[ "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || echo "「$1」不是 email"
+}
+check_mail_from() { # goes in double quotes in .env.local, where Next.js expands $
+  if [[ "$1" == *[\"\$\\\`]* ]]; then
+    echo "寄件者不能有 \" \$ \\ \`"
+  elif ! [[ "$1" =~ ^([^\<\>]*\<)?[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\>?$ ]]; then
+    echo "「$1」裡沒有 email（例如 CAAT OJ <no-reply@example.edu.tw>）"
+  fi
+}
+check_file() { # one message, or nothing when FILE can be read
+  if [ -z "$1" ]; then echo "沒有輸入路徑"
+  elif ! $SUDO test -e "$1"; then echo "沒有「$1」這個檔案"
+  elif ! $SUDO test -f "$1"; then echo "「$1」不是檔案"
+  elif ! $SUDO test -s "$1"; then echo "「$1」是空的"
+  fi
+}
 check_dump() { # pg_dump -Fc files start with PGDMP
-  check_file "$1"
-  [ -z "$1" ] || ! $SUDO test -r "$1" || [ "$($SUDO head -c 5 "$1")" = PGDMP ] ||
+  local err
+  err="$(check_file "$1")"
+  if [ -n "$err" ]; then echo "$err"
+  elif [ "$($SUDO head -c 5 "$1" | tr -d '\0')" != PGDMP ]; then
     echo "「$1」不是 pg_dump -Fc 的匯出檔（scripts/export.sh、destroy.sh 產生的 .dump）"
+  fi
 }
 check_problems() { # export.sh --problems-only files start with this line
-  check_file "$1"
-  [ -z "$1" ] || ! $SUDO test -r "$1" || [ "$($SUDO head -n 1 "$1")" = "-- CAAT OJ 題庫匯出（scripts/export.sh --problems-only）" ] ||
+  local err
+  err="$(check_file "$1")"
+  if [ -n "$err" ]; then echo "$err"
+  elif [ "$($SUDO head -n 1 "$1" | tr -d '\0')" != "-- CAAT OJ 題庫匯出（scripts/export.sh --problems-only）" ]; then
     echo "「$1」不是題庫匯出檔（scripts/export.sh --problems-only 產生的 .sql）"
+  fi
+}
+# What Nginx would refuse in step 7, or browsers after it: said now, one by one.
+check_cert() {
+  local err
+  err="$(check_file "$1")"
+  if [ -n "$err" ]; then echo "$err"
+  elif [[ "$1" =~ [^A-Za-z0-9._/@+-] ]]; then
+    echo "路徑「$1」有空白或特殊字元，不能寫進 Nginx 設定：先把檔案放到別的路徑"
+  elif ! $SUDO openssl x509 -in "$1" -noout 2>/dev/null; then
+    echo "「$1」不是 PEM 格式的憑證（開頭要是 -----BEGIN CERTIFICATE-----）"
+  elif ! $SUDO openssl x509 -in "$1" -noout -checkend 0 >/dev/null 2>&1; then
+    echo "憑證已經過期：$($SUDO openssl x509 -in "$1" -noout -enddate | cut -d= -f2)"
+  elif [[ "$($SUDO openssl x509 -in "$1" -noout -checkhost "$domain" 2>&1)" == *"does NOT match"* ]]; then
+    echo "這張憑證不是給 ${domain} 的，它的名稱是：$($SUDO openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | sed -n '2s/^ *//p')"
+  fi
+}
+check_key() {
+  local err
+  err="$(check_file "$1")"
+  if [ -n "$err" ]; then echo "$err"
+  elif [[ "$1" =~ [^A-Za-z0-9._/@+-] ]]; then
+    echo "路徑「$1」有空白或特殊字元，不能寫進 Nginx 設定：先把檔案放到別的路徑"
+  elif $SUDO grep ENCRYPTED "$1" >/dev/null 2>&1; then
+    echo "「$1」有密碼保護，Nginx 開機時讀不到：先用 openssl pkey -in 原檔 -out 新檔 去掉密碼"
+  elif ! $SUDO openssl pkey -in "$1" -noout 2>/dev/null; then
+    echo "「$1」不是 PEM 格式的私鑰（開頭要是 -----BEGIN … PRIVATE KEY-----）"
+  elif [ "$($SUDO openssl pkey -in "$1" -pubout 2>/dev/null)" != "$($SUDO openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" ]; then
+    echo "這把私鑰和憑證 ${cert} 不是一對"
+  fi
 }
 check_any() { :; }
+
+# ── This host ─────────────────────────────────────────────────────────────────
+compose_at() { (cd "$TARGET" && $DOCKER compose "$@"); }
+db_query() { # db_query SQL → the bare result
+  compose_at exec -T db sh -c 'psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1" </dev/null
+}
+# The database volume's name, or nothing. Fails when docker does: "couldn't ask" must
+# never be read as "there is none", since on_exit removes a database this run made.
+db_volume() {
+  local project
+  project="$($SUDO sed -n 's/^name: *//p' "$TARGET/compose.yaml")" && [ -n "$project" ] || return 1
+  $DOCKER volume ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.volume=pgdata"
+}
+# IPv4 addresses (ips) and the one with the default route (route_ip). On a VM with a
+# bridged network, the LAN address isn't necessarily the one with the default route:
+# all of them are listed. Docker's own bridges are left out: students can't reach those.
+host_ips() {
+  ips="$(ip -4 -o addr show scope global 2>/dev/null |
+    awk '$2 !~ /^(docker|br-|veth)/ { sub(/\/.*/, "", $4); printf "%s ", $4 }' || true)"
+  route_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+}
+# Addresses NAME resolves to. Not loopback: cloud images put their own name in
+# /etc/hosts as 127.0.1.1, which says nothing about DNS.
+resolve() {
+  { getent ahosts "$1" 2>/dev/null || true; } | awk '$1 !~ /^(127\.|::1$)/ && !seen[$1]++ { printf "%s ", $1 }'
+}
+port_owner() { # the program other than Nginx that listens on PORT, if any
+  { $SUDO ss -Hltnp "sport = :$1" 2>/dev/null || true; } | sed -n '/"nginx"/!s/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
+}
+ufw_blocks() { # ufw is on, and no rule lets PORT in
+  local rules
+  command -v ufw >/dev/null 2>&1 || return 1
+  rules="$($SUDO ufw status 2>/dev/null || true)"
+  [[ "$rules" == "Status: active"* ]] || return 1
+  rules="$(grep -E 'ALLOW|LIMIT' <<<"$rules" || true)"
+  case "$1" in
+    80) ! grep -E '(^|[ ,])80(,|/tcp| )|Nginx (Full|HTTP )|WWW( Full)? ' <<<"$rules" >/dev/null ;;
+    443) ! grep -E '(^|[ ,])443(,|/tcp| )|Nginx (Full|HTTPS)|WWW (Full|Secure)' <<<"$rules" >/dev/null ;;
+  esac
+}
 
 # ── Before asking: what this host has ─────────────────────────────────────────
 [ "$(id -u)" -ne 0 ] || die "請用可以 sudo 的管理員帳號執行，不要用 root"
 [ "$(uname -s)" = Linux ] || [ "$dry" -eq 1 ] || die "只能裝在 Linux 主機上（要預覽步驟用 --dry-run）"
+repo_git rev-parse HEAD >/dev/null 2>&1 || die "${SRC} 不是 git clone：要從 clone 執行（docs/deploy/install.md）"
 branch="$(repo_git rev-parse --abbrev-ref HEAD)"
 [ "$branch" != HEAD ] || die "這個 clone 不在任何分支上：先 git checkout 要部署的分支"
-commit="$(repo_git rev-parse --short HEAD)"
+head="$(repo_git rev-parse HEAD)"
+commit="${head:0:7}"
 origin="$(repo_git remote get-url origin 2>/dev/null || true)"
-installed=0
-[ -d "$TARGET/.git" ] && installed=1
 if [ -n "$SUDO" ]; then
+  command -v "$SUDO" >/dev/null 2>&1 || die "這台主機沒有 ${SUDO}"
   info "安裝需要 sudo 權限"
   # Not sudo -v: it asks for a password even with NOPASSWD (cloud images' default
   # admin has no password at all). Running a command caches the credentials the same.
-  $SUDO true || die "這個帳號不能 sudo"
+  $SUDO true || die "sudo 沒有成功，原因是上面 sudo 的訊息"
+fi
+installed=0
+if $SUDO test -d "$TARGET/.git"; then
+  installed=1
+elif [ -n "$($SUDO ls -A "$TARGET" 2>/dev/null)" ]; then
+  die "${TARGET} 裡已經有東西，但不是 CAAT OJ 的程式目錄：移走它，或用 INSTALL_DIR 指定別的目錄"
 fi
 
 ui_msg "這個工具會在這台主機安裝 CAAT OJ（分支 ${branch}，版本 ${commit}）：
@@ -239,12 +426,19 @@ ui_msg "這個工具會在這台主機安裝 CAAT OJ（分支 ${branch}，版本
 node_want="$(sed -n 's/.*"node": *">=\([0-9.]*\)".*/\1/p' "$SRC/web/package.json")"
 apt_updated=0
 apt_install() { # apt_install PACKAGE… — the package lists fetched once (a fresh cloud image has none)
-  if [ "$apt_updated" -eq 0 ]; then run $SUDO apt-get update -q; apt_updated=1; fi
-  run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
+  # Waits for the lock: a fresh cloud image is often still running unattended-upgrades.
+  if [ "$apt_updated" -eq 0 ]; then
+    run $SUDO apt-get -o DPkg::Lock::Timeout=300 update -q || die "apt-get update 失敗，原因是上面 apt 的訊息"
+    apt_updated=1
+  fi
+  run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q "$@" ||
+    die "apt 裝不了 $*，原因是上面 apt 的訊息"
+  [ "$dry" -eq 1 ] || software_added=1
 }
 add_apt_repo() { # add_apt_repo NAME KEY_URL SOURCE_LINE (signed by /etc/apt/keyrings/NAME.asc)
   run $SUDO install -m 0755 -d /etc/apt/keyrings
-  run $SUDO curl -fsSL "$2" -o "/etc/apt/keyrings/$1.asc"
+  run $SUDO curl -fsSL "$2" -o "/etc/apt/keyrings/$1.asc" ||
+    die "下載不到 $1 套件庫的金鑰（$2），原因是上面 curl 的訊息"
   run $SUDO chmod a+r "/etc/apt/keyrings/$1.asc"
   run $SUDO sh -c 'printf "%s\n" "$1" > "$2"' sh "$3" "/etc/apt/sources.list.d/$1.list"
   apt_updated=0
@@ -291,6 +485,11 @@ check_software() {
           break;
         }
       }' "$SRC/web/package.json")" || { missing+=("Node.js ${node_min} 以上（現在是 $(node -v)）"); need_node=1; }
+    # NodeSource's package has npm in it; Ubuntu's own nodejs doesn't.
+    if [ "$need_node" -eq 0 ] && ! command -v npm >/dev/null 2>&1; then
+      missing+=("npm（這台有 Node.js，但沒有 npm）")
+      apt_pkgs+=(npm)
+    fi
   fi
 }
 check_software
@@ -300,7 +499,9 @@ check_software
 os_id=""
 os_codename=""
 if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
   os_id="$(. /etc/os-release; [ -n "${UBUNTU_CODENAME:-}" ] && echo ubuntu || echo "${ID:-}")"
+  # shellcheck disable=SC1091
   os_codename="$(. /etc/os-release; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"
 fi
 if [ ${#missing[@]} -gt 0 ] && [ ${#manual[@]} -eq 0 ] && command -v apt-get >/dev/null 2>&1 &&
@@ -326,7 +527,6 @@ $(printf '  - %s\n' "${missing[@]}")
   [ "$need_node" -eq 0 ] || pkgs+=(nodejs)
   [ ${#pkgs[@]} -eq 0 ] || apt_install "${pkgs[@]}"
   if [ "$dry" -eq 0 ]; then
-    software_added=1
     hash -r
     check_software # what apt couldn't fix is listed below
   else
@@ -341,14 +541,38 @@ if [ ${#missing[@]} -gt 0 ]; then
 $(printf '  - %s\n' "${missing[@]}")${own}
 
 裝好後再執行一次。需求見 docs/deploy/index.md「需要準備」。"
-  die "缺少必要的軟體"
+  die "缺少必要的軟體：$(IFS=、; echo "${missing[*]}")"
+fi
+if [ "$dry" -eq 0 ] && ! docker_error="$($DOCKER info 2>&1 >/dev/null)"; then
+  die "Docker 有裝，但連不上它的服務（sudo systemctl start docker 可以啟動）：
+${docker_error}"
 fi
 
 # ── Questions ─────────────────────────────────────────────────────────────────
+# Set through printf -v (ui_input, ui_menu): named here for the reader and ShellCheck.
+mode="" data="" tls="" domain="" dump="" problems_file="" teacher="" teacher_pass="" teacher_pass2=""
+smtp_host="" smtp_port="" smtp_user="" concurrency="" cert="" key="" le_email="" old_url=""
+update_target=0
+target_head="$head"
+teacher_kept=0
 if [ "$installed" -eq 1 ]; then
-  ui_yesno "${TARGET} 已經有程式了（之前裝到一半？）。
+  ui_yesno "${TARGET} 已經有程式了（安裝過，或上次裝到一半）。
 
-接下來會沿用已經完成的部分：已有的設定檔和密碼都保留，只補做還沒做的步驟。繼續？" || cancelled
+接下來會沿用已經完成的部分：設定檔、密碼、資料庫都保留，只補做還沒做的步驟。繼續？" || cancelled
+  # What gets built is what is there, which may not be the version of this clone.
+  target_head="$($SUDO git -c safe.directory="$TARGET" -C "$TARGET" rev-parse HEAD)" ||
+    die "讀不到 ${TARGET} 的版本，原因是上面 git 的訊息"
+  if [ "$target_head" != "$head" ]; then
+    if repo_git merge-base --is-ancestor "$target_head" "$head" 2>/dev/null &&
+      ui_yesno "${TARGET} 是比較舊的版本 ${target_head:0:7}，這個 clone 是 ${commit}。
+
+要更新到 ${commit} 嗎？選「否」就沿用 ${target_head:0:7}。"; then
+      update_target=1
+    else
+      commit="${target_head:0:7}"
+      ui_msg "沿用 ${TARGET} 裡的版本 ${commit}（不是這個 clone 的 ${head:0:7}）。"
+    fi
+  fi
 fi
 
 ui_menu mode "部署方式：
@@ -359,18 +583,19 @@ ui_menu mode "部署方式：
   server "正式主機（有網域，長期使用）" \
   classroom "電腦教室，一次性（只用區網 IP）"
 
-# An earlier run that got past step 6 (and stopped at 7, e.g. DNS not there yet for
-# Let's Encrypt) left its data done: kept, and neither asked nor done again. Only while
-# its database is still there (destroy.sh removes it but keeps the checkout).
+# A run that got past step 6 leaves its data done: kept, and neither asked nor done
+# again, whether it stopped at 7 or finished (to change the certificate, or add Nginx).
+# Only while its database is still there (destroy.sh removes it but keeps the checkout).
 data_mark="$TARGET/.git/caat-install-data" # in .git: no clean-tree check sees it
 data_done=0
-if [ "$installed" -eq 1 ] && $SUDO test -f "$data_mark" 2>/dev/null &&
-  [ -n "$($DOCKER volume ls -q --filter "label=com.docker.compose.project=$($SUDO sed -n 's/^name: *//p' "$TARGET/compose.yaml")" \
-    --filter "label=com.docker.compose.volume=pgdata" 2>/dev/null)" ]; then
-  data_done=1
+if [ "$installed" -eq 1 ] && $SUDO test -f "$data_mark"; then
+  volume="$(db_volume)" || die "問不到 Docker 有沒有 OJ 的資料庫，原因是上面 docker 的訊息"
+  [ -z "$volume" ] || data_done=1
+fi
+if [ "$data_done" -eq 1 ]; then
   data="$($SUDO sed -n 's/^data=//p' "$data_mark")"
   teacher="$($SUDO sed -n 's/^teacher=//p' "$data_mark")"
-  ui_msg "上次安裝已經$(case "$data" in restore) echo "還原好資料" ;; problems) echo "建立教師帳號 ${teacher}、匯入題庫" ;; *) echo "建立教師帳號 ${teacher}" ;; esac)，這次沿用，不再問、也不再做。
+  ui_msg "資料庫沿用現有的，不再問、也不再做。
 要換成別的資料，先執行 ${TARGET}/scripts/destroy.sh 再安裝。"
 else
 ui_menu data "資料：重新安裝或搬家時，用 export.sh、destroy.sh 匯出的 .dump 檔；
@@ -382,9 +607,11 @@ fi
 if [ "$data_done" -eq 1 ]; then
   :
 elif [ "$data" = restore ]; then
+  # shellcheck disable=SC2012 # our own file names, and find can't sort by time
   latest="$(ls -t "$HOME"/caat-oj-backups/*.dump 2>/dev/null | head -n 1 || true)"
   ask dump check_dump "匯出檔的路徑：" "$latest"
 elif [ "$data" = problems ]; then
+  # shellcheck disable=SC2012
   latest="$(ls -t "$HOME"/caat-oj-backups/oj-problems-*.sql 2>/dev/null | head -n 1 || true)"
   ask problems_file check_problems "題庫匯出檔的路徑：" "$latest"
 fi
@@ -395,15 +622,6 @@ if $SUDO test -f "$TARGET/.env" 2>/dev/null && $SUDO test -f "$TARGET/web/.env.l
   settings_kept=1
   old_url="$($SUDO sed -n 's#^APP_URL=https\{0,1\}://##p' "$TARGET/web/.env.local" | tr -d '"/' | tail -n 1)"
 fi
-# This host's IPv4 addresses (ips) and the one with the default route (route_ip).
-# On a VM with a bridged network, the LAN address isn't necessarily the one with
-# the default route: all of them are listed.
-# Docker's own bridges (docker0, br-…) are left out: students can't reach those.
-host_ips() {
-  ips="$(ip -4 -o addr show scope global 2>/dev/null |
-    awk '$2 !~ /^(docker|br-|veth)/ { sub(/\/.*/, "", $4); printf "%s ", $4 }' || true)"
-  route_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
-}
 if [ "$mode" = classroom ]; then
   host_ips
   if is_ipv4 "${old_url:-}"; then default_ip="$old_url"; else default_ip="${route_ip:-${ips%% *}}"; fi
@@ -411,8 +629,14 @@ if [ "$mode" = classroom ]; then
 這台主機的 IPv4：${ips:-（找不到）}
 使用當天這個 IP 不能變：開始前確認一次，過程中不要重開機。" "$default_ip"
 else
-  if is_ipv4 "${old_url:-}"; then old_url=""; fi
-  ask domain check_domain "網站的網域（學生連線用的網址，DNS 要已經指到這台主機）：" "${old_url:-oj.example.edu.tw}"
+  if is_ipv4 "$old_url"; then default_domain=""; else default_domain="$old_url"; fi
+  ask domain check_domain "網站的網域（學生連線用的網址）：" "${default_domain:-oj.example.edu.tw}"
+fi
+new_app_url=0
+if [ "$settings_kept" -eq 1 ] && [ "$old_url" != "$domain" ]; then
+  ui_yesno "設定檔裡的網址是 https://${old_url:-（沒有）}，和剛才填的 ${domain} 不同。信裡的連結用的是設定檔的網址。
+
+要把設定檔改成 https://${domain} 嗎？" && new_app_url=1
 fi
 mail_domain=""
 smtp_url=""
@@ -432,7 +656,7 @@ if ui_yesno "現在設定寄信用的 SMTP 嗎？
   ask smtp_user check_any "SMTP 帳號（不用登入就留空）："
   smtp_pass=""
   [ -z "$smtp_user" ] || ui_password smtp_pass "SMTP 密碼："
-  ask mail_from check_any "寄件者：" "CAAT OJ <no-reply@${mail_domain:-$domain}>"
+  ask mail_from check_mail_from "寄件者：" "CAAT OJ <no-reply@${mail_domain:-$domain}>"
   smtp_url="$(node -e '
     const [host, port, user, pass] = process.argv.slice(1), e = encodeURIComponent;
     console.log(`${port === "465" ? "smtps" : "smtp"}://${user ? e(user) + (pass ? ":" + e(pass) : "") + "@" : ""}${host}:${port}`);' \
@@ -485,20 +709,20 @@ case "$tls" in
     # A new record can take minutes to hours, and Let's Encrypt validates through it.
     # Until then: a self-signed certificate for the domain and an IP, and Nginx answers
     # that IP as well. The next run, once DNS works, gets the real one.
-    if ! getent ahosts "$domain" >/dev/null 2>&1; then
+    if [ -z "$(resolve "$domain")" ]; then
       host_ips
-      ui_msg "還查不到 ${domain} 的 DNS 紀錄（剛設定的可能要幾分鐘到幾小時才生效），現在申請不到 Let's Encrypt 憑證。
+      ui_msg "還查不到 ${domain} 的 DNS 紀錄，現在申請不到 Let's Encrypt 憑證。
 
-先用自簽憑證（同時給 ${domain} 與這台的 IP）裝好，網站暫時用 https://<IP> 連線：
+先用自簽憑證裝好，網站暫時用 https://<IP> 連線：
   - 瀏覽器會警告憑證不受信任，略過即可
-  - 信裡的連結（邀請、重設密碼）用網域，DNS 生效前打不開
-DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt（資料都保留，不會重新問）。"
+  - 信裡的連結用網域，DNS 生效前打不開
+DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt（資料都保留）。"
       ask interim_ip check_ipv4 "暫時連線用的 IP。這台主機的 IPv4：${ips:-（找不到）}
 從外面經過 NAT 連進來的話，填轉送到這台的那個對外 IP。" "${route_ip:-${ips%% *}}"
       cert=/etc/ssl/certs/caat-oj.crt
       key=/etc/ssl/private/caat-oj.key
     else
-      ask le_email check_any "Let's Encrypt 用來通知憑證到期的 email（可留空）："
+      ask le_email check_email "Let's Encrypt 帳號的 email（可留空）："
       ui_yesno "申請憑證要同意 Let's Encrypt 的服務條款：
 https://letsencrypt.org/repository/
 
@@ -508,21 +732,31 @@ https://letsencrypt.org/repository/
     fi
     ;;
   files)
-    ask cert check_file "憑證檔（含中繼憑證的 fullchain）的路徑："
-    ask key check_file "私鑰檔的路徑："
+    ask cert check_cert "憑證檔（含中繼憑證的 fullchain）的路徑："
+    ask key check_key "私鑰檔的路徑："
     ;;
 esac
 if [ "$tls" != skip ]; then
-  for c in nginx $([ "$tls" = letsencrypt ] && echo certbot); do
+  needed=(nginx)
+  if [ "$tls" = letsencrypt ] && [ -z "$interim_ip" ]; then needed+=(certbot); fi
+  for port in 80 443; do
+    owner="$(port_owner "$port")"
+    [ -z "$owner" ] || die "${port} port 已經被 ${owner} 佔用，Nginx 用不了：先停掉它（sudo ss -ltnp 'sport = :${port}'）"
+  done
+  for c in "${needed[@]}"; do
     command -v "$c" >/dev/null 2>&1 && continue
     if [ "$dry" -eq 1 ]; then
       warn "還沒有 ${c}：實際安裝時會問要不要用 apt 安裝"
-    elif command -v apt-get >/dev/null 2>&1 && ui_yesno "還沒有 ${c}，現在用 apt 安裝嗎？"; then
+    elif ! command -v apt-get >/dev/null 2>&1; then
+      die "還沒有 ${c}，這台也沒有 apt：請自己安裝"
+    elif ui_yesno "還沒有 ${c}，現在用 apt 安裝嗎？"; then
       apt_install "$c"
     else
-      die "需要 ${c}"
+      die "還沒有 ${c}：自己裝好後再執行一次"
     fi
   done
+  [ "$dry" -eq 1 ] || [ -d /etc/nginx/sites-enabled ] ||
+    die "這個 Nginx 沒有 /etc/nginx/sites-enabled（不是 Ubuntu、Debian 套件庫裝的？）：HTTPS 選「先跳過」，再照 docs/deploy/install.md 手動設定"
 fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
@@ -532,96 +766,103 @@ case "$tls" in
   selfsigned) tls_label="自簽憑證（自動產生，給 ${domain}）" ;;
   *) tls_label="先跳過 Nginx" ;;
 esac
-no_mail="（不寄信：學生帳號用課程裡的「直接建立帳號並加入」）"
-summary="確認以下設定，按「是」開始安裝（會花幾分鐘）：
+if [ "$settings_kept" -eq 1 ]; then
+  mail_label="（沿用設定檔）"
+  smtp_label="（沿用設定檔）"
+  concurrency_label="（沿用設定檔）"
+else
+  concurrency_label="${concurrency} 份"
+  if [ "$mode" = classroom ]; then
+    mail_label="（不寄信：學生帳號用課程裡的「直接建立帳號並加入」）"
+    smtp_label="$mail_label"
+  else
+    mail_label="${mail_domain:-（之後在系統設定填）}"
+    smtp_label="（之後在系統設定填）"
+    [ -z "$smtp_url" ] || smtp_label="${smtp_host}:${smtp_port}，寄件者 ${mail_from}"
+  fi
+fi
+if [ "$data_done" -eq 1 ]; then
+  data_label="沿用現有的資料庫"
+else
+  case "$data" in
+    new) data_label="全新，教師帳號 ${teacher}" ;;
+    problems)
+      data_label="全新，教師帳號 ${teacher}；匯入題庫 ${problems_file}
+             （$($SUDO sed -n '5s/^-- 內容：//p' "$problems_file")）" ;;
+    *) data_label="還原 ${dump}" ;;
+  esac
+fi
+summary="確認以下設定，按「是」開始安裝（會花幾分鐘$([ "$data_done" -eq 0 ] || echo "；要重新建置時，網站會停幾分鐘")）：
 
   部署方式   $([ "$mode" = classroom ] && echo "電腦教室，一次性（只用區網 IP）" || echo "正式主機")
   程式       ${TARGET}（分支 ${branch}，版本 ${commit}；帳號 ${OJ}）
   網址       https://${domain}
-  學校信箱   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || echo "${mail_domain:-（之後在系統設定填）}"; })
-  SMTP       $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || { [ "$mode" = classroom ] && echo "$no_mail" || { [ -n "$smtp_url" ] && echo "${smtp_host}:${smtp_port}，寄件者 ${mail_from}" || echo "（之後在系統設定填）"; }; })
-  同時評測   $([ "$settings_kept" -eq 1 ] && echo "（沿用設定檔）" || echo "${concurrency} 份")
-  資料       $([ "$data_done" -eq 1 ] && echo "沿用上次安裝的資料庫" || case "$data" in
-    new) echo "全新，教師帳號 ${teacher}" ;;
-    problems) echo "全新，教師帳號 ${teacher}；匯入題庫 ${problems_file}
-             （$($SUDO sed -n '5s/^-- 內容：//p' "$problems_file")）" ;;
-    *) echo "還原 ${dump}" ;;
-  esac)
+  學校信箱   ${mail_label}
+  SMTP       ${smtp_label}
+  同時評測   ${concurrency_label}
+  資料       ${data_label}
   HTTPS      ${tls_label}"
 ui_yesno "$summary" || cancelled
-[ "$UI" = whiptail ] && clear
+asking=0
+if [ "$UI" = whiptail ]; then clear || true; fi
 
 # ── Install ───────────────────────────────────────────────────────────────────
-# Keep sudo's timestamp fresh: the build takes minutes.
-( while sleep 50; do kill -0 $$ 2>/dev/null || exit; $SUDO -n true 2>/dev/null; done ) &
+# Keep sudo's timestamp fresh: the build takes minutes. Its output goes nowhere: the
+# last sleep would otherwise hold a pipe open after the script is done.
+( while sleep 50; do kill -0 $$ 2>/dev/null || exit; $SUDO -n true; done ) >/dev/null 2>&1 &
 keepalive=$!
-stage=""
-on_exit() {
-  local code=$?
-  kill "$keepalive" 2>/dev/null || true
-  [ -z "${bundle_dir:-}" ] || rm -rf "$bundle_dir"
-  [ "$code" -ne 0 ] && [ -n "$stage" ] || return 0
-  echo >&2
-  warn "安裝停在「${stage}」（上面是錯誤訊息）"
-  if [ "${db_made_here:-0}" -eq 1 ]; then
-    # Left in place, a second run would find data in it: a restore refuses that, and a
-    # new install already has its teacher. Nobody has used it yet: the install didn't finish.
-    $SUDO systemctl stop caat-oj >/dev/null 2>&1 || true
-    if compose_at down --volumes --remove-orphans >/dev/null 2>&1; then
-      echo "  這次建立的資料庫已經刪掉，再執行一次會從空的資料庫開始$([ "$data" = restore ] && echo "（匯出檔 ${dump} 還在）" || true)。" >&2
-    else
-      warn "這次建立的資料庫沒刪掉：再執行一次前先執行 cd $TARGET && $DOCKER compose down --volumes"
-    fi
-  fi
-  if [ "${stage%% *}" = 7/7 ] && [ "${tls:-}" = letsencrypt ]; then
-    echo "  資料庫與網站都保留。DNS 還沒生效、或 80 port 連不進來的話，等好了再執行一次 scripts/install.sh，" >&2
-    echo "  只會補做 HTTPS 與 Nginx（中間會再建置一次網站）。" >&2
-  fi
-  echo "  修好後再執行一次 scripts/install.sh：已完成的步驟會跳過，已產生的設定與密碼會保留。" >&2
-  echo "  手動完成的話，從 docs/deploy/install.md 對應的段落接著做。" >&2
-}
-trap on_exit EXIT
+work_dir="$(mktemp -d /tmp/caat-oj-XXXXXX)" || die "建不了暫存目錄（/tmp 滿了，或不能寫入）"
 
-info "1/7 帳號 ${OJ} 與程式目錄 ${TARGET}"
-stage="1/7 帳號 ${OJ} 與程式目錄 ${TARGET}"
+begin() { stage="$1"; info "$1"; }
+
+begin "1/7 帳號 ${OJ} 與程式目錄 ${TARGET}"
 if id "$OJ" >/dev/null 2>&1; then
   echo "    帳號 ${OJ} 已經存在"
 else
   run $SUDO useradd --system --create-home --home-dir "/var/lib/$OJ" --shell /usr/sbin/nologin "$OJ"
 fi
-if [ "$installed" -eq 1 ]; then
-  echo "    ${TARGET} 已經有程式，不重新 clone"
-elif [ "$(cd "$SRC" && pwd -P)" = "$(cd "$TARGET" 2>/dev/null && pwd -P)" ]; then
-  echo "    就是這個目錄"
+# Through a bundle: the app user can't read this clone (it may be in a home directory).
+make_bundle() {
+  bundle="$work_dir/caat-oj.bundle"
+  run repo_git bundle create "$bundle" "$branch" || die "git bundle 失敗，原因是上面 git 的訊息"
+  run chmod 755 "$work_dir"
+  run chmod 644 "$bundle"
+}
+target_git() { (cd / && run $SUDO -H -u "$OJ" git -C "$TARGET" "$@"); }
+if [ "$update_target" -eq 1 ]; then
+  make_bundle
+  target_git fetch -q "$bundle" "$branch" || die "${TARGET} 讀不了新版本，原因是上面 git 的訊息"
+  target_git merge -q --ff-only FETCH_HEAD || die "${TARGET} 更新不了，原因是上面 git 的訊息（裡面的檔案被改過？sudo -u $OJ git -C $TARGET status）"
+  echo "    ${TARGET} 更新到 ${commit}"
+elif [ "$installed" -eq 1 ]; then
+  echo "    ${TARGET} 已經有程式（${commit}），不重新 clone"
 else
   [ -z "$(repo_git --no-optional-locks status --porcelain --untracked-files=no)" ] ||
     warn "這個 clone 有沒 commit 的修改：不會帶過去，裝的是 ${commit}"
-  # Through a bundle: the app user can't read this clone (it may be in a home directory).
-  bundle_dir="$(mktemp -d /tmp/caat-oj-XXXXXX)"
-  bundle="$bundle_dir/caat-oj.bundle"
-  run repo_git bundle create "$bundle" "$branch"
-  run chmod 755 "$bundle_dir"
-  run chmod 644 "$bundle"
+  make_bundle
   run $SUDO install -d -o "$OJ" -g "$OJ" "$TARGET"
-  run sh -c "cd / && $SUDO -u '$OJ' git clone -q -b '$branch' '$bundle' '$TARGET'"
-  if [ -n "$origin" ]; then
-    run sh -c "cd / && $SUDO -u '$OJ' git -C '$TARGET' remote set-url origin '$origin'"
-  fi
-  rm -rf "$bundle_dir"
-  bundle_dir=""
+  (cd / && run $SUDO -H -u "$OJ" git clone -q -b "$branch" "$bundle" "$TARGET") ||
+    die "複製程式到 ${TARGET} 失敗，原因是上面 git 的訊息"
+  [ -z "$origin" ] || target_git remote set-url origin "$origin"
 fi
 
-info "2/7 設定檔"
-stage="2/7 設定檔"
+begin "2/7 設定檔"
 if $SUDO test -f "$TARGET/compose.prod.yaml" 2>/dev/null; then
   echo "    compose.prod.yaml 已經存在，保留"
 else
   put "$OJ" 644 "$TARGET/compose.prod.yaml" <"$TEMPLATES/compose.prod.yaml"
 fi
 if [ "$settings_kept" -eq 1 ]; then
-  echo "    .env 與 web/.env.local 已經存在，保留（裡面的密碼要和已建立的資料庫一致）"
-elif $SUDO test -f "$TARGET/.env" 2>/dev/null || $SUDO test -f "$TARGET/web/.env.local" 2>/dev/null; then
-  die "只有 .env 或 web/.env.local 其中一個：兩個要一起產生（密碼要一致）。刪掉那一個再執行，或照 docs/deploy/install.md 手動補上"
+  echo "    .env 與 web/.env.local 已經存在，保留"
+  if [ "$new_app_url" -eq 1 ]; then
+    local_env="$($SUDO cat "$TARGET/web/.env.local")" || die "讀不到 ${TARGET}/web/.env.local"
+    { sed '/^APP_URL=/d' <<<"$local_env"; echo "APP_URL=https://$domain"; } | put "$OJ" 600 "$TARGET/web/.env.local"
+    echo "    APP_URL 改成 https://${domain}"
+  fi
+elif $SUDO test -f "$TARGET/.env"; then
+  die "有 ${TARGET}/.env，但沒有 web/.env.local。兩個檔案的資料庫密碼要一致，不能只補一個：刪掉 .env 再執行，或照 docs/deploy/install.md 手動補上"
+elif $SUDO test -f "$TARGET/web/.env.local"; then
+  die "有 ${TARGET}/web/.env.local，但沒有 .env。兩個檔案的資料庫密碼要一致，不能只補一個：刪掉 web/.env.local 再執行，或照 docs/deploy/install.md 手動補上"
 else
   db_password="$(openssl rand -hex 24)"
   put "$OJ" 600 "$TARGET/.env" <<EOF
@@ -640,71 +881,87 @@ EOF
   } | put "$OJ" 600 "$TARGET/web/.env.local"
 fi
 
-info "3/7 systemd 服務 caat-oj"
-stage="3/7 systemd 服務 caat-oj"
+begin "3/7 systemd 服務 caat-oj"
 sed -e "s#/usr/bin/node#$(command -v node)#" -e "s#^User=oj#User=$OJ#" -e "s#/opt/caat-oj#$TARGET#g" \
   "$TEMPLATES/caat-oj.service" | put root 644 /etc/systemd/system/caat-oj.service
 run $SUDO systemctl daemon-reload
 run $SUDO systemctl enable docker caat-oj
 
-compose_at() { (cd "$TARGET" && $DOCKER compose "$@"); }
 # Whether this run makes the database (step 4 or deploy.sh): if so, a failure from here
 # on removes it again (on_exit). One that was here before is never touched.
-db_made_here=0
 if [ "$dry" -eq 0 ]; then
-  project="$($SUDO sed -n 's/^name: *//p' "$TARGET/compose.yaml")"
-  [ -n "$($DOCKER volume ls -q --filter "label=com.docker.compose.project=$project" \
-    --filter "label=com.docker.compose.volume=pgdata")" ] || db_made_here=1
+  volume="$(db_volume)" || die "問不到 Docker 有沒有 OJ 的資料庫，原因是上面 docker 的訊息"
+  [ -n "$volume" ] || db_made_here=1
+  # From a database that is gone (destroy.sh): must not vouch for the next one.
+  [ "$data_done" -eq 1 ] || $SUDO rm -f "$data_mark"
 fi
 if [ "$data_done" -eq 1 ]; then
-  info "4/7 資料庫（沿用上次安裝的）"
-  stage="4/7 資料庫（沿用上次安裝的）"
+  begin "4/7 資料庫（沿用現有的）"
 elif [ "$data" = restore ]; then
-  info "4/7 還原匯出檔"
-  stage="4/7 還原匯出檔"
-  run compose_at up -d --wait db
-  if [ "$dry" -eq 0 ] && [ "$(compose_at exec -T db sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select to_regclass(\$\$drizzle.__drizzle_migrations\$\$) is not null"' </dev/null)" = t ]; then
-    die "資料庫已經有資料了，不還原（避免蓋掉）。要蓋掉的話照 docs/deploy/operations.md「還原到正在運作的系統」"
-  fi
+  begin "4/7 還原匯出檔"
+  run compose_at up -d --wait db || die "資料庫的容器起不來，原因是上面 docker 的訊息（log：cd $TARGET && $DOCKER compose logs db）"
   if [ "$dry" -eq 1 ]; then
     run compose_at exec -T db pg_restore … "< $dump"
   else
-    $SUDO cat "$dump" | compose_at exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction'
+    has_schema="$(db_query 'select to_regclass($$drizzle.__drizzle_migrations$$) is not null')" ||
+      die "查不了資料庫，原因是上面 psql 的訊息"
+    [ "$has_schema" = f ] ||
+      die "這台已經有 OJ 的資料庫，裡面有資料，不會用匯出檔蓋掉它。
+  要用匯出檔：先執行 ${TARGET}/scripts/destroy.sh（會先匯出現在的資料），再安裝
+  要留著現在的資料：重新執行，「資料」選「全新安裝」，既有的資料不會動"
+    # shellcheck disable=SC2024 # read as root on purpose
+    $SUDO cat "$dump" | compose_at exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction' ||
+      die "還原 ${dump} 失敗，原因是上面 pg_restore 的訊息"
   fi
 else
-  info "4/7 全新的資料庫（deploy.sh 會建立）"
-  stage="4/7 全新的資料庫（deploy.sh 會建立）"
+  begin "4/7 全新的資料庫（deploy.sh 會建立）"
 fi
 
-info "5/7 建置並啟動（scripts/deploy.sh）"
-stage="5/7 建置並啟動（scripts/deploy.sh）"
-run "$TARGET/scripts/deploy.sh" --yes
+begin "5/7 建置並啟動（scripts/deploy.sh）"
+# Only the certificate or Nginx left to do: no need to stop the site for a build.
+deployed="$($SUDO cat "$TARGET/.git/caat-oj-deployed" 2>/dev/null || true)"
+if [ "$data_done" -eq 1 ] && [ "$update_target" -eq 0 ] && [ "$new_app_url" -eq 0 ] &&
+  [ "$deployed" = "$target_head" ] && curl -fs -o /dev/null --max-time 10 http://127.0.0.1:3000/; then
+  echo "    這一版已經部署好，網站也有回應，不重新建置"
+else
+  run "$TARGET/scripts/deploy.sh" --yes ||
+    die "deploy.sh 沒有完成，原因在上面。修好後重新執行的是 install.sh（還有後面的步驟）"
+fi
 
-# Not stage="…$([ … ] && echo …)": an assignment fails with its last command
-# substitution, and set -e then ends the script here without a word.
-stage="6/7 教師帳號"
-[ "$data" != problems ] || stage="6/7 教師帳號與題庫"
-info "$stage"
+if [ "$data" = problems ]; then begin "6/7 教師帳號與題庫"; else begin "6/7 教師帳號"; fi
 if [ "$data_done" -eq 1 ]; then
-  echo "    上次安裝已經完成"
+  echo "    沿用現有的"
 elif [ "$data" = restore ]; then
   echo "    用匯出檔裡的帳號登入"
 elif [ "$dry" -eq 1 ]; then
-  run npm run user:create -- "$teacher" teacher "（密碼由這個工具輸入）"
-elif printf '%s\n' "$teacher_pass" | (cd "$TARGET/web" && as_oj npm run --silent user:create -- "$teacher" teacher); then
-  :
+  run npm run user:create -- "$teacher" teacher
 else
-  warn "沒有建立教師帳號（已經有了？）。之後可以：cd $TARGET/web && sudo -u $OJ -H npm run user:create -- <帳號> teacher"
+  identity="$(db_query "select identity from users where account = '$teacher'")" || die "查不了帳號，原因是上面 psql 的訊息"
+  case "$identity" in
+    "")
+      printf '%s\n' "$teacher_pass" | (cd "$TARGET/web" && as_oj npm run --silent user:create -- "$teacher" teacher) ||
+        die "建立教師帳號 ${teacher} 失敗，原因是上面的訊息"
+      ;;
+    teacher)
+      teacher_kept=1
+      warn "教師帳號 ${teacher} 本來就有了：密碼沒有改，還是原本的（忘記的話：cd $TARGET/web && sudo -u $OJ -H npm run user:password -- $teacher）"
+      ;;
+    *) die "帳號 ${teacher} 已經有人用了，身分是 ${identity}，不是教師：再執行一次，換一個帳號名稱" ;;
+  esac
 fi
 if [ "$data" = problems ] && [ "$data_done" -eq 0 ]; then
-  # The file refuses a database that has problems already (an earlier run imported it).
   if [ "$dry" -eq 1 ]; then
     run compose_at exec -T db psql … "< $problems_file"
-  elif [ "$(compose_at exec -T db sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select exists (select 1 from problems)"' </dev/null)" = t ]; then
-    echo "    已經有題目了（之前匯入過？），不再匯入"
   else
-    $SUDO cat "$problems_file" | compose_at exec -T db sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-    echo "    已匯入題庫：$(compose_at exec -T db sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from problems"' </dev/null) 題"
+    # The file refuses a database that has problems already.
+    count="$(db_query 'select count(*) from problems')" || die "查不了題目，原因是上面 psql 的訊息"
+    if [ "$count" -gt 0 ]; then
+      warn "資料庫裡已經有 ${count} 題：沒有匯入 ${problems_file}（題庫只能匯入沒有題目的資料庫）"
+    else
+      $SUDO cat "$problems_file" | compose_at exec -T db sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' ||
+        die "匯入 ${problems_file} 失敗，原因是上面 psql 的訊息"
+      echo "    已匯入題庫：$(db_query 'select count(*) from problems') 題"
+    fi
   fi
 fi
 
@@ -715,49 +972,159 @@ if [ "$dry" -eq 0 ] && [ "$data_done" -eq 0 ]; then
   printf 'data=%s\nteacher=%s\n' "$data" "${teacher:-}" | put root 600 "$data_mark"
 fi
 
-if [ "$tls" = skip ]; then
-  info "7/7 略過 Nginx"
-  stage="7/7 略過 Nginx"
-else
-  info "7/7 HTTPS 憑證與 Nginx"
-  stage="7/7 HTTPS 憑證與 Nginx"
-  if [ "$tls" = letsencrypt ] && [ -n "$interim_ip" ]; then
-    # Made again every time: cheap, and the IP may have changed since.
-    run $SUDO sh -c 'umask 077; openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj "/CN=$1" \
-      -addext "subjectAltName=DNS:$1,IP:$2" -keyout "$3" -out "$4" 2>/dev/null && chmod 644 "$4"' \
-      sh "$domain" "$interim_ip" "$key" "$cert"
-  elif [ "$tls" = letsencrypt ]; then
-    if $SUDO test -f "$cert" 2>/dev/null; then
-      echo "    ${domain} 已經有 Let's Encrypt 憑證"
+# ── HTTPS and Nginx ───────────────────────────────────────────────────────────
+self_signed() { # self_signed SUBJECT_ALT_NAME
+  # Kept when it is still good for the same names; made again when the IP changed.
+  if $SUDO test -f "$key" && $SUDO openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null 2>&1 &&
+    [ "$($SUDO openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | sed -n '2s/[ ]//gp' | sed 's/IPAddress:/IP:/g')" = "$1" ]; then
+    echo "    沿用現有的自簽憑證（$1）"
+    return
+  fi
+  run $SUDO sh -c 'umask 077
+    out="$(openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=$1" \
+      -addext "subjectAltName=$2" -keyout "$3" -out "$4" 2>&1)" || { printf "%s\n" "$out" >&2; exit 1; }
+    chmod 644 "$4"' sh "$domain" "$1" "$key" "$cert" || die "產生自簽憑證失敗，原因是上面 openssl 的訊息"
+}
+
+reload_nginx() {
+  run $SUDO systemctl reload-or-restart nginx ||
+    die "Nginx 起不來。它的訊息：
+$($SUDO journalctl -u nginx -n 10 --no-pager -o cat 2>/dev/null || true)"
+}
+
+# The reason certbot failed, from what it printed (LOG): one of them, not a list to try.
+explain_certbot() { # explain_certbot LOG
+  local log="$1" here
+  host_ips
+  here="${domain} 現在指到 $(resolve "$domain")；這台主機的 IP 是 ${ips:-（找不到）}（在 NAT 後面的話，兩者本來就不同）"
+  if grep -E 'Type: *dns' "$log" >/dev/null; then
+    if awk -v d="$domain" '!/^#/ { for (i = 2; i <= NF; i++) if ($i == d) f = 1 } END { exit !f }' /etc/hosts; then
+      echo "公開的 DNS 查不到 ${domain}：這筆只寫在這台主機的 /etc/hosts 裡"
     else
-      # Validated through /var/www/html on port 80: Ubuntu's default site serves it,
-      # and so does ours afterwards (renewals).
-      run $SUDO install -d /var/www/html
-      # Ubuntu's default site serves it; an earlier install (destroy.sh doesn't put it
-      # back) or an admin may have removed it: enable it again until ours replaces it.
-      if [ ! -e /etc/nginx/sites-enabled/default ] && [ ! -e /etc/nginx/sites-enabled/caat-oj ] &&
-        [ -e /etc/nginx/sites-available/default ]; then
-        run $SUDO ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
+      echo "公開的 DNS 查不到 ${domain}，這台主機用的 DNS 伺服器卻查得到：剛設定還沒傳到外面，等一下再執行一次（dig @1.1.1.1 ${domain} 查得到就可以）"
+    fi
+  elif grep -E 'Type: *connection' "$log" >/dev/null; then
+    if ufw_blocks 80; then
+      echo "這台主機的防火牆（ufw）擋住了 80 port：sudo ufw allow 'Nginx Full'"
+    else
+      echo "Let's Encrypt 從外面連不到 ${domain} 的 80 port。這台的 ufw 沒有擋，要看前面的防火牆或 NAT 轉送。
+  ${here}"
+    fi
+  elif grep -E 'Type: *unauthorized' "$log" >/dev/null; then
+    echo "${domain} 的 80 port 有回應，但回應的不是這台主機：DNS 指到別台，或 80 port 轉送到別台。
+  ${here}"
+  elif grep -E 'Type: *caa' "$log" >/dev/null; then
+    echo "${domain} 的 CAA 紀錄不允許 Let's Encrypt 發憑證：請網域的管理者加上 letsencrypt.org"
+  elif grep -iE 'rateLimited|too many (certificates|failed|new)' "$log" >/dev/null; then
+    echo "申請太多次，被 Let's Encrypt 暫時限制：上面的訊息有寫什麼時候可以再試"
+  elif grep -iE 'invalidContact|invalid email|unable to parse email|contact email' "$log" >/dev/null; then
+    echo "Let's Encrypt 不接受這個 email（${le_email}）：再執行一次，換一個或留空"
+  elif grep -iE 'rejectedIdentifier|Cannot issue for' "$log" >/dev/null; then
+    echo "Let's Encrypt 不發憑證給 ${domain} 這個名稱（不是公開的網域）"
+  elif grep -iE 'Another instance of Certbot' "$log" >/dev/null; then
+    echo "另一個 certbot 正在執行：等它結束再試"
+  elif grep -iE 'ValueError: Requesting |NewConnectionError|Max retries|NameResolutionError|ConnectTimeout|ReadTimeout|Network is unreachable' "$log" >/dev/null; then
+    echo "這台主機連不出去到 Let's Encrypt（acme-v02.api.letsencrypt.org 的 443 port）"
+  else
+    echo "原因是上面 certbot 的訊息（完整紀錄：/var/log/letsencrypt/letsencrypt.log）"
+  fi
+}
+
+letsencrypt() {
+  if $SUDO openssl x509 -in "$cert" -noout -checkend 86400 >/dev/null 2>&1; then
+    echo "    ${domain} 已經有 Let's Encrypt 憑證"
+  else
+    # Validated through /var/www/html on port 80, by a site of its own: whatever is
+    # there now (Ubuntu's default, ours for another name or certificate) may not serve it.
+    # 00-: read first, so it wins over another site with the same name.
+    run $SUDO install -d /var/www/html
+    [ "$dry" -eq 1 ] || acme_site=/etc/nginx/sites-enabled/00-caat-oj-acme
+    { echo "server {"
+      echo "  listen 80;"
+      [ "$ipv6" -eq 0 ] || echo "  listen [::]:80;"
+      echo "  server_name $domain;"
+      echo "  location /.well-known/acme-challenge/ { root /var/www/html; }"
+      echo "}"; } | put root 644 /etc/nginx/sites-enabled/00-caat-oj-acme
+    if [ "$dry" -eq 0 ] && ! nginx_error="$($SUDO nginx -t 2>&1)"; then
+      # Ours from an earlier install, e.g. its certificate was deleted? It is written
+      # again below, so it only has to be out of the way.
+      if [ -L /etc/nginx/sites-enabled/caat-oj ]; then $SUDO mv /etc/nginx/sites-enabled/caat-oj "$work_dir/enabled"; fi
+      if other_error="$($SUDO nginx -t 2>&1)"; then
+        warn "原本的 OJ 站台設定 Nginx 讀不了，先停用，等一下重新產生：
+${nginx_error}"
+      else
+        [ ! -L "$work_dir/enabled" ] || $SUDO mv "$work_dir/enabled" /etc/nginx/sites-enabled/caat-oj
+        die "Nginx 現有的設定就有錯，和 OJ 無關，要先修好：
+${other_error}"
       fi
-      run $SUDO systemctl start nginx
-      run $SUDO systemctl reload nginx
-      run $SUDO certbot certonly --webroot -w /var/www/html -d "$domain" --non-interactive --agree-tos \
-        $([ -n "$le_email" ] && echo "-m $le_email" || echo "--register-unsafely-without-email")
     fi
+    reload_nginx
+    if [ -n "$le_email" ]; then contact=(-m "$le_email"); else contact=(--register-unsafely-without-email); fi
+    if [ "$dry" -eq 1 ]; then
+      run $SUDO certbot certonly --webroot -w /var/www/html -d "$domain" "${contact[@]}"
+    elif ! $SUDO certbot certonly --webroot -w /var/www/html -d "$domain" --cert-name "$domain" \
+      --non-interactive --agree-tos "${contact[@]}" 2>&1 | tee "$work_dir/certbot.log"; then
+      die "申請不到憑證：$(explain_certbot "$work_dir/certbot.log")"
+    fi
+    run $SUDO rm -f /etc/nginx/sites-enabled/00-caat-oj-acme
+    acme_site=""
   fi
-  if [ "$tls" = selfsigned ]; then
-    # Kept when it already names this IP (a second run); made again when the IP changed.
-    if $SUDO test -f "$cert" 2>/dev/null && $SUDO test -f "$key" 2>/dev/null &&
-      $SUDO openssl x509 -in "$cert" -noout -checkip "$domain" 2>/dev/null | grep 'does match' >/dev/null; then
-      echo "    已經有給 ${domain} 的自簽憑證"
+  # certbot only replaces the files when it renews; Nginx keeps the certificate it has in
+  # memory, and would serve it until it expires. Hooks here run after every renewal,
+  # also of certificates requested by hand.
+  run $SUDO install -d /etc/letsencrypt/renewal-hooks/deploy
+  put root 755 /etc/letsencrypt/renewal-hooks/deploy/caat-oj-nginx <<'EOF'
+#!/bin/sh
+# From CAAT OJ's scripts/install.sh: Nginx reads a renewed certificate only on reload.
+nginx -t -q && systemctl reload nginx
+EOF
+  # What renews: a timer of the apt package, or of the snap.
+  if [ "$dry" -eq 1 ] || systemctl cat certbot.timer >/dev/null 2>&1; then
+    run $SUDO systemctl enable --now certbot.timer
+  elif ! systemctl cat snap.certbot.renew.timer >/dev/null 2>&1; then
+    warn "這個 certbot 沒有自動續期的 timer：憑證 90 天後會過期。用 apt 的 certbot，或自己每天執行 sudo certbot renew"
+  fi
+}
+
+# Puts our site in place, or everything back as it was: a config Nginx refuses would
+# stop every site at its next restart.
+install_site() { # the config on stdin
+  local site=/etc/nginx/sites-available/caat-oj enabled=/etc/nginx/sites-enabled/caat-oj
+  local default=/etc/nginx/sites-enabled/default had_default=0 had_site=0 error=""
+  if [ "$dry" -eq 0 ]; then
+    if [ -L "$default" ]; then had_default=1; fi
+    if [ -e "$enabled" ]; then had_site=1; $SUDO cp "$site" "$work_dir/site.old"; fi
+  fi
+  put root 644 "$site"
+  run $SUDO ln -sf "$site" "$enabled"
+  run $SUDO rm -f "$default"
+  if [ "$dry" -eq 0 ] && ! error="$($SUDO nginx -t 2>&1)"; then
+    $SUDO cp "$site" "$site.rejected"
+    $SUDO rm -f "$enabled"
+    if $SUDO nginx -t >/dev/null 2>&1; then
+      error="Nginx 不接受產生的設定（留在 ${site}.rejected），已經換回原本的：
+${error}"
     else
-      run $SUDO sh -c 'umask 077; openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=$1" \
-        -addext "subjectAltName=IP:$1" -keyout "$2" -out "$3" 2>/dev/null && chmod 644 "$3"' sh "$domain" "$key" "$cert"
+      error="Nginx 現有的設定就有錯，和 OJ 無關，要先修好：
+$($SUDO nginx -t 2>&1 || true)"
     fi
+    if [ "$had_site" -eq 1 ]; then $SUDO cp "$work_dir/site.old" "$site"; $SUDO ln -sf "$site" "$enabled"; fi
+    [ "$had_default" -eq 0 ] || $SUDO ln -sf /etc/nginx/sites-available/default "$default"
+    die "$error"
   fi
-  site=/etc/nginx/sites-available/caat-oj
+  reload_nginx
+}
+
+if [ "$tls" = skip ]; then
+  begin "7/7 略過 Nginx"
+else
+  begin "7/7 HTTPS 憑證與 Nginx"
   ipv6=1
   [ -f /proc/net/if_inet6 ] && [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 0)" = 0 ] || ipv6=0
+  if [ -n "$interim_ip" ]; then self_signed "DNS:$domain,IP:$interim_ip"
+  elif [ "$tls" = selfsigned ]; then self_signed "IP:$domain"
+  elif [ "$tls" = letsencrypt ]; then letsencrypt
+  fi
   sed -e "s#/etc/letsencrypt/live/oj.example.edu.tw/fullchain.pem#$cert#" \
     -e "s#/etc/letsencrypt/live/oj.example.edu.tw/privkey.pem#$key#" \
     -e "s#oj\.example\.edu\.tw#$domain#g" \
@@ -771,61 +1138,102 @@ else
       sed -e '/^# 用 IP 或其他網域名稱連進來的一律不理/,/^}/d' \
         -e 's/^\(  listen [^;]*\);/\1 default_server;/' \
         -e '/Strict-Transport-Security/d' -e '/瀏覽器一年內只用 HTTPS/d'
-    else cat; fi |
-    put root 644 "$site"
-  had_default=0
-  [ -e /etc/nginx/sites-enabled/default ] && had_default=1
-  run $SUDO ln -sf "$site" /etc/nginx/sites-enabled/caat-oj
-  run $SUDO rm -f /etc/nginx/sites-enabled/default
-  if [ "$dry" -eq 1 ] || $SUDO nginx -t 2>/dev/null; then
-    run $SUDO systemctl reload nginx
-  else
-    # Put things back as they were: a broken config would stop every site on reload.
-    $SUDO rm -f /etc/nginx/sites-enabled/caat-oj
-    [ "$had_default" -eq 0 ] || $SUDO ln -sf /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
-    $SUDO nginx -t || true
-    die "Nginx 設定有錯（上面是 nginx -t 的訊息），已經改回原本的設定。設定檔在 ${site}"
-  fi
+    else cat; fi >"$work_dir/site.new"
+  install_site <"$work_dir/site.new"
 fi
 
 # ── Done ──────────────────────────────────────────────────────────────────────
 stage=""
 [ "$dry" -eq 0 ] || { info "dry-run 完成：以上步驟都沒有執行"; exit 0; }
-# Installed: a later run starts over (and refuses to restore over this data). Not yet with
-# the interim certificate: the run that gets the real one keeps the data.
-[ -n "$interim_ip" ] || $SUDO rm -f "$data_mark"
-check="（略過 Nginx，沒有檢查）"
+
+# Asks the site through Nginx on this host. Sets problem (nothing when it answers) and
+# verify (OpenSSL's code for the certificate: 0 = trusted here).
+check_site() {
+  local out rc=0 code
+  problem=""
+  out="$(curl -sk -o /dev/null --max-time 20 -w '%{http_code} %{ssl_verify_result}' \
+    --resolve "$domain:443:127.0.0.1" "https://$domain/")" || rc=$?
+  code="${out%% *}"
+  verify="${out##* }"
+  case "$rc" in
+    0) ;;
+    7) problem="Nginx 沒有在 443 port 接受連線（sudo journalctl -u nginx -n 20）"; return ;;
+    28) problem="網站 20 秒內沒有回應（sudo journalctl -u caat-oj -n 50）"; return ;;
+    35) problem="Nginx 有回應，但拒絕了 ${domain} 的 HTTPS 連線（sudo nginx -T 看 443 的 server_name 與憑證）"; return ;;
+    *) problem="curl 連不上，結束碼 ${rc}（curl -vk --resolve ${domain}:443:127.0.0.1 https://${domain}/）"; return ;;
+  esac
+  case "$code" in
+    200) ;;
+    502) problem="Nginx 正常，但後面的網站沒有在執行（sudo journalctl -u caat-oj -n 50）" ;;
+    504) problem="Nginx 正常，但後面的網站太久沒有回應（sudo journalctl -u caat-oj -n 50）" ;;
+    *) problem="網站回應 HTTP ${code}（sudo journalctl -u caat-oj -n 50）" ;;
+  esac
+}
+title="安裝完成。"
+check="（略過了 Nginx：網站只在本機 127.0.0.1:3000。要補上 HTTPS，再執行一次 scripts/install.sh）"
 if [ "$tls" != skip ]; then
-  # Through Nginx on this host; -k: a certificate browsers don't trust yet (self-signed,
-  # a school CA) is reported separately from Nginx not answering.
-  code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" "https://$domain/" || true)"
-  if [ "$code" != 200 ]; then
-    check="https://${domain} 回應 ${code:-（連不上）}：檢查 Nginx 與網站（sudo nginx -t、sudo journalctl -u caat-oj）"
-  elif [ "$tls" = selfsigned ]; then
-    check="https://${domain} 回應正常。憑證是自簽的：學生的瀏覽器第一次連線會警告，略過即可"
+  # Nginx changes its workers a moment after the reload returns.
+  for _ in 1 2 3 4 5; do sleep 1; check_site; [ -n "$problem" ] || break; done
+  if [ -n "$problem" ]; then
+    title="都裝好了，但網站連不上："
+    check="$problem"
   elif [ -n "$interim_ip" ]; then
-    check="網站回應正常。DNS 生效前先用 https://${interim_ip} 連線（自簽憑證，瀏覽器會警告，略過即可）。
-DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt"
-  elif curl -s -o /dev/null --resolve "$domain:443:127.0.0.1" "https://$domain/"; then
-    check="https://${domain} 回應正常"
+    check="DNS 生效前先用 https://${interim_ip} 連線（自簽憑證，瀏覽器會警告，略過即可）。
+DNS 生效後再執行一次 scripts/install.sh，換成 Let's Encrypt。"
+  elif [ "$tls" = selfsigned ]; then
+    check="https://${domain} 回應正常。憑證是自簽的：學生的瀏覽器第一次連線會警告，略過即可。"
   else
-    check="https://${domain} 回應正常，但這台主機不信任它的憑證（自簽或學校的 CA？）：學生的瀏覽器也可能會警告"
+    check="https://${domain} 回應正常。"
+    # OpenSSL's verify codes.
+    case "$verify" in
+      0) ;;
+      18) check+="
+但憑證是自簽的：學生的瀏覽器會警告。" ;;
+      19) check+="
+但憑證是這台主機不認得的 CA 發的：沒有安裝那個 CA 的瀏覽器會警告。" ;;
+      20 | 21)
+        if [ "$($SUDO grep -c 'BEGIN CERTIFICATE' "$cert")" -eq 1 ]; then
+          check+="
+但憑證檔裡只有一張憑證，沒有中繼憑證：有些瀏覽器會警告。請換成 fullchain。"
+        else
+          check+="
+但憑證檔裡的中繼憑證，接不到這台主機信任的 CA：瀏覽器可能會警告。"
+        fi ;;
+      *) check+="
+但這台主機不信任它的憑證（OpenSSL 代碼 ${verify}）：瀏覽器可能會警告。" ;;
+    esac
+  fi
+  if ufw_blocks 443; then
+    check+="
+這台的防火牆（ufw）擋住了 443 port，別台電腦連不進來：sudo ufw allow 'Nginx Full'"
   fi
 fi
+# Saved in 「系統設定」 (came with a restore): wins over APP_URL.
+if [ "$mode" = server ]; then
+  saved_url="$(db_query "select value from system_settings where key = 'app_url'" 2>/dev/null || true)"
+  if [ -n "$saved_url" ] && [ "${saved_url%/}" != "https://$domain" ]; then
+    check+="
+「系統設定」裡存的網址是 ${saved_url}，信裡的連結會用它：請改成 https://${domain}。"
+  fi
+fi
+if [ "$data" = restore ]; then login="原本的教師帳號"
+elif [ "$teacher_kept" -eq 1 ]; then login="教師帳號 ${teacher}（原本的密碼）"
+else login="教師帳號 ${teacher} "
+fi
 if [ "$mode" = classroom ]; then
-ui_msg "安裝完成。${check}
+ui_msg "${title}${check}
 
 接下來（docs/deploy/install.md「電腦教室，一次性部署」）：
-  1. 用$([ "$data" != restore ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入 https://${domain}，「系統監控」三張卡都要是綠的
+  1. 用${login}登入 https://${domain}，「系統監控」三張卡都要是綠的
   2. $([ "$data" = problems ] && echo "匯入的題目要逐題「儲存並驗證」（驗證結果沒有匯出），確認參考解 AC" || echo "建一題並「儲存並驗證」，確認參考解 AC")
   3. 在課程裡用「直接建立帳號並加入」建立學生帳號（不寄信）
   4. 找一台學生電腦試連，確認略過憑證警告後登得進去
   5. 用完後匯出成績與提交：${TARGET}/scripts/export.sh"
 else
-ui_msg "安裝完成。${check}
+ui_msg "${title}${check}
 
 接下來（docs/deploy/install.md「快速檢查」）：
-  1. 用$([ "$data" != restore ] && echo "教師帳號 ${teacher} " || echo "原本的教師帳號")登入，「系統監控」三張卡都要是綠的
+  1. 用${login}登入，「系統監控」三張卡都要是綠的
   2. 在「系統設定」寄一封測試信
   3. $([ "$data" = problems ] && echo "匯入的題目要逐題「儲存並驗證」（驗證結果沒有匯出），確認參考解 AC" || echo "建一題並「儲存並驗證」，確認參考解 AC")
   4. 用一個學生帳號走完邀請、收信、測試、提交
@@ -833,4 +1241,5 @@ ui_msg "安裝完成。${check}
 
 之後更新：sudo -u ${OJ} git -C ${TARGET} pull，再 ${TARGET}/scripts/deploy.sh"
 fi
+if [ -n "${problem:-}" ]; then die "$problem"; fi
 info "完成"

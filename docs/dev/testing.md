@@ -6,7 +6,7 @@
 | worker | `cd worker && cargo test && cargo clippy --all-targets`，再跑 e2e |
 | go-judge、g++、沙箱規則 | e2e，加上在評測主機上跑 `verification/sandbox_attacks.py` |
 | 有對應模型的邏輯 | `verification/` 裡對應的腳本（[形式化驗證](#形式化驗證)） |
-| 部署（systemd、Nginx、`scripts/`） | 到[虛擬機](./vm)實際裝一次，e2e 測不到 |
+| 部署（systemd、Nginx、`scripts/`） | 先跑 `shellcheck scripts/*.sh`，再到[虛擬機](./vm)實際裝一次，e2e 測不到 |
 
 ## 端對端測試（e2e）
 

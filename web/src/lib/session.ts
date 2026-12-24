@@ -45,7 +45,8 @@ const COOKIE_OPTIONS = {
 export async function createSession(user: SessionUser): Promise<void> {
   const sid = randomUUID();
   // The newest login of the account: during an exam it signs out the others (src/lib/exam.ts).
-  await db.update(users).set({ activeSession: sid }).where(eq(users.id, user.id));
+  // Joining a course and changing the password, which prove who it is too, count as one.
+  await db.update(users).set({ activeSession: sid, lastLoginAt: sql`now()` }).where(eq(users.id, user.id));
   const token = await new SignJWT({ userId: user.id, version: user.sessionVersion, sid } satisfies SessionPayload)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()

@@ -38,6 +38,8 @@ export const users = pgTable(
     // The session of the latest login (its `sid`). During an exam only that one
     // counts, so the account can't be used on two computers (src/lib/exam.ts).
     activeSession: text("active_session"),
+    // When that login was. NULL: not since this is kept (or never), see dashboard/accounts.
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   // "e24101234" and "E24101234" are one account.

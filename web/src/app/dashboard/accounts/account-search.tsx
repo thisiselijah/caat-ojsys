@@ -50,7 +50,7 @@ export function AccountSearch({ rows, head }: { rows: AccountRow[]; /** The head
         {shown.map((r) => r.row)}
         {shown.length === 0 && (
           <tr>
-            <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
+            <td colSpan={6} className="px-4 py-6 text-center text-zinc-500">
               沒有符合「{query.trim()}」的帳號。
             </td>
           </tr>

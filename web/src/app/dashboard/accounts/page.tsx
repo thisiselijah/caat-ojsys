@@ -29,6 +29,7 @@ async function Accounts() {
       account: users.account,
       identity: users.identity,
       createdAt: users.createdAt,
+      lastLoginAt: users.lastLoginAt,
     })
     .from(users)
     .orderBy(asc(users.id));
@@ -60,6 +61,7 @@ async function Accounts() {
             <th className="px-4 py-2 font-medium">帳號</th>
             <th className="px-4 py-2 font-medium">身分</th>
             <th className="px-4 py-2 font-medium">建立時間</th>
+            <th className="px-4 py-2 font-medium">上次登入</th>
             <th className="px-4 py-2 font-medium">操作</th>
           </>
         }
@@ -93,6 +95,9 @@ async function Accounts() {
               </td>
               <td className="px-4 py-2 tabular-nums whitespace-nowrap text-zinc-500">
                 {dateTimeFormat.format(u.createdAt)}
+              </td>
+              <td className="px-4 py-2 tabular-nums whitespace-nowrap text-zinc-500">
+                {u.lastLoginAt ? dateTimeFormat.format(u.lastLoginAt) : <span title="沒有登入紀錄">—</span>}
               </td>
               <td className="px-4 py-2">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 whitespace-nowrap">

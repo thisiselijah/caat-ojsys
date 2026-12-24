@@ -558,6 +558,22 @@ describe("accounts and passwords", () => {
     assert.equal((await login("mixed_case1", PASSWORD)).location, "/");
   });
 
+  test("the account list shows the last login, not a failed one", async () => {
+    const a = await account();
+    const row = async () => (await page(teacher.cookie, "/dashboard/accounts")).match(new RegExp(`<tr>(?:(?!</tr>).)*>${a.account}<.*?</tr>`, "s"))[0];
+    const at = async () => (await db.one("select last_login_at as t from users where id = $1", [a.id])).t;
+    assert.ok((await login(a.account, "wrong password")).value.error);
+    assert.equal(await at(), null);
+    assert.match(await row(), /沒有登入紀錄/);
+    assert.equal((await login(a.account, PASSWORD)).location, "/courses");
+    assert.ok(Math.abs(Date.now() - (await at()).getTime()) < 60_000);
+    await db.rows("update users set last_login_at = '2026-01-05T09:05:00+08:00' where id = $1", [a.id]);
+    assert.match(await row(), /2026\/01\/05\s09:05/);
+    // Again: the newer one.
+    await login(a.account, PASSWORD);
+    assert.doesNotMatch(await row(), /2026\/01\/05|沒有登入紀錄/);
+  });
+
   test("new passwords: not common, not the account, longer for teachers; wherever one is set", async () => {
     const create = async (name, password, identity) =>
       (await act(teacher.cookie, "/dashboard/accounts", "createAccount", [undefined, form({ account: name, password, identity })])).value;

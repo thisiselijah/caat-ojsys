@@ -17,7 +17,7 @@ users ─┬─< course_members >── courses ──< assignments ──< assi
 
 - 助教不是身分，是 `course_members.role`：只在那門課有效。
 - `lower(account)` 有唯一索引：大小寫不同算同一個帳號。
-- `session_version` 改密碼時加 1，讓舊的登入全部失效。`active_session` 是最後一次登入，考試中只有它有效。
+- `session_version` 改密碼時加 1，讓舊的登入全部失效。`active_session` 是最後一次登入，考試中只有它有效；`last_login_at` 是那次的時間，欄位加入之前的登入是 NULL。
 - 重設密碼、邀請的 token 只存 SHA-256：資料庫外流也不能直接拿來用。
 - `course_invitations.account` 沒有外鍵：帳號可能還不存在。
 

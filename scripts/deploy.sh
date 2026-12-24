@@ -126,9 +126,10 @@ if ! $DOCKER image inspect caat-ojsys-tikz >/dev/null 2>&1; then
 fi
 
 # The build downloads Noto Serif TC from Google Fonts (src/fonts/index.ts).
-curl -fsS -o /dev/null --max-time 15 "https://fonts.googleapis.com/css2?family=Noto+Serif+TC" &&
-  curl -sS -o /dev/null --max-time 15 https://fonts.gstatic.com/ ||
-  die "連不到 Google Fonts（fonts.googleapis.com、fonts.gstatic.com）：build 要下載中文字型，請開放對外 HTTPS"
+curl -fsS -o /dev/null --max-time 15 "https://fonts.googleapis.com/css2?family=Noto+Serif+TC" ||
+  die "連不到 fonts.googleapis.com（原因是上面 curl 的訊息）：build 要從這裡下載中文字型"
+curl -sS -o /dev/null --max-time 15 https://fonts.gstatic.com/ ||
+  die "連不到 fonts.gstatic.com（原因是上面 curl 的訊息）：build 要從這裡下載中文字型"
 
 has_unit=0
 # Not grep -q: it may exit before systemctl is done writing, and under pipefail the
@@ -197,10 +198,11 @@ run as_app sh -c 'cd web && npm run --silent cppreference' ||
 deployed_file="$ROOT/.git/caat-oj-deployed"
 previous="$(as_app cat "$deployed_file" 2>/dev/null || true)"
 step=""
+state="網站和 worker 目前都停著"
 on_exit() {
   local code=$?
   [ "$code" -ne 0 ] && [ -n "$step" ] || return 0
-  printf '\n\033[31m部署在「%s」失敗：網站和 worker 目前都停著。\033[0m\n' "$step" >&2
+  printf '\n\033[31m部署在「%s」失敗：%s。\033[0m\n' "$step" "$state" >&2
   {
     echo "- 修好原因後重新執行 scripts/deploy.sh（會再備份一次；不想要就加 --no-backup）。"
     if [ -n "$previous" ]; then
@@ -220,15 +222,22 @@ if [ "$has_unit" -eq 1 ]; then
 fi
 run compose stop worker
 
-info "安裝套件、建置網站、套用 migration（以 ${APP_USER} 執行）"
-step="npm ci、build、migration"
+info "安裝套件（以 ${APP_USER} 執行）"
+step="安裝套件（npm ci）"
 # devDependencies too, even if NODE_ENV=production is set: the build and drizzle-kit need them.
-run as_app sh -c 'cd web && npm ci --include=dev && npm run build && npm run db:migrate'
+run as_app sh -c 'cd web && npm ci --include=dev'
+info "建置網站"
+step="建置網站（npm run build）"
+run as_app sh -c 'cd web && npm run build'
+info "套用 migration"
+step="套用 migration（npm run db:migrate）"
+run as_app sh -c 'cd web && npm run db:migrate'
 
 info "重建並啟動 worker"
 step="重建並啟動 worker"
 run compose up -d --build --wait worker
 
+state="worker 已經啟動，網站沒有"
 if [ "$has_unit" -eq 1 ]; then
   info "啟動網站"
   step="啟動網站"

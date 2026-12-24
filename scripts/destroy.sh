@@ -118,6 +118,9 @@ if [ "$has_unit" -eq 1 ]; then
   $SUDO systemctl daemon-reload
 fi
 
+# Installed for Let's Encrypt; the certificate itself stays.
+$SUDO rm -f /etc/letsencrypt/renewal-hooks/deploy/caat-oj-nginx
+
 if [ ${#nginx_files[@]} -gt 0 ]; then
   info "移除 Nginx 站台（${NGINX_SITE}）"
   $SUDO rm -f "${nginx_files[@]}"

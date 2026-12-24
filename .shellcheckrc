@@ -1,0 +1,5 @@
+# shellcheck scripts/*.sh
+external-sources=true
+source-path=SCRIPTDIR
+# '…$VAR…' is expanded by a shell elsewhere: in the db container, or under sudo.
+disable=SC2016

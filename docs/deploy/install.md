@@ -22,6 +22,9 @@ caat-ojsys/scripts/install.sh
   在最後一步（HTTPS 與 Nginx）失敗時，資料庫與網站都保留，再執行一次不會再問資料、也不會重做，只補做 HTTPS 與 Nginx。
   用 Let's Encrypt 但還查不到網域的 DNS 時，會先用自簽憑證（同時給網域與這台的 IP）裝好，網站暫時用 `https://<IP>` 連線（瀏覽器會警告，信裡的連結要等 DNS 生效）；
   DNS 生效後再執行一次，換成 Let's Encrypt，資料不會重新問、也不會重做。
+- 裝好之後也可以再執行一次，用來換憑證、或補上當初跳過的 Nginx：資料庫沿用現有的；版本沒變、網站也有回應時不會重新建置，網站不會停。
+  要換成別的資料，先執行 `destroy.sh`。
+- `/opt/caat-oj` 的版本比這個 clone 舊時，會問要不要更新。
 - 可以選擇還原之前匯出的資料（重新安裝、搬家），這時不會建立新的教師帳號；或全新安裝並匯入題庫（`export.sh --problems-only`，[只匯出題庫](./operations#只匯出題庫)）。
 - 一開始先選部署方式：**正式主機**（有網域，長期使用），或**電腦教室，一次性**（只用區網 IP，見[下面](#classroom)）。
 - 正式主機的憑證可以用 Let's Encrypt 申請、用現有的憑證檔，或先跳過 Nginx。
@@ -179,7 +182,16 @@ cd web && sudo -u oj -H npm run user:create -- <教師帳號> teacher
 sudo apt install certbot
 sudo certbot certonly --webroot -w /var/www/html -d oj.example.edu.tw
 # 憑證在 /etc/letsencrypt/live/oj.example.edu.tw/
+
+# certbot 續期只會換掉檔案，Nginx 要 reload 才會用新的憑證；少了這個，第一張憑證到期（90 天）後網站會出現憑證錯誤
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/caat-oj-nginx >/dev/null <<'EOF'
+#!/bin/sh
+nginx -t -q && systemctl reload nginx
+EOF
+sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/caat-oj-nginx
 ```
+
+用學校的憑證檔時沒有自動續期：到期前換掉檔案，再執行 `sudo systemctl reload nginx`。
 
 ### 設定檔
 
@@ -287,7 +299,7 @@ sudo nginx -t && sudo systemctl reload nginx
 curl -sI https://oj.example.edu.tw/ | head -1
 curl -skI https://主機的IP/
 # 用 Let's Encrypt 時，確認續期走得通
-sudo certbot renew --dry-run
+sudo certbot renew --dry-run --run-deploy-hooks
 ```
 
 - **一定要走 HTTPS**：正式環境的登入 cookie 帶 `Secure`，用 `http://IP` 會登不進去。

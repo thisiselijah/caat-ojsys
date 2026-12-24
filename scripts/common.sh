@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by scripts/*.sh: run from anywhere, they work on the repo they live in.
 # Not meant to be run on its own.
 #

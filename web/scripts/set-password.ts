@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { loginThrottles, passwordResets, users } from "../src/db/schema.ts";
+import { weakPasswordError } from "../src/lib/new-password.ts";
 import { hashPassword } from "../src/lib/password.ts";
 import { promptPassword } from "./prompt-password.ts";
 
@@ -16,16 +17,21 @@ if (!account) {
   exit(1);
 }
 
-const password = await promptPassword("New password: ");
-if (password.length < 8 || password.length > 256) {
-  console.error("Password must be 8 to 256 characters.");
-  exit(1);
-}
+class Refused extends Error {}
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const db = drizzle({ client: pool });
 
 try {
+  const [target] = await db
+    .select({ account: users.account, identity: users.identity })
+    .from(users)
+    .where(sql`lower(${users.account}) = lower(${account})`);
+  if (!target) throw new Refused(`No account "${account}".`);
+  const password = await promptPassword("New password: ");
+  const weak = weakPasswordError(password, target);
+  if (weak) throw new Refused(weak);
+
   const hash = await hashPassword(password);
   // Same effects as src/lib/set-password.ts, which can't be imported outside Next.js.
   const user = await db.transaction(async (tx) => {
@@ -45,6 +51,9 @@ try {
     console.error(`No account "${account}".`);
     process.exitCode = 1;
   }
+} catch (err) {
+  console.error(err instanceof Refused ? err.message : err);
+  process.exitCode = 1;
 } finally {
   await pool.end();
 }

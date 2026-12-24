@@ -31,7 +31,7 @@
 
 ## 壓力測試
 
-在主機上用 [`scripts/loadtest.sh`](/deploy/operations#效能測試)，會自己建立和刪除測試資料。它用 `e2e/load/rush.mjs` 模擬全班從同一個 IP 登入、測試、提交
+在主機上用 [`scripts/loadtest.sh`](/deploy/operations#效能測試)，會自己建立和刪除測試資料。它用 `e2e/load/rush.mjs` 模擬全班從同一個 IP 考試，其中一成的人搗蛋；題目和每種程式該有的判定在 `web/scripts/loadtest-exam.ts`
 （單獨執行的參數見該檔開頭）。不要在有人使用時跑。
 
 4 核心、6 GB 的虛擬機，100 個學生、每 10–30 秒交一次（比真實上課密集）：

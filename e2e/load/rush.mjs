@@ -7,9 +7,10 @@
 //     --manifest server-reference-manifest.json --password-file pass \
 //     --accounts S26%06d --students 100 --seconds 180 --problems 1 --assignment 1
 //
-// --programs: a JSON file { "<problem id>": { "language": "cpp", "ok": code, "wa": code, "ce": code } }
-// for real problems (a reference, a wrong answer, one that doesn't compile; language defaults to
-// cpp, wa may be missing). Without it: A+B.
+// --programs: a JSON file { "<problem id>": [{ "kind": "ok", "language": "cpp", "code": … }, …] },
+// kinds as in KINDS below, any may be missing. Without it: A+B.
+// --troublemakers N: on top of the students, N accounts (--bad-accounts) that do their worst to
+// the judge and the site, see troublemaker(). They are counted apart: nobody promises them anything.
 // --pace: seconds between a student's presses of 提交, "min-max". --json: the numbers, for
 // scripts/loadtest.sh.
 import https from "node:https";
@@ -31,6 +32,8 @@ const { values: opt } = parseArgs({
     "password-file": { type: "string" },     // all test accounts share this password
     accounts: { type: "string", default: "S26%06d" }, // %06d: 1, 2, … zero-padded
     students: { type: "string", default: "100" },
+    troublemakers: { type: "string", default: "0" },
+    "bad-accounts": { type: "string", default: "S27%06d" },
     seconds: { type: "string", default: "180" },
     problems: { type: "string", default: "1" },   // comma-separated; each press picks one
     programs: { type: "string" },
@@ -46,6 +49,7 @@ const HOST = url.hostname;
 const IP = opt.connect ?? HOST;
 const PORT = Number(url.port || 443);
 const N = Number(opt.students);
+const BAD = Number(opt.troublemakers);
 const SECONDS = Number(opt.seconds);
 const PROBLEMS = opt.problems.split(",").map(Number);
 const PROGRAMS = opt.programs ? JSON.parse(readFileSync(opt.programs, "utf8")) : {};
@@ -58,7 +62,7 @@ const actionId = (name) => Object.entries(manifest.node).find(([, v]) => v.expor
 const LOGIN = actionId("login");
 const SUBMIT = actionId("submitSolution");
 const [PACE_MIN, PACE_MAX] = opt.pace.split("-").map((x) => Number(x) * 1000);
-const account = (i) => opt.accounts.replace(/%0(\d+)d/, (_, w) => String(i).padStart(Number(w), "0"));
+const account = (i, pattern = opt.accounts) => pattern.replace(/%0(\d+)d/, (_, w) => String(i).padStart(Number(w), "0"));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -67,8 +71,10 @@ const now = () => Date.now() - t0;
 
 // ── measurements ──
 const samples = {}; // kind → [{ms, status}]
-const record = (kind, ms, status) => (samples[kind] ??= []).push({ ms, status, at: now() });
-const events = { pressed: 0, answeredOk: 0, refused: {}, gaveUp: 0, resends: 0, refs: new Set(), pressToAnswer: [], pressToVerdict: [], verdicts: {}, byProblem: {} };
+const badSamples = {}; // the troublemakers'
+const record = (st, kind, ms, status) => ((st.bad ? badSamples : samples)[kind] ??= []).push({ ms, status, at: now() });
+const events = { pressed: 0, answeredOk: 0, refused: {}, gaveUp: 0, resends: 0, refs: new Set(), pressToAnswer: [], pressToVerdict: [], verdicts: {}, byProblem: {}, sent: [] };
+const badEvents = { pressed: 0, accepted: 0, tests: 0, guesses: 0, sent: [] };
 
 function request(agent, method, path, { headers = {}, body } = {}) {
   return new Promise((resolve) => {
@@ -102,7 +108,7 @@ async function action(st, path, id, args, kind) {
     body,
     headers: { "Next-Action": id, Accept: "text/x-component", Origin: url.origin, Cookie: st.cookie, "Content-Type": type, "Content-Length": body.length },
   });
-  record(kind, res.ms, res.status);
+  record(st, kind, res.ms, res.status);
   for (const c of [res.headers["set-cookie"] ?? []].flat()) {
     const m = c.match(/^session=([^;]*)/);
     if (m) st.cookie = `session=${m[1]}`;
@@ -117,11 +123,13 @@ async function action(st, path, id, args, kind) {
 
 const get = async (st, path, kind) => {
   const res = await request(st.agent, "GET", path, { headers: { Cookie: st.cookie, Accept: kind === "page" ? "text/html" : "*/*" } });
-  record(kind, res.ms, res.status);
+  record(st, kind, res.ms, res.status);
   return res;
 };
 
 // ── what students write ──
+/** How often: right, wrong, too slow, crashes, doesn't compile. */
+const KINDS = { ok: 40, wa: 25, slow: 15, re: 8, ce: 12 };
 const CODE = {
   c: { ok: '#include <stdio.h>\nint main(){long long a,b;scanf("%lld %lld",&a,&b);printf("%lld\\n",a+b);}\n', wa: '#include <stdio.h>\nint main(){long long a,b;scanf("%lld %lld",&a,&b);printf("%lld\\n",a-b);}\n' },
   cpp: { ok: '#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}\n', wa: '#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a*b<<"\\n";}\n' },
@@ -130,10 +138,11 @@ const CODE = {
 function program(problem) {
   const real = PROGRAMS[problem];
   if (real) {
-    const k = Math.random();
-    const language = real.language ?? "cpp";
-    if (!real.wa) return { language, code: k < 0.9 ? real.ok : real.ce };
-    return { language, code: k < 0.75 ? real.ok : k < 0.95 ? real.wa : real.ce };
+    const kinds = Object.keys(KINDS).filter((kind) => real.some((p) => p.kind === kind));
+    let k = Math.random() * kinds.reduce((sum, kind) => sum + KINDS[kind], 0);
+    const kind = kinds.find((x) => (k -= KINDS[x]) < 0) ?? kinds[0];
+    const some = real.filter((p) => p.kind === kind);
+    return some[Math.floor(Math.random() * some.length)];
   }
   const r = Math.random();
   const language = r < 0.3 ? "c" : r < 0.8 ? "cpp" : "python";
@@ -145,7 +154,7 @@ function program(problem) {
 // The browser's pending sender for one press: resend until answered.
 async function press(st, problem) {
   const key = randomUUID();
-  const { language, code } = program(problem);
+  const { kind, language, code } = program(problem);
   const pressedAt = now();
   events.pressed++;
   for (let failures = 0; ; failures++) {
@@ -155,7 +164,9 @@ async function press(st, problem) {
       if (res.value.ok) {
         events.answeredOk++;
         events.refs.add(res.value.ref);
-        return { ref: res.value.ref, pressedAt };
+        const sent = { ref: res.value.ref, problem, kind, pressedAt, seenAt: null };
+        events.sent.push(sent);
+        return sent;
       }
       events.refused[res.value.error] = (events.refused[res.value.error] ?? 0) + 1;
       return null;
@@ -169,7 +180,8 @@ async function press(st, problem) {
   }
 }
 
-async function watch(st, ref, problem, pressedAt) {
+async function watch(st, sent) {
+  const { ref, problem, pressedAt } = sent;
   for (;;) {
     await sleep(1500);
     const res = await get(st, `/api/submissions?problemId=${problem}`, "poll");
@@ -182,6 +194,7 @@ async function watch(st, ref, problem, pressedAt) {
     }
     const s = list.find((x) => x.ref === ref);
     if (s && !["PENDING", "JUDGING"].includes(s.verdict)) {
+      sent.seenAt = now();
       events.pressToVerdict.push(now() - pressedAt);
       events.verdicts[s.verdict] = (events.verdicts[s.verdict] ?? 0) + 1;
       const per = (events.byProblem[problem] ??= { times: [], verdicts: {} });
@@ -193,18 +206,23 @@ async function watch(st, ref, problem, pressedAt) {
   }
 }
 
-async function student(i) {
-    const st = { agent: new https.Agent({ keepAlive: true, maxSockets: 6 }), cookie: "" };
+async function signIn(name, bad) {
+  const st = { agent: new https.Agent({ keepAlive: true, maxSockets: 6 }), cookie: "", bad };
   await sleep(rand(0, 3000)); // everyone signs in at once, at the start of class
   await get(st, "/", "page");
   for (let tries = 0; !st.cookie && tries < 20; tries++) {
     const fd = new FormData();
-    fd.set("account", account(i));
+    fd.set("account", name);
     fd.set("password", PASS);
     const res = await action(st, "/", LOGIN, [undefined, fd], "login");
     if (!st.cookie) await sleep(2000 * (tries + 1));
     else if (res.status >= 400) st.cookie = "";
   }
+  return st;
+}
+
+async function student(i) {
+  const st = await signIn(account(i), false);
   if (!st.cookie) {
     events.loginFailed = (events.loginFailed ?? 0) + 1;
     return;
@@ -223,20 +241,91 @@ async function student(i) {
       });
       // 429 from the app (JSON) is go-judge being busy, an answer; from Nginx (HTML) it is the rate limit.
       const busy = res.status === 429 && String(res.headers["content-type"]).includes("json");
-      record("test", res.ms, busy ? "busy" : res.status);
+      record(st, "test", res.ms, busy ? "busy" : res.status);
       await sleep(rand(1000, 4000));
     }
     const problem = anyProblem();
     const sent = await press(st, problem);
-    if (sent) watching.push(watch(st, sent.ref, problem, sent.pressedAt));
+    if (sent) watching.push(watch(st, sent));
     await sleep(rand(PACE_MIN, PACE_MAX));
   }
   await Promise.all(watching);
   st.agent.destroy();
 }
 
+// ── troublemakers ──
+// Programs that hold a place in the sandbox without computing: the ways to wait that
+// go-judge-seccomp.yaml has to leave open (sleep(), poll(), select() and time.sleep() return
+// or fail at once there, so they are no use to anyone). What it stops by itself, such as
+// using up memory, output or processes, is in verification/sandbox_attacks.py instead.
+const CPP = "#include <bits/stdc++.h>\n#include <unistd.h>\n#include <sys/syscall.h>\n#include <sys/epoll.h>\n";
+const forever = (body) => ({ language: "cpp", code: `${CPP}using namespace std;\nint main(){${body}}` });
+/** A right answer that first waits in every test case, too short to be told from a slow start. */
+const NAP_MS = 300;
+const napping = (problem, wait) => {
+  const right = (PROGRAMS[problem] ?? []).find((p) => p.kind === "ok" && p.language === "cpp")?.code ?? CODE.cpp.ok;
+  return { language: "cpp", code: `${CPP}static const int nap_ = []{ ${wait} return 0; }();\n${right}` };
+};
+const ATTACKS = [
+  ["每筆睡 0.3 秒再答對（nanosleep）", (problem) => napping(problem, `timespec t{0,${NAP_MS}000000}; syscall(SYS_nanosleep,&t,0);`)],
+  ["每筆睡 0.3 秒再答對（condition_variable）", (problem) => napping(problem, `std::mutex m; std::condition_variable c; std::unique_lock<std::mutex> l(m); c.wait_for(l,std::chrono::milliseconds(${NAP_MS}));`)],
+  ["一直睡（nanosleep）", () => forever("timespec t{1000,0};syscall(SYS_nanosleep,&t,0);")],
+  ["死結（同一個 mutex 鎖兩次）", () => forever("mutex m;m.lock();m.lock();")],
+  ["一直等（epoll）", () => forever("int e=epoll_create1(0);epoll_event v;epoll_wait(e,&v,1,-1);")],
+  ["一直等（讀空的 pipe）", () => forever("int p[2];if(pipe(p))return 1;char c;return read(p[0],&c,1);")],
+  ["一直等（Python threading）", () => ({ language: "python", code: "import threading\nthreading.Event().wait(1000)\n" })],
+  ["一直計算（對照）", () => forever("volatile long x=0;for(;;)x++;")],
+];
+
+/** Everything at once, without waiting for answers to be ready for more, until time is up. */
+async function troublemaker(i) {
+  const st = await signIn(account(i, opt["bad-accounts"]), true);
+  // In turn, each starting at another one, so that a few of them get through all.
+  let nextSubmit = i - 1;
+  let nextTest = i - 1;
+  const until = async (seconds, what) => {
+    while (now() < SECONDS * 1000) {
+      await what();
+      await sleep(rand(0.5, 1.5) * seconds * 1000);
+    }
+  };
+  await Promise.all([
+    // 提交 as often as it takes one (10 s apart, 3 waiting), and more often.
+    until(3, async () => {
+      const problem = anyProblem();
+      const [name, make] = ATTACKS[nextSubmit % ATTACKS.length];
+      badEvents.pressed++;
+      const res = await action(st, page(problem), SUBMIT, [{ key: randomUUID(), problemId: problem, assignmentId: ASSIGNMENT, ...make(problem) }], "submit");
+      if (!res.value?.ok) return;
+      nextSubmit++;
+      badEvents.accepted++;
+      badEvents.sent.push({ ref: res.value.ref, name });
+    }),
+    until(1, async () => {
+      const problem = anyProblem();
+      const body = Buffer.from(JSON.stringify({ problemId: problem, ...ATTACKS[nextTest++ % ATTACKS.length][1](problem) }));
+      const res = await request(st.agent, "POST", "/api/test", {
+        body,
+        headers: { Cookie: st.cookie, "Content-Type": "application/json", "Content-Length": body.length, Origin: url.origin },
+      });
+      record(st, "test", res.ms, res.status);
+      badEvents.tests++;
+    }),
+    until(1, () => get(st, page(anyProblem()), "page")), // holds F5 down
+    // Guesses passwords, of accounts that don't exist: as much work for the site as real ones.
+    until(3, async () => {
+      const fd = new FormData();
+      fd.set("account", `${account(i, opt["bad-accounts"])}-${randomUUID().slice(0, 8)}`);
+      fd.set("password", "not the password");
+      await action({ agent: st.agent, cookie: "", bad: true }, "/", LOGIN, [undefined, fd], "login");
+      badEvents.guesses++;
+    }),
+  ]);
+  st.agent.destroy();
+}
+
 // ── run ──
-if (!opt.json) console.log(`${N} students for ${SECONDS}s, from one IP, against ${url.origin}`);
+if (!opt.json) console.log(`${N} students${BAD ? ` and ${BAD} troublemakers` : ""} for ${SECONDS}s, from one IP, against ${url.origin}`);
 const ticker = setInterval(() => {
   const s = samples.submit ?? [];
   const c429 = Object.values(samples).flat().filter((x) => x.status === 429).length;
@@ -244,7 +333,10 @@ const ticker = setInterval(() => {
   if (opt.json) console.log(`  ${t} 秒：按提交 ${events.pressed} 次，收到 ${events.answeredOk}，看到結果 ${events.pressToVerdict.length}，重送 ${events.resends}，429 ${c429}`);
   else console.log(`${t}s pressed ${events.pressed} ok ${events.answeredOk} resends ${events.resends} 429s ${c429} judged ${events.pressToVerdict.length}`);
 }, 15_000);
-await Promise.all(Array.from({ length: N }, (_, i) => student(i + 1)));
+await Promise.all([
+  ...Array.from({ length: N }, (_, i) => student(i + 1)),
+  ...Array.from({ length: BAD }, (_, i) => troublemaker(i + 1)),
+]);
 clearInterval(ticker);
 
 const pct = (xs, p) => {
@@ -275,19 +367,23 @@ if (opt.out) writeFileSync(opt.out, JSON.stringify([...events.refs]));
 if (opt.json) {
   const at = (xs, p) => (xs.length ? pct(xs, p) : null);
   const sum = (xs) => ({ n: xs.length, p50: at(xs, 50), p95: at(xs, 95), p99: at(xs, 99), max: at(xs, 100) });
-  const requests = {};
-  for (const [kind, xs] of Object.entries(samples)) {
-    const statuses = {};
-    for (const x of xs) statuses[x.status] = (statuses[x.status] ?? 0) + 1;
-    requests[kind] = { ...sum(xs.map((x) => x.ms)), statuses };
-  }
+  const summary = (all) =>
+    Object.fromEntries(
+      Object.entries(all).map(([kind, xs]) => {
+        const statuses = {};
+        for (const x of xs) statuses[x.status] = (statuses[x.status] ?? 0) + 1;
+        return [kind, { ...sum(xs.map((x) => x.ms)), statuses }];
+      }),
+    );
   const { refs, pressToAnswer, pressToVerdict, ...rest } = events;
   writeFileSync(
     opt.json,
     JSON.stringify({
       students: N,
       seconds: SECONDS,
-      requests,
+      startedAt: t0,
+      requests: summary(samples),
+      bad: { ...badEvents, requests: summary(badSamples) },
       ...rest,
       loginFailed: events.loginFailed ?? 0,
       refs: [...refs],

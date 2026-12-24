@@ -10,6 +10,7 @@ import { deleteUser, HAS_SUBMISSIONS } from "@/lib/deletion";
 import { appUrl } from "@/lib/mail";
 import { normalizeStudentId } from "@/lib/students";
 import { generateToken, hashToken } from "@/lib/tokens";
+import { weakPasswordError } from "@/lib/new-password";
 import { hashPassword } from "@/lib/password";
 import type { DeleteResult } from "@/components/delete-button";
 
@@ -34,12 +35,11 @@ export async function createAccount(
   if (!ACCOUNT_PATTERN.test(account)) {
     return fail("帳號只能包含英數字與 _ . -，長度 1–64");
   }
-  if (password.length < 8 || password.length > 256) {
-    return fail("密碼長度需為 8–256 字元");
-  }
   if (!(identityEnum.enumValues as readonly string[]).includes(identity)) {
     return fail("身分不正確");
   }
+  const weak = weakPasswordError(password, { account, identity: identity as Identity });
+  if (weak) return fail(weak);
 
   // Stored like the accounts students register themselves.
   const stored = (identity === "student" && normalizeStudentId(account)) || account;

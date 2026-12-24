@@ -8,7 +8,7 @@ import { passwordResets, users } from "@/db/schema";
 import { sameAccount } from "@/lib/accounts";
 import { appUrl, sendMail } from "@/lib/mail";
 import { hashPassword } from "@/lib/password";
-import { newPasswordError } from "@/lib/password-rules";
+import { newPasswordError } from "@/lib/new-password";
 import { setPassword } from "@/lib/set-password";
 import { getSettings } from "@/lib/settings";
 import { normalizeStudentId, studentEmail } from "@/lib/students";
@@ -111,12 +111,16 @@ export async function completeReset(
   if (typeof token !== "string" || !token) return fail(expired);
 
   const password = String(formData.get("password") ?? "");
-  const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""));
-  if (invalid) return fail(invalid);
-
   const valid = and(eq(passwordResets.tokenHash, hashToken(token)), gt(passwordResets.expiresAt, sql`now()`));
-  const [reset] = await db.select({ userId: passwordResets.userId }).from(passwordResets).where(valid);
+  const [reset] = await db
+    .select({ userId: passwordResets.userId, account: users.account, identity: users.identity })
+    .from(passwordResets)
+    .innerJoin(users, eq(users.id, passwordResets.userId))
+    .where(valid);
   if (!reset) return fail(expired); // before spending scrypt on it
+
+  const invalid = newPasswordError(password, String(formData.get("confirm") ?? ""), reset);
+  if (invalid) return fail(invalid);
 
   const hash = await hashPassword(password);
   const done = await db.transaction(async (tx) => {

@@ -282,6 +282,20 @@ check_mail_domain() { [ -z "$1" ] || check_domain "$1"; }
 check_port() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || echo "「$1」不是連接埠號碼"; }
 check_count() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 64 ] || echo "請輸入 1 到 64"; }
 check_account() { [[ "$1" =~ ^[A-Za-z0-9_.-]{2,64}$ ]] || echo "帳號用 2–64 個英數字、底線、點或減號"; }
+# The rules of web/src/lib/new-password.ts, which user:create applies in step 6: asked
+# again here rather than failing there.
+check_teacher_password() { # check_teacher_password ACCOUNT PASSWORD
+  local account pass
+  account="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  pass="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+  if [ "${#2}" -lt 12 ] || [ "${#2}" -gt 256 ]; then
+    echo "教師的密碼長度需為 12–256 字元"
+  elif grep -qxF -e "$pass" "$SRC/web/src/lib/weak-passwords.ts"; then
+    echo "這個密碼太常見，很容易被猜到，請換一個"
+  elif [[ "$account" == *"$pass"* ]] || { [ "${#account}" -ge 4 ] && [[ "$pass" == *"$account"* ]]; }; then
+    echo "密碼不能包含帳號，也不能是帳號的一部分"
+  fi
+}
 check_email() {
   [ -z "$1" ] || [[ "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || echo "「$1」不是 email"
 }
@@ -677,10 +691,11 @@ fi
 if [ "$data" != restore ] && [ "$data_done" -eq 0 ]; then
   ask teacher check_account "第一個教師帳號：" "teacher"
   while :; do
-    ui_password teacher_pass "教師「${teacher}」的密碼（至少 8 個字元）："
+    ui_password teacher_pass "教師「${teacher}」的密碼（至少 12 個字元，不能太常見或包含帳號）："
     ui_password teacher_pass2 "再輸入一次密碼："
-    if [ "${#teacher_pass}" -lt 8 ] || [ "${#teacher_pass}" -gt 256 ]; then
-      ui_msg "密碼長度需為 8–256 字元"
+    problem="$(check_teacher_password "$teacher" "$teacher_pass")"
+    if [ -n "$problem" ]; then
+      ui_msg "$problem"
     elif [ "$teacher_pass" != "$teacher_pass2" ]; then
       ui_msg "兩次輸入的密碼不一致"
     else

@@ -5,6 +5,7 @@ import { argv, exit } from "node:process";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { identityEnum, users, type Identity } from "../src/db/schema.ts";
+import { weakPasswordError } from "../src/lib/new-password.ts";
 import { hashPassword } from "../src/lib/password.ts";
 import { isUniqueViolation } from "../src/db/errors.ts";
 import { normalizeStudentId } from "../src/lib/students.ts";
@@ -22,8 +23,9 @@ if (!(identityEnum.enumValues as readonly string[]).includes(identity)) {
 }
 
 const password = await promptPassword("Password: ");
-if (password.length < 8) {
-  console.error("Password must be at least 8 characters.");
+const weak = weakPasswordError(password, { account, identity: identity as Identity });
+if (weak) {
+  console.error(weak);
   exit(1);
 }
 

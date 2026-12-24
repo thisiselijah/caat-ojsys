@@ -5,6 +5,7 @@ import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Select } from "@/components/select";
 import { createAccount } from "./actions";
 import { Flash } from "@/components/flash";
+import { PASSWORD_MAX, PASSWORD_MIN, TEACHER_PASSWORD_MIN } from "@/lib/password-rules";
 
 export function CreateAccountForm() {
   const [state, formAction, pending] = useActionState(createAccount, undefined);
@@ -34,8 +35,8 @@ export function CreateAccountForm() {
             name="password"
             type="password"
             required
-            minLength={8}
-            maxLength={256}
+            minLength={PASSWORD_MIN}
+            maxLength={PASSWORD_MAX}
             autoComplete="new-password"
             className={fieldClass}
           />
@@ -60,7 +61,7 @@ export function CreateAccountForm() {
         </button>
       </div>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        助教不是一種身分：先建立帳號，再到「課程管理 → 管理成員」指派。在這裡建立的帳號要忘記密碼時，由教師提供重設連結。
+        密碼至少 {PASSWORD_MIN} 個字元（教師 {TEACHER_PASSWORD_MIN} 個），不能太常見，也不能包含帳號。助教不是一種身分：先建立帳號，再到「課程管理 → 管理成員」指派。在這裡建立的帳號要忘記密碼時，由教師提供重設連結。
       </p>
       {state && (
         <Flash of={state} tone={state.status}>

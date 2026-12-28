@@ -2,20 +2,14 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import type { ScoringMode, Verdict } from "@/db/schema";
 import { timeFormat } from "@/lib/dates";
-import { casesLabel, pointsLabel } from "@/lib/scoring";
+import { casesLabel, pointsLabel, type Scored } from "@/lib/scoring";
 import { formatRef } from "@/lib/submission-ref";
 import { isFinal } from "@/lib/verdicts";
 import { VerdictBadge } from "../../verdict-badge";
 
-type RecentSubmission = {
+type RecentSubmission = Scored & {
   ref: string;
-  verdict: Verdict;
-  passed: number;
-  total: number;
-  maxPoints: number | null;
-  scoring: ScoringMode | null;
   timeMs: number | null;
   memoryKb: number | null;
   assignmentTitle: string | null;

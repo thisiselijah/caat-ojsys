@@ -250,6 +250,28 @@ export type ProblemLanguage = typeof problemLanguages.$inferSelect;
  * Test data of a problem, judged in `position` order. Sample cases are also
  * shown to students on the problem page; the rest stay hidden.
  */
+/**
+ * Subtasks: test cases that earn their points only together (src/lib/scoring.ts). A case
+ * is in the one its group_name names. A problem without any counts case by case.
+ */
+export const subtasks = pgTable(
+  "subtasks",
+  {
+    problemId: integer("problem_id")
+      .notNull()
+      .references(() => problems.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    position: integer("position").notNull(), // display order
+    // Its share of the problem's points: weight / the sum of the weights.
+    weight: integer("weight").notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.problemId, t.name] }),
+    check("subtasks_weight_check", sql`${t.weight} > 0`),
+    check("subtasks_name_check", sql`btrim(${t.name}) <> ''`),
+  ],
+);
+
 export const testcases = pgTable(
   "testcases",
   {
@@ -262,19 +284,30 @@ export const testcases = pgTable(
     // NULL = no answer yet (to be filled from a check): not used for judging students.
     output: text("output"),
     isSample: boolean("is_sample").notNull().default(false),
-    // Not used yet.
+    // The subtask it is in; NULL: none.
     groupName: text("group_name"),
+    // What staff call it, from the file it was imported from.
     name: text("name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("testcases_problem_idx").on(t.problemId, t.position)],
+  (t) => [
+    index("testcases_problem_idx").on(t.problemId, t.position),
+    // Renaming a subtask takes its cases along; one with cases can't be deleted. NO ACTION,
+    // checked at the end of the statement: deleting the problem takes both.
+    foreignKey({
+      name: "testcases_subtask_fk",
+      columns: [t.problemId, t.groupName],
+      foreignColumns: [subtasks.problemId, subtasks.name],
+    }).onUpdate("cascade"),
+  ],
 );
 
 export const assignmentKindEnum = pgEnum("assignment_kind", ["homework", "exam"]);
 
 /**
  * How a problem's points are earned, set per assignment (src/lib/grades.ts):
- * proportional = score × passed / total cases; all_or_nothing = the whole score only if every case passes.
+ * proportional = the share of the cases passed, or of the subtasks' weights; all_or_nothing = the whole
+ * score only if all of them pass.
  */
 export const scoringModeEnum = pgEnum("scoring_mode", ["proportional", "all_or_nothing"]);
 

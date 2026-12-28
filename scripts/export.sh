@@ -34,7 +34,7 @@ done
 # The problem bank as SQL that psql loads in one transaction: a COPY per table, all read
 # in one snapshot. Columns are listed from the database, so the file follows the schema
 # it came from; loaded into a newer one, columns added since get their defaults.
-PROBLEM_TABLES="problems problem_languages testcases" # parents first
+PROBLEM_TABLES="problems problem_languages subtasks testcases" # parents first
 export_problems() {
   local t script
   script='\set ON_ERROR_STOP 1

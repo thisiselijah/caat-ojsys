@@ -18,6 +18,7 @@ import { problemHeldBack } from "@/lib/exam";
 import { assignmentStatusAt, instant, resultsHiddenSql } from "@/lib/assignment-status";
 import type { AssignmentStatus } from "@/lib/assignments";
 import { sortLanguages, type LanguageId } from "@/lib/languages";
+import { subtaskTalliesSql } from "@/lib/subtasks";
 
 type Viewer = CurrentUser;
 
@@ -91,6 +92,7 @@ const listColumns = {
   // assignment's scoring (both null for practice).
   passed: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id} AND r.verdict = 'AC')`,
   total: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id})`,
+  subtasks: subtaskTalliesSql(submissions.id, submissions.problemId),
   maxPoints: assignmentProblems.score,
   scoring: assignments.scoring,
   timeMs: submissions.timeMs,
@@ -109,7 +111,7 @@ const listColumns = {
 function shown<T extends { resultsHidden: boolean; courseId: number | null }>(viewer: Viewer, row: T): T & { hidden: boolean } {
   const hidden = row.resultsHidden && !(row.courseId !== null && canManageCourse(viewer, row.courseId));
   if (!hidden) return { ...row, hidden: false };
-  return { ...row, passed: 0, total: 0, timeMs: null, memoryKb: null, maxPoints: null, scoring: null, hidden: true };
+  return { ...row, passed: 0, total: 0, subtasks: [], timeMs: null, memoryKb: null, maxPoints: null, scoring: null, hidden: true };
 }
 
 /**
@@ -186,6 +188,8 @@ export async function getSubmissionForViewer(viewer: Viewer, ref: string) {
       memoryKb: submissionResults.memoryKb,
       // Students learn which cases are samples, nothing about hidden ones.
       isSample: sql<boolean>`coalesce(${testcases.isSample}, false)`,
+      // And the subtask they lost, or earned, points with.
+      subtask: testcases.groupName,
     })
     .from(submissionResults)
     .leftJoin(testcases, eq(testcases.id, submissionResults.testcaseId))

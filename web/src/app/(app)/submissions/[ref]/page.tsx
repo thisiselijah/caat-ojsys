@@ -5,7 +5,7 @@ import { Table } from "@/components/table";
 import { getCurrentUser } from "@/lib/auth";
 import { dateTimeSecondsFormat } from "@/lib/dates";
 import { languageLabel } from "@/lib/languages";
-import { casesLabel, pointsLabel } from "@/lib/scoring";
+import { casesLabel, formatPoints, pointsLabel, subtaskPassed, sumWeights } from "@/lib/scoring";
 import { formatRef, parseRef } from "@/lib/submission-ref";
 import { getSubmissionForViewer } from "@/lib/submissions";
 import { isFinal } from "@/lib/verdicts";
@@ -40,6 +40,10 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
 
   const done = isFinal(s.verdict);
   const passed = s.results.filter((r) => r.verdict === "AC").length;
+
+  // Points per subtask only where they add up: not for all-or-nothing, nor practice.
+  const byWeight = s.maxPoints !== null && s.scoring === "proportional";
+  const worth = (weight: number) => ((s.maxPoints ?? 0) * weight) / sumWeights(s.subtasks);
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,6 +108,44 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
         </section>
       )}
 
+      {done && s.subtasks.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-medium">
+            子題 <span className="text-sm font-normal text-zinc-500">（整組通過才得分）</span>
+          </h2>
+          <Table
+            head={
+              <>
+                <th className="px-4 py-2 font-medium">子題</th>
+                <th className="px-4 py-2 font-medium">結果</th>
+                <th className="px-4 py-2 text-right font-medium">通過測資</th>
+                <th className="px-4 py-2 text-right font-medium">{byWeight ? "得分" : "比重"}</th>
+              </>
+            }
+          >
+            {s.subtasks.map((g) => (
+              <tr key={g.name}>
+                <td className="px-4 py-2 break-all">{g.name}</td>
+                <td className={`px-4 py-2 ${subtaskPassed(g) ? "text-success" : "text-danger"}`}>
+                  {subtaskPassed(g) ? "通過" : "未通過"}
+                </td>
+                <td className="px-4 py-2 text-right tabular-nums">
+                  {g.passed}／{g.total}
+                </td>
+                <td className="px-4 py-2 text-right tabular-nums">
+                  {byWeight
+                    ? `${subtaskPassed(g) ? formatPoints(worth(g.weight)) : 0}／${formatPoints(worth(g.weight))}`
+                    : g.weight}
+                </td>
+              </tr>
+            ))}
+          </Table>
+          {s.results.some((r) => r.subtask === null) && (
+            <p className="text-xs text-zinc-500">不屬於任何子題的測資不計分。</p>
+          )}
+        </section>
+      )}
+
       {s.results.length > 0 && (
         <section className="flex flex-col gap-2">
           <h2 className="font-medium">
@@ -124,6 +166,9 @@ async function Submission({ params }: { params: Promise<{ ref: string }> }) {
                 <td className="px-4 py-2 tabular-nums">
                   {r.position}
                   {r.isSample && <span className="ml-2 text-xs text-info">範例</span>}
+                  {s.subtasks.length > 0 && r.subtask !== null && (
+                    <span className="ml-2 text-xs text-zinc-500">子題 {r.subtask}</span>
+                  )}
                 </td>
                 <td className="px-4 py-2">
                   <VerdictBadge verdict={r.verdict} />

@@ -2,7 +2,7 @@
 // make a case, and how they are cut into requests. Runs the real functions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { batches, pairFiles } from "../web/src/app/(workbench)/dashboard/problems/[id]/testcase-files.ts";
+import { batches, pairFiles, suggestSubtask } from "../web/src/app/(workbench)/dashboard/problems/[id]/testcase-files.ts";
 
 const MB = 1024 * 1024;
 const f = (name, size = 1) => ({ name, size });
@@ -30,4 +30,10 @@ test("batches keep the order and stay within the size", () => {
   const cases = [3, 3, 1, 6, 0, 2, 5].map((mb, i) => ({ i, input: { size: mb * MB }, output: null }));
   assert.deepEqual(batches(cases, 6 * MB).map((b) => b.map((c) => c.i)), [[0, 1], [2], [3, 4], [5], [6]]);
   assert.deepEqual(batches([], 6), []);
+});
+
+test("the subtask a name suggests: a number, or one that is there", () => {
+  const all = (names, existing = []) => names.map((n) => suggestSubtask(n, existing));
+  assert.deepEqual(all(["1-2", "10-1", "1", "test-1", "1-a-2", "-1", "1-"]), ["1", "10", "", "", "", "", ""]);
+  assert.deepEqual(all(["test-1", "1-a-2", "other-1"], ["test", "1-a"]), ["test", "1-a", ""]);
 });

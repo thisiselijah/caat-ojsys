@@ -1190,6 +1190,42 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
     assert.equal(await n("testcases where problem_id = $1", [problem]), 99);
   });
 
+  test("subtasks: add, rename, weigh, order, fill and delete", async () => {
+    const problem = await id("insert into problems (title) values ('subtasks')");
+    const tc = await newCase(problem);
+    const call = async (name, ...args) => (await act(teacher.cookie, P(problem), name, [problem, ...args])).value?.error ?? null;
+    const now = async () => (await db.rows("select name, weight from subtasks where problem_id = $1 order by position", [problem])).map((s) => `${s.name}:${s.weight}`);
+
+    assert.equal(await call("addSubtask", " a ", 30), null);
+    assert.equal(await call("addSubtask", "b", 70), null);
+    assert.match(await call("addSubtask", "a", 1), /已經有子題/);
+    for (const [name, weight, why] of [["", 1, /名稱長度/], ["x".repeat(51), 1, /名稱長度/], ["n\0", 1, /名稱長度/], ["c", 0, /比重/], ["c", 1.5, /比重/], ["c", 1001, /比重/], [5, 1, /參數錯誤/]]) {
+      assert.match(await call("addSubtask", name, weight), why);
+    }
+    assert.equal(await call("setTestcaseSubtask", tc, "a"), null);
+    assert.match(await call("setTestcaseSubtask", tc, "nope"), /已被刪除或改名/);
+    assert.match(await call("updateSubtask", "a", { name: "b", weight: 1 }), /已經有子題/);
+    assert.equal(await call("updateSubtask", "a", { name: "基本", weight: 20 }), null);
+    assert.equal((await db.one("select group_name g from testcases where id = $1", [tc])).g, "基本", "its case follows");
+    assert.match(await call("deleteSubtask", "基本"), /還有 1 筆測資/);
+    assert.equal(await call("moveSubtask", "b", true), null);
+    assert.equal(await call("moveSubtask", "b", true), null); // first already
+    assert.deepEqual(await now(), ["b:70", "基本:20"]);
+    const html = await page(teacher.cookie, P(problem));
+    assert.ok(html.includes("占 100%") && html.includes("沒有可評測的測資，不計分"));
+    assert.equal(await call("setTestcaseSubtask", tc, null), null);
+    assert.equal(await call("deleteSubtask", "基本"), null);
+
+    // Importing makes those that are missing.
+    const file = (name) => new File(["1"], name);
+    const sent = await act(teacher.cookie, P(problem), "importTestcases", [problem, form({ input0: file("10-1.in"), name0: "10-1", subtask0: "10", input1: file("2-1.in"), name1: "2-1", subtask1: "2", input2: file("x.in"), name2: "x", subtask2: "b" })]);
+    assert.deepEqual(sent.value, { message: "已匯入 3 筆測資" });
+    assert.deepEqual(await now(), ["b:70", "2:1", "10:1"]);
+    assert.deepEqual((await db.rows("select name, group_name g from testcases where problem_id = $1 and name is not null order by position", [problem])).map((r) => [r.name, r.g]), [["10-1", "10"], ["2-1", "2"], ["x", "b"]]);
+
+    assert.doesNotMatch(await page(teacher.cookie, P(problem)), /我知道會影響成績/);
+  });
+
   test("two test cases added at once can't pass the limit or share a position", async () => {
     const problem = await id("insert into problems (title) values ('limit')");
     await db.rows("insert into testcases (problem_id, position, input, output) select $1, g, '1', '1' from generate_series(1, 98) g", [problem]);

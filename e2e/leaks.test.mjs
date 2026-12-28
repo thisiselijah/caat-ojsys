@@ -59,6 +59,7 @@ function markNumber(label, may) {
 
 /** Text columns with nothing to hide, and why. */
 const NO_MARK = {
+  "testcases.group_name": "the subtask's name: subtasks.name is marked",
   "submissions.lease_token": "the worker's, on a row it is judging",
   "submit_keys.key": "made by the browser that holds it",
 };
@@ -81,8 +82,8 @@ async function user(label, may, identity = "student") {
   return { id, account, cookie: `session=${jwt}` };
 }
 
-/** A problem with something in every field. `see`: who may open it. */
-async function problem(label, see, { fn = false } = {}) {
+/** A problem with something in every field. `see`: who may open it; `result`: who has a submission to it whose results are out. */
+async function problem(label, see, { fn = false, result = nobody } = {}) {
   // Whoever is a student of the exam's course never sees these, TA elsewhere or not, while the problem is held back.
   const inside = (v, p) => staff(v, p) && see(v, p);
   const id = await insert("problems", {
@@ -103,10 +104,13 @@ async function problem(label, see, { fn = false } = {}) {
   for (const [position, sample] of [[1, true], [2, false], [3, false]]) {
     const who = sample ? see : inside;
     const kind = `${label} ${sample ? "sample" : "hidden"} ${position}`;
+    // A subtask of its own each. Whoever sees how a submission did sees its subtasks, by name.
+    const subtask = mark(`subtasks.name ${kind}`, (v, p) => inside(v, p) || result(v, p));
+    await insert("subtasks", { problem_id: id, name: subtask, position }, "problem_id");
     cases.push(await insert("testcases", {
       problem_id: id, position, is_sample: sample,
       input: mark(`testcases.input ${kind}`, who), output: mark(`testcases.output ${kind}`, who),
-      group_name: mark(`testcases.group_name ${kind}`, inside), name: mark(`testcases.name ${kind}`, inside),
+      group_name: subtask, name: mark(`testcases.name ${kind}`, inside),
     }));
   }
   // The staff's check of the reference: only in the workbench.
@@ -170,9 +174,10 @@ async function build() {
     await insert("course_invitations", { course_id: c, account: mark(`course_invitations.account ${label}`, who), token_hash: mark(`course_invitations.token_hash ${label}`, nobody), expires_at: ago(-24), email_sent_at: ago(1) }, "account");
   }
 
-  w.open = await problem("open", homework);
-  w.fn = await problem("function", homework, { fn: true });
-  w.examP = await problem("exam", examProblem);
+  const own = (v, p) => v === "student" && !locked(v, p);
+  w.open = await problem("open", homework, { result: own });
+  w.fn = await problem("function", homework, { fn: true, result: own });
+  w.examP = await problem("exam", examProblem, { result: (v, p) => v === "student" && p === "released" });
   w.examFn = await problem("exam function", examProblem, { fn: true });
   // Homework not started: a student doesn't see it; a TA has it from the bank, `both` too (documented: heldBackSql).
   w.next = await problem("next homework", staff);
@@ -192,7 +197,6 @@ async function build() {
   await db.rows("update assignments set allowed_ips = allowed_ips || ' # ' || $2 where id = $1", [w.exam, mark("assignments.allowed_ips exam", nobody)]);
   w.hwB = await assignment(w.b, "B's", "homework", 48, -48, [w.ofB], { title: staff, description: staff });
 
-  const own = (v, p) => v === "student" && !locked(v, p);
   await submission("own homework", w.student, w.open, w.hw, own, own);
   await submission("own function", w.student, w.fn, w.hw, own, own);
   w.examSubmission = await submission("own exam", w.student, w.examP, w.exam, only("student"), (v, p) => v === "student" && p === "released");

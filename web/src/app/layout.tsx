@@ -24,7 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-full flex flex-col">
         {children}
-        {/* Logs out after 10 minutes without activity. */}
+        {/* Logs out after a while without activity. */}
         <Suspense fallback={null}>
           <IdleLogoutGate />
         </Suspense>

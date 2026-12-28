@@ -8,6 +8,7 @@ import { TuiWindow } from "@/components/tui-frame";
 import { TuiMenu, TuiMenuHint } from "@/components/tui-menu";
 import { clearDrafts } from "@/lib/draft-key";
 import { releaseIdleLogoutHold } from "@/lib/exam-hold";
+import { IDLE_LIMIT_MINUTES } from "@/components/idle-logout";
 import { Flash } from "@/components/flash";
 
 type Line = { text: string; tone?: "error" | "success" };
@@ -95,7 +96,7 @@ export function TuiLogin() {
     </Flash>
   ) : idle ? (
     <p role="status" className="mb-4 text-term-orange">
-      已超過 10 分鐘沒有操作，為了安全已自動登出，請重新登入。
+      已超過 {IDLE_LIMIT_MINUTES} 分鐘沒有操作，為了安全已自動登出，請重新登入。
     </p>
   ) : null;
 

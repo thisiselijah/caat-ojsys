@@ -15,6 +15,11 @@ export function draftKey(owner: string, problemId: number, lang: string, isFunct
   return `${DRAFT_PREFIX}${encodeURIComponent(owner)}:${problemId}:${lang}${isFunction ? ":function" : ""}`;
 }
 
+/** The student's own test cases for a problem, in any language: cleared with the drafts. */
+export function casesKey(owner: string, problemId: number): string {
+  return `${DRAFT_PREFIX}${encodeURIComponent(owner)}:${problemId}:cases`; // no language is called that
+}
+
 /**
  * Removes every code draft in this browser, any account's: at logout, and whenever
  * the login screen shows (after a logout, an idle logout or an expired session), so

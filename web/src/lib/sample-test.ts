@@ -1,9 +1,9 @@
 import "server-only";
 import { deleteCachedFile, exitedOk, isProgramFailure, overflowed, runCommand, runPiped, type Cmd, type Meter, type RunResult } from "@/lib/go-judge";
 import type { LanguageId } from "@/lib/languages";
-import type { LinePiece, SampleDiff, SampleVerdict, TestResult } from "@/lib/test-run";
+import type { CustomCase, CustomResult, LinePiece, SampleDiff, SampleVerdict, TestResult } from "@/lib/test-run";
 
-// 測試: is the code right on the samples? Time isn't judged, nothing is stored and the
+// 測試: is the code right on the samples, and on the student's own cases? Time isn't judged, nothing is stored and the
 // queue isn't involved.
 //
 // Compiling and comparing must come out as when submitting, so this mirrors
@@ -57,6 +57,8 @@ export type TestProblem = {
   /** The reference passed at the current revision, so a failed link is the student's. */
   verified: boolean;
   samples: { input: string; output: string }[];
+  /** The student's. With a driver each has an expected output (the route checks). */
+  custom: CustomCase[];
 };
 
 /** `language`: for a function problem, one it has a driver in (the route checks). */
@@ -88,7 +90,7 @@ export async function testOnSamples(base: string, language: LanguageId, code: st
         ? { status: "compile_error", message: MISMATCH }
         : { status: "unavailable", message: UNVERIFIED };
     }
-    return { status: "done", ...(await runSamples(base, toolchains[language].run, exe, problem, meter)) };
+    return { status: "done", ...(await runCases(base, toolchains[language].run, exe, problem, meter)) };
   } finally {
     for (const id of ids) if (id) await deleteCachedFile(base, id);
   }
@@ -184,31 +186,31 @@ function compilerMessage(r: RunResult): string {
 }
 
 /** `files`: what the build left, by name (go-judge file ids). */
-async function runSamples(
+async function runCases(
   base: string,
   args: string[],
   files: Record<string, string>,
   problem: TestProblem,
   meter: Meter,
-): Promise<{ samples: SampleVerdict[]; diffs: (SampleDiff | null)[] }> {
+): Promise<{ samples: SampleVerdict[]; diffs: (SampleDiff | null)[]; custom: CustomResult[] }> {
   const memory = problem.memoryLimitKb * 1024;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
-  const verdicts: SampleVerdict[] = [];
-  const diffs: (SampleDiff | null)[] = [];
+  const results: CustomResult[] = [];
 
-  for (const sample of problem.samples) {
-    // One endless run is answer enough; don't wait for it on every sample.
-    if (verdicts.includes("endless") || Date.now() > deadline) {
-      verdicts.push("skipped");
-      diffs.push(null);
+  // The samples first, then the student's own, within one budget.
+  const cases: CustomCase[] = [...problem.samples.map((s) => ({ input: s.input, expected: s.output })), ...problem.custom];
+  for (const { input, expected } of cases) {
+    // One endless run is answer enough; don't wait for it on every case.
+    if (results.some((r) => r.verdict === "endless") || Date.now() > deadline) {
+      results.push({ verdict: "skipped", diff: null, output: null });
       continue;
     }
     const r = await runCommand(base, {
       args,
       env: [ENV],
       files: [
-        { content: sample.input },
-        { name: "stdout", max: Math.min(Buffer.byteLength(sample.output) * 2 + MB, 64 * MB), pipe: true },
+        { content: input },
+        { name: "stdout", max: Math.min(Buffer.byteLength(expected ?? "") * 2 + MB, 64 * MB), pipe: true },
         { name: "stderr", max: 4096, pipe: true },
       ],
       cpuLimit: SAFETY_CPU_SECONDS * SEC,
@@ -220,17 +222,39 @@ async function runSamples(
       copyOut: ["stdout"],
       copyOutCached: [],
     }, meter);
-    const verdict = sampleVerdict(r, sample.output);
-    verdicts.push(verdict);
-    diffs.push(verdict === "wrong" ? firstDifference(r.files?.stdout ?? "", sample.output) : null);
+    const stdout = r.files?.stdout ?? "";
+    const verdict = caseVerdict(r, expected);
+    results.push({
+      verdict,
+      diff: verdict === "wrong" && expected !== null ? firstDifference(stdout, expected) : null,
+      // Never with a driver: the program is linked with it, and could print it.
+      output: expected === null && problem.driver === null ? outputStart(stdout) : null,
+    });
   }
-  return { samples: verdicts, diffs };
+  const samples = results.slice(0, problem.samples.length);
+  return {
+    // Always compared with an answer, so never "ran".
+    samples: samples.map((r) => r.verdict as SampleVerdict),
+    diffs: samples.map((r) => r.diff),
+    custom: results.slice(problem.samples.length),
+  };
 }
 
-function sampleVerdict(r: RunResult, expected: string): SampleVerdict {
+const OUTPUT_SHOWN_CHARS = 4096;
+
+function outputStart(text: string): { text: string; cut: boolean } {
+  if (text.length <= OUTPUT_SHOWN_CHARS) return { text, cut: false };
+  const end = isHighSurrogate(text[OUTPUT_SHOWN_CHARS - 1]) ? OUTPUT_SHOWN_CHARS - 1 : OUTPUT_SHOWN_CHARS;
+  return { text: text.slice(0, end), cut: true };
+}
+
+function caseVerdict(r: RunResult, expected: string | null): SampleVerdict | "ran" {
   // First: past the limit the program keeps running and usually times out as well.
   if (overflowed(r, "stdout")) return "output";
-  if (exitedOk(r)) return sameOutput(r.files?.stdout ?? "", expected) ? "pass" : "wrong";
+  if (exitedOk(r)) {
+    if (expected === null) return "ran";
+    return sameOutput(r.files?.stdout ?? "", expected) ? "pass" : "wrong";
+  }
   if (!isProgramFailure(r)) throw new Error(`running a test: ${r.status} ${r.error ?? ""}`);
   if (r.status === "Time Limit Exceeded") return "endless";
   if (r.status === "Memory Limit Exceeded") return "memory";

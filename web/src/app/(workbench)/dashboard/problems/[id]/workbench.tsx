@@ -292,7 +292,7 @@ export function Workbench({ data, teacher }: { data: Data; teacher: boolean }) {
                 </div>
 
                 <div hidden={left !== "cases"}>
-                  <CasesPanel problemId={data.id} cases={data.cases} />
+                  <CasesPanel problemId={data.id} cases={data.cases} subtasks={data.subtasks} submissionCount={data.submissionCount} />
                 </div>
 
                 <div hidden={left !== "settings"} className={left === "settings" ? "flex flex-col gap-5" : undefined}>

@@ -10,3 +10,8 @@ export const MEMORY_LIMIT_MB = { min: 16, max: 1024, default: 256 };
 // upload fits in the Server Action body limit (next.config.ts: 8 MB).
 export const TESTCASE_MAX_BYTES = 3 * 1024 * 1024;
 export const TESTCASES_MAX = 100;
+
+// Subtasks (subtasks table; testcases.group_name names a case's).
+export const SUBTASK_NAME_MAX = 50;
+export const SUBTASK_WEIGHT_MAX = 1000;
+export const SUBTASKS_MAX = 50;

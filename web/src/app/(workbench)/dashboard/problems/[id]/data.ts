@@ -9,6 +9,7 @@ import {
   problems,
   submissionResults,
   submissions,
+  subtasks,
   testcases,
 } from "@/db/schema";
 import { isLanguageId, sortLanguages, type LanguageId } from "@/lib/languages";
@@ -30,6 +31,8 @@ export async function getWorkbench(problemId: number) {
     .select({
       id: testcases.id,
       isSample: testcases.isSample,
+      name: testcases.name,
+      subtask: testcases.groupName,
       input: sql<string>`left(${testcases.input}, ${PREVIEW_CHARS})`,
       output: sql<string | null>`left(${testcases.output}, ${PREVIEW_CHARS})`,
       inputBytes: sql<number>`octet_length(${testcases.input})`,
@@ -38,6 +41,12 @@ export async function getWorkbench(problemId: number) {
     .from(testcases)
     .where(eq(testcases.problemId, problemId))
     .orderBy(asc(testcases.position), asc(testcases.id));
+
+  const subtaskList = await db
+    .select({ name: subtasks.name, weight: subtasks.weight })
+    .from(subtasks)
+    .where(eq(subtasks.problemId, problemId))
+    .orderBy(asc(subtasks.position), asc(subtasks.name));
 
   // Same rows as the student page gets.
   const samples = await db
@@ -92,6 +101,7 @@ export async function getWorkbench(problemId: number) {
     // What students see of each language (the starter), for the student view.
     savedLanguages: sortLanguages(rows.map((r) => r.language).filter(isLanguageId)),
     cases,
+    subtasks: subtaskList,
     samples,
     usages,
     checks,

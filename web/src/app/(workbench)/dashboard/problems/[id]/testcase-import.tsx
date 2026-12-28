@@ -3,24 +3,28 @@
 import { useState, useTransition } from "react";
 import { Flash } from "@/components/flash";
 import { primaryButtonClass } from "@/components/form-styles";
-import { TESTCASE_MAX_BYTES, TESTCASES_MAX } from "@/app/dashboard/problems/constants";
+import { SUBTASK_NAME_MAX, TESTCASE_MAX_BYTES, TESTCASES_MAX } from "@/app/dashboard/problems/constants";
 import { importTestcases } from "./actions";
-import { batches, pairFiles } from "./testcase-files";
+import { batches, pairFiles, suggestSubtask } from "./testcase-files";
 import { formatBytes, linkButtonClass } from "./ui";
 
 /** Per request: under the Server Action body limit (next.config.ts: 8 MB), and room for one largest case. */
 const BATCH_BYTES = 2 * TESTCASE_MAX_BYTES;
 
 /** Adds many test cases at once, from `.in` / `.out` files paired by name, after a look at the list. */
-export function TestcaseImport({ problemId, existing }: { problemId: number; existing: number }) {
+export function TestcaseImport({ problemId, existing, subtasks }: { problemId: number; existing: number; subtasks: string[] }) {
   const [files, setFiles] = useState<File[]>([]);
   const [samples, setSamples] = useState<ReadonlySet<string>>(new Set());
+  /** Typed over what the name suggests, per case. */
+  const [typed, setTyped] = useState<ReadonlyMap<string, string>>(new Map());
   const [dragging, setDragging] = useState(false);
   const [result, setResult] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [pending, start] = useTransition();
 
   const listed = pairFiles(files, TESTCASE_MAX_BYTES);
   const ready = listed.flatMap((c) => (c.input && !c.problem ? [{ ...c, input: c.input }] : []));
+  const subtaskOf = (name: string) => (typed.get(name) ?? suggestSubtask(name, subtasks)).trim();
+  const fresh = [...new Set(ready.map((c) => subtaskOf(c.name)))].filter((s) => s && !subtasks.includes(s));
   const tooMany = existing + ready.length > TESTCASES_MAX;
 
   // Chosen in several goes (inputs, then answers): they add up; the same name again replaces.
@@ -36,6 +40,7 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
   const clear = () => {
     setFiles([]);
     setSamples(new Set());
+    setTyped(new Map());
   };
 
   const upload = () =>
@@ -47,6 +52,8 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
         batch.forEach((c, i) => {
           form.set(`input${i}`, c.input);
           if (c.output) form.set(`output${i}`, c.output);
+          form.set(`name${i}`, c.name);
+          form.set(`subtask${i}`, subtaskOf(c.name));
           if (samples.has(c.name)) form.append("sample", String(i));
         });
         try {
@@ -60,6 +67,7 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
         drop(new Set(batch.flatMap((c) => (c.output ? [c.input, c.output] : [c.input]))));
       }
       setSamples(new Set());
+      setTyped(new Map());
       setResult({ tone: "success", text: `已匯入 ${done} 筆測資` });
     });
 
@@ -106,6 +114,7 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
                 <th className="py-1 pr-2 font-medium">名稱</th>
                 <th className="py-1 pr-2 font-medium">輸入</th>
                 <th className="py-1 pr-2 font-medium">答案</th>
+                <th className="py-1 pr-2 font-medium">子題</th>
                 <th className="py-1 pr-2 font-medium">範例</th>
                 <th className="py-1" />
               </tr>
@@ -115,7 +124,7 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
                 <tr key={c.name}>
                   <td className="py-1.5 pr-2 font-mono break-all">{c.name}</td>
                   {c.problem ? (
-                    <td colSpan={3} className="py-1.5 pr-2 text-danger">
+                    <td colSpan={4} className="py-1.5 pr-2 text-danger">
                       不會匯入：{c.problem}
                     </td>
                   ) : (
@@ -123,6 +132,17 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
                       <td className="py-1.5 pr-2 tabular-nums">{formatBytes(c.input?.size ?? 0)}</td>
                       <td className="py-1.5 pr-2 tabular-nums">
                         {c.output ? formatBytes(c.output.size) : <span className="text-warning">尚無答案</span>}
+                      </td>
+                      <td className="py-1.5 pr-2">
+                        <input
+                          aria-label={`${c.name} 的子題`}
+                          placeholder="無"
+                          value={typed.get(c.name) ?? suggestSubtask(c.name, subtasks)}
+                          maxLength={SUBTASK_NAME_MAX}
+                          disabled={pending}
+                          onChange={(e) => setTyped(new Map(typed).set(c.name, e.target.value))}
+                          className="w-20 rounded-md border border-zinc-300 bg-background px-2 py-0.5 dark:border-zinc-700 dark:bg-zinc-900"
+                        />
                       </td>
                       <td className="py-1.5 pr-2">
                         <input
@@ -153,6 +173,9 @@ export function TestcaseImport({ problemId, existing }: { problemId: number; exi
         </div>
       )}
 
+      {fresh.length > 0 && (
+        <p className="text-xs text-info">會新增子題：{fresh.join("、")}（比重都是 1，匯入後可以修改）</p>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         {listed.length > 0 && (
           <>

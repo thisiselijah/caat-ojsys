@@ -37,6 +37,15 @@ export function pairFiles<F extends { name: string; size: number }>(files: F[], 
   return cases.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
 }
 
+/**
+ * The subtask a file name suggests: `1-2` is in `1`. Only for a number, or a subtask that is
+ * there: `test-1`, `test-2`… are more likely just numbered than all of one subtask.
+ */
+export function suggestSubtask(name: string, existing: string[]): string {
+  const prefix = /^(.+)-[^-]+$/.exec(name)?.[1] ?? "";
+  return /^\d+$/.test(prefix) || existing.includes(prefix) ? prefix : "";
+}
+
 /** Cuts the cases, in order, into batches of at most `maxBytes` (a larger case goes alone). */
 export function batches<T extends { input: { size: number }; output: { size: number } | null }>(cases: T[], maxBytes: number): T[][] {
   const all: T[][] = [];

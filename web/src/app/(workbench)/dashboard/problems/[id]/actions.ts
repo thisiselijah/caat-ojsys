@@ -27,7 +27,7 @@ import {
   TIME_LIMIT_MS,
   TITLE_MAX,
 } from "@/app/dashboard/problems/constants";
-import { readSide } from "./testcase-input";
+import { readFile, readSide } from "./testcase-input";
 import { fieldLabels, languageField, parseLanguages, toFields, type Edits, type Field, type Fields } from "./fields";
 
 const utf8Length = (s: string) => Buffer.byteLength(s, "utf8");
@@ -402,27 +402,63 @@ export async function addTestcase(
 
   // Under the problem's lock, as every test case change: two adds at once can't both
   // pass the limit or take the same position.
-  const added = await db.transaction(async (tx) => {
+  const added = await appendTestcases(problemId, [{ input, output, isSample }]);
+  if (typeof added === "string") return fail(added);
+
+  refresh();
+  return { status: "success", message: `已新增第 ${added} 筆測資` };
+}
+
+/** Appends all of `cases` or none. Returns how many the problem then has, or why not. */
+function appendTestcases(problemId: number, cases: { input: string; output: string; isSample: boolean }[]): Promise<number | string> {
+  return db.transaction(async (tx) => {
     if (!(await lockProblem(tx, problemId))) return "題目不存在，可能已被刪除";
     const [{ n, last }] = await tx
       .select({ n: count(), last: sql<number>`coalesce(max(${testcases.position}), 0)::int` })
       .from(testcases)
       .where(eq(testcases.problemId, problemId));
-    if (n >= TESTCASES_MAX) return `每題最多 ${TESTCASES_MAX} 筆測資`;
-    await tx.insert(testcases).values({
-      problemId,
-      input,
-      // Blank = no answer yet: filled from a check of the reference.
-      output: output.trim() === "" ? null : output,
-      isSample,
-      position: last + 1,
-    });
-    return n + 1;
+    if (n + cases.length > TESTCASES_MAX) return `每題最多 ${TESTCASES_MAX} 筆測資`;
+    await tx.insert(testcases).values(
+      cases.map(({ input, output, isSample }, i) => ({
+        problemId,
+        input,
+        // Blank = no answer yet: filled from a check of the reference.
+        output: output.trim() === "" ? null : output,
+        isSample,
+        position: last + 1 + i,
+      })),
+    );
+    return n + cases.length;
   });
-  if (typeof added === "string") return fail(added);
+}
 
+/**
+ * One batch of 匯入檔案: files `input0`, `output0` (left out: no answer yet), `input1`…
+ * in order, and `sample` with the number of each case students see. All or nothing.
+ */
+export async function importTestcases(problemId: number, formData: FormData): Promise<SimpleResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId) || !(formData instanceof FormData)) return { error: "參數錯誤" };
+
+  const samples = new Set(formData.getAll("sample"));
+  const cases: { input: string; output: string; isSample: boolean }[] = [];
+  for (let i = 0; formData.has(`input${i}`); i++) {
+    if (i >= TESTCASES_MAX) return { error: `每題最多 ${TESTCASES_MAX} 筆測資` };
+    const inputFile = formData.get(`input${i}`);
+    const outputFile = formData.get(`output${i}`);
+    if (!(inputFile instanceof File) || (outputFile !== null && !(outputFile instanceof File))) return { error: "參數錯誤" };
+    const input = await readFile(inputFile, `「${inputFile.name}」`);
+    if (typeof input !== "string") return input;
+    const output = outputFile ? await readFile(outputFile, `「${outputFile.name}」`) : "";
+    if (typeof output !== "string") return output;
+    cases.push({ input, output, isSample: samples.has(String(i)) });
+  }
+  if (cases.length === 0) return { error: "沒有可匯入的測資" };
+
+  const added = await appendTestcases(problemId, cases);
+  if (typeof added === "string") return { error: added };
   refresh();
-  return { status: "success", message: `已新增第 ${added} 筆測資` };
+  return { message: `已匯入 ${cases.length} 筆測資` };
 }
 
 /** Bound: `deleteTestcase.bind(null, problemId, testcaseId)`. */

@@ -7,6 +7,7 @@ import { addTestcase, deleteTestcase, loadTestcase, setSample } from "./actions"
 import type { Workbench } from "./data";
 import { TestcaseEditor } from "./testcase-editor";
 import { TestcaseForm } from "./testcase-form";
+import { TestcaseImport } from "./testcase-import";
 import { formatBytes, linkButtonClass } from "./ui";
 import { Flash } from "@/components/flash";
 
@@ -14,6 +15,7 @@ type Loaded = { id: number } & NonNullable<Awaited<ReturnType<typeof loadTestcas
 
 export function CasesPanel({ problemId, cases }: { problemId: number; cases: Workbench["cases"] }) {
   const [adding, setAdding] = useState(cases.length === 0);
+  const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, start] = useTransition();
@@ -35,12 +37,20 @@ export function CasesPanel({ problemId, cases }: { problemId: number; cases: Wor
         <p className="text-xs text-zinc-500">
           依序執行（{cases.length}／{TESTCASES_MAX}）。「範例」學生看得到；沒有答案的測資不會用來 Judge 學生。
         </p>
-        <button type="button" onClick={() => setAdding(!adding)} aria-expanded={adding} className={`text-sm ${linkButtonClass}`}>
-          {adding ? "收起新增表單" : "＋ 新增一筆"}
-        </button>
+        <span className="flex gap-4">
+          <button type="button" onClick={() => setAdding(!adding)} aria-expanded={adding} className={`text-sm ${linkButtonClass}`}>
+            {adding ? "收起新增表單" : "＋ 新增一筆"}
+          </button>
+          <button type="button" onClick={() => setImporting(!importing)} aria-expanded={importing} className={`text-sm ${linkButtonClass}`}>
+            {importing ? "收起匯入" : "匯入檔案"}
+          </button>
+        </span>
       </div>
       <div hidden={!adding} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
         <TestcaseForm action={addTestcase.bind(null, problemId)} />
+      </div>
+      <div hidden={!importing} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+        <TestcaseImport problemId={problemId} existing={cases.length} />
       </div>
       {error && (
         <Flash of={error} tone="error">

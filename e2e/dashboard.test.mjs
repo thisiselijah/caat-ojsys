@@ -711,11 +711,11 @@ describe("accounts and passwords", () => {
     assert.equal(await signedIn(other), true, "another login of the account isn't touched");
     assert.equal(await n("revoked_sessions"), 1);
 
-    // After 10 idle minutes the page calls idleLogout: the same, and the login says why.
+    // After 20 idle minutes the page calls idleLogout: the same, and the login says why.
     const idle = await act(other, "/courses", "idleLogout", []);
     assert.equal(idle.location, "/?idle=1");
     assert.equal(await signedIn(other), false);
-    assert.match(await page(null, "/?idle=1"), /已超過 10 分鐘沒有操作/);
+    assert.match(await page(null, "/?idle=1"), /已超過 20 分鐘沒有操作/);
     // Logging out without a session is harmless.
     assert.equal((await act(null, "/", "logout", [])).location, "/");
   });
@@ -967,7 +967,10 @@ describe("monitor", () => {
     await db.rows("update assignments set starts_at = now() + interval '30 minutes', ends_at = now() + interval '2 hours' where id = $1", [f.assignment]);
     assert.match(await page(teacher.cookie, "/dashboard/monitor"), /30 分<!-- -->後開始|30 分後開始/);
     await db.rows("update assignments set starts_at = now() + interval '3 hours', ends_at = now() + interval '4 hours' where id = $1", [f.assignment]);
-    assert.doesNotMatch(await page(teacher.cookie, "/dashboard/monitor"), /MONITORED_EXAM/, "not yet");
+    // The page itself: the sidebar lists a teacher every exam, whenever it is.
+    const main = (await page(teacher.cookie, "/dashboard/monitor")).replace(/<aside[^]*?<\/aside>/g, "").replace(/<script[^]*?<\/script>/g, "");
+    assert.match(main, /管理後台/);
+    assert.doesNotMatch(main, /MONITORED_EXAM/, "not yet");
     await db.rows("delete from submissions where id = $1", [sent]);
   });
 
@@ -1161,6 +1164,32 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
     assert.equal(fine.value.message, `已加入題目 #${ready}`);
   });
 
+  test("importing files: in order after the last case, each batch all or nothing", async () => {
+    const problem = await id("insert into problems (title) values ('import')");
+    await db.rows("insert into testcases (problem_id, position, input, output) values ($1, 7, 'old', 'old')", [problem]);
+    const send = async (fields) => (await act(teacher.cookie, P(problem), "importTestcases", [problem, form(fields)])).value;
+    const file = (text, name) => new File([text], name);
+    const rows = () => db.rows("select position, input, output, is_sample from testcases where problem_id = $1 order by position", [problem]);
+
+    const ok = await send({ input0: file("1\r\n2\r\n", "1.in"), output0: file("3\n", "1.out"), input1: file("5\n", "2.in"), sample: "0" });
+    assert.deepEqual(ok, { message: "已匯入 2 筆測資" });
+    const after = [
+      { position: 7, input: "old", output: "old", is_sample: false },
+      { position: 8, input: "1\n2\n", output: "3\n", is_sample: true },
+      { position: 9, input: "5\n", output: null, is_sample: false },
+    ];
+    assert.deepEqual(await rows(), after);
+
+    assert.match((await send({ input0: file("1", "3.in"), input1: file(new Uint8Array([255, 254]), "4.in") })).error, /「4\.in」不是 UTF-8/);
+    assert.match((await send({ input0: file("1", "3.in"), output0: file("a\0b", "3.out") })).error, /「3\.out」含有 NUL/);
+    assert.match((await send({ input0: file("x".repeat(3 * 1024 * 1024 + 1), "5.in") })).error, /超過 3 MB/);
+    assert.match((await send({ input0: "text" })).error, /參數錯誤/);
+    assert.match((await send({ sample: "0" })).error, /沒有可匯入/);
+    await db.rows("insert into testcases (problem_id, position, input) select $1, g, 'x' from generate_series(10, 105) g", [problem]); // 99 now
+    assert.match((await send({ input0: file("1", "1.in"), input1: file("1", "2.in") })).error, /最多 100 筆/);
+    assert.equal(await n("testcases where problem_id = $1", [problem]), 99);
+  });
+
   test("two test cases added at once can't pass the limit or share a position", async () => {
     const problem = await id("insert into problems (title) values ('limit')");
     await db.rows("insert into testcases (problem_id, position, input, output) select $1, g, '1', '1' from generate_series(1, 98) g", [problem]);
@@ -1174,6 +1203,14 @@ describe("authoring guards (bugs postponed on 2026-11-22)", () => {
 });
 
 describe("appearance", () => {
+  test("the dashboard has the sidebar, and the workbench doesn't", async () => {
+    const html = await page(teacher.cookie, "/dashboard/problems");
+    assert.match(html, /aria-label="側邊欄"/);
+    assert.match(html, /aria-label="管理後台"/);
+    const problem = await id("insert into problems (title) values ('no sidebar')");
+    assert.doesNotMatch(await page(teacher.cookie, `/dashboard/problems/${problem}`), /aria-label="側邊欄"/);
+  });
+
   test("the toggle is on every page but the home page and the password forms, and the theme is set before the page is painted", async () => {
     const teacher = await user("teacher");
     const f = await fixture();

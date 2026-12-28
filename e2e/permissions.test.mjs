@@ -175,6 +175,7 @@ const ACTIONS = {
   // Every teacher and TA: the bank is shared
   createProblem: { who: "staff", url: () => "/dashboard/problems/new", args: () => [undefined, form({ title: "新題", description: "", timeLimitMs: "1000", memoryLimitMb: "256" })] },
   deleteProblem: { who: "staff", url: (w) => `/dashboard/problems/${w.free}`, args: (w) => [w.free] },
+  importTestcases: { who: "staff", url: P, args: (w) => [w.p, form({ input0: new File(["1"], "1.in") })] },
   addTestcase: { who: "staff", url: P, args: (w) => [w.p, undefined, form({ input: "1", output: "1" })] },
   deleteTestcase: { who: "staff", url: P, args: (w) => [w.p, w.answered] },
   setSample: { who: "staff", url: P, args: (w) => [w.p, w.answered, true] },
@@ -379,9 +380,10 @@ describe("pages", () => {
     [() => "/dashboard/accounts", () => "新增帳號", ["teacher"]],
     [() => "/dashboard/monitor", () => "data-state=", ["teacher"]],
     [() => "/dashboard/settings", () => "student_email_domain", ["teacher"]],
-    [() => "/dashboard/courses", (w) => `課程A${w.n}`, ["teacher", "ta"]],
+    // By their dashboard links: the sidebar names the courses and homework of whoever takes them.
+    [() => "/dashboard/courses", (w) => `/dashboard/courses/${w.a}/`, ["teacher", "ta"]],
     [() => "/dashboard/courses", (w) => `課程B${w.n}`, ["teacher", "taB", "both"]],
-    [(w) => `${A(w)}/assignments`, (w) => `作業A${w.n}`, ["teacher", "ta"]],
+    [(w) => `${A(w)}/assignments`, (w) => `${A(w)}/assignments/${w.hw}`, ["teacher", "ta"]],
     [HW, (w) => `題目P${w.n}`, ["teacher", "ta"]],
     [(w) => `${A(w)}/members`, (w) => `INV${w.n}`, ["teacher", "ta"]],
     [() => "/dashboard/problems", (w) => `閒置題F${w.n}`, ["teacher", "ta", "taB", "both"]],

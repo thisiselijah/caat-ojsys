@@ -114,13 +114,13 @@ function SubtaskRow({
   const move = (up: boolean) => run(() => moveSubtask(problemId, subtask.name, up));
 
   return (
-    <li>
+    <li className="flex flex-wrap items-center gap-x-3 py-1.5">
       <form
         onSubmit={(e) => {
           e.preventDefault();
           run(() => updateSubtask(problemId, subtask.name, { name, weight: Number(weight) }));
         }}
-        className="flex flex-wrap items-center gap-2 py-1.5"
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
       >
         <input
           aria-label={`子題 ${subtask.name} 的名稱`}
@@ -149,14 +149,14 @@ function SubtaskRow({
           </button>
         </span>
       </form>
-      <div className="flex flex-wrap items-center justify-end gap-3 pb-1.5">
-        {error && (
+      <DeleteButton action={deleteSubtask.bind(null, problemId, subtask.name)} confirmText={`刪除子題「${subtask.name}」？`} />
+      {error && (
+        <div className="w-full">
           <Flash of={error} tone="error" as="span">
             {error.error}
           </Flash>
-        )}
-        <DeleteButton action={deleteSubtask.bind(null, problemId, subtask.name)} confirmText={`刪除子題「${subtask.name}」？`} />
-      </div>
+        </div>
+      )}
     </li>
   );
 }

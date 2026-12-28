@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { Sidebar, SidebarSkeleton } from "@/app/(app)/sidebar";
 import { unlessDatabaseDown } from "@/db/errors";
 import { getCurrentUser, isStaff, isTeacher } from "@/lib/auth";
 import { DashboardTabs, TabsView } from "./tabs";
@@ -14,21 +13,22 @@ export const metadata: Metadata = {
 // changes, so each page does its own check (see src/lib/auth.ts).
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-10">
-      <header className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">管理後台</h1>
-        <div className="flex items-center gap-4">
-          <ThemeToggle />
-          <Link href="/" className="text-sm text-zinc-500 hover:underline dark:text-zinc-400">
-            回首頁
-          </Link>
-        </div>
-      </header>
-      {/* The tabs depend on who is looking and on the URL, so they stream in. */}
-      <Suspense fallback={<TabsView active={null} access={null} />}>
-        <Tabs />
+    <div className="flex flex-1">
+      {/* The same sidebar as on the student pages; it holds the theme toggle and the logout. */}
+      <Suspense fallback={<SidebarSkeleton />}>
+        <Sidebar />
       </Suspense>
-      <main>{children}</main>
+      <div className="min-w-0 flex-1">
+        {/* pt-16 on a phone: the sidebar's menu button floats over the top. */}
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 pt-16 pb-10 md:pt-10">
+          <h1 className="text-2xl font-semibold tracking-tight">管理後台</h1>
+          {/* The tabs depend on who is looking and on the URL, so they stream in. */}
+          <Suspense fallback={<TabsView active={null} access={null} />}>
+            <Tabs />
+          </Suspense>
+          <main>{children}</main>
+        </div>
+      </div>
     </div>
   );
 }

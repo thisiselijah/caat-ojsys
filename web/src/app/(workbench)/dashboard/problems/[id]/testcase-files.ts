@@ -46,6 +46,14 @@ export function suggestSubtask(name: string, existing: string[]): string {
   return /^\d+$/.test(prefix) || existing.includes(prefix) ? prefix : "";
 }
 
+/**
+ * The subtask shown for a case, and sent: what was typed for it (blank: none), else the one
+ * set for every case, else what its name suggests. (verification/import_subtask.py)
+ */
+export function chosenSubtask(name: string, typed: string | undefined, forAll: string, existing: string[]): string {
+  return typed ?? (forAll.trim() || suggestSubtask(name, existing));
+}
+
 /** Cuts the cases, in order, into batches of at most `maxBytes` (a larger case goes alone). */
 export function batches<T extends { input: { size: number }; output: { size: number } | null }>(cases: T[], maxBytes: number): T[][] {
   const all: T[][] = [];

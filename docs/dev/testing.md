@@ -69,7 +69,7 @@ e2e 只試得到少數幾種先後順序。資料庫斷線、多個分頁、同�
 | `lease.py`、`writeback.py` | 資料庫斷多久，評測中的提交都不會被搶走或多算次數 | 查詢失敗後暫緩收回租約；語句帶期限；結果留在 worker 手上直到寫回 |
 | `SubmitQueue.tla` | 同時送再多也不超過上限；沒有人一直等不到；沒有人占滿所有評測位置 | 計數和寫入在同一個交易、每人一把鎖；罰時有上限；同時評的筆數有限制 |
 | `JudgeAdversary.tla` | 任何程式都騙不到分數、佔不了太久；主機忙時不冤枉誠實的程式 | 逐筆比對；[等待額度](./worker#等待而不計算的程式) |
-| `scoring.py`、`limits.py`、`sample_toggle.py` | 計分、題目上限、設為範例的規則 | |
+| `scoring.py`、`limits.py`、`sample_toggle.py`、`import_subtask.py` | 計分、題目上限、設為範例、匯入時分到哪個子題的規則 | |
 
 ### 考試與登入
 

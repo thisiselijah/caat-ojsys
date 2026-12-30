@@ -5,8 +5,8 @@ export const kindLabels: Record<AssignmentKind, string> = { homework: "作業", 
 
 /** How a problem's points are earned (src/lib/grades.ts). */
 export const scoringLabels: Record<ScoringMode, { label: string; detail: string }> = {
-  proportional: { label: "按測資比例", detail: "通過幾筆測資，就拿該題配分的幾成；有子題的題目，子題全過才拿該子題的分數" },
-  all_or_nothing: { label: "全對才給分", detail: "所有測資都通過才拿到該題配分，否則 0 分" },
+  proportional: { label: "允許部分給分", detail: "依通過的測資或子題比例給分" },
+  all_or_nothing: { label: "全對才給分", detail: "通過所有測資才給分" },
 };
 
 /** Which submission counts per problem (src/lib/grades.ts): homework the best one, an exam the last. */
@@ -41,7 +41,7 @@ export const SCORE_MAX = 1000;
 // Times are entered and shown in Taiwan time (UTC+8, no daylight saving).
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-/** Date → "YYYY-MM-DDTHH:mm" in Taiwan time, the format of <input type="datetime-local">. */
+/** Date → "YYYY-MM-DDTHH:mm" in Taiwan time, the format src/components/date-time-input.tsx sends. */
 export function toTaipeiInput(date: Date): string {
   return new Date(date.getTime() + TAIPEI_OFFSET_MS).toISOString().slice(0, 16);
 }

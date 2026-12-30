@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import { DateTimeInput } from "@/components/date-time-input";
 import { fieldClass, primaryButtonClass } from "@/components/form-styles";
 import { Flash } from "@/components/flash";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_TITLE_MAX } from "./constants";
@@ -19,6 +20,14 @@ export function AnnouncementForm({ action, values }: { action: Action; values?: 
   // React resets the form after each submit, to these: after an error what was sent,
   // after publishing one an empty form.
   const shown = state?.status === "error" ? state : values;
+  const shownTimes = { startsAt: shown?.startsAt ?? "", endsAt: shown?.endsAt ?? "" };
+  const [times, setTimes] = useState(shownTimes);
+  // The times are controlled, so the reset doesn't reach them: done here, once per answer.
+  const [answered, setAnswered] = useState(state);
+  if (state !== answered) {
+    setAnswered(state);
+    setTimes(shownTimes);
+  }
 
   return (
     <form
@@ -51,28 +60,30 @@ export function AnnouncementForm({ action, values }: { action: Action; values?: 
         />
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5 text-sm">
+        <div className="flex flex-col gap-1.5 text-sm">
           <span>
             開始顯示 <span className="text-zinc-500">（留空為現在）</span>
           </span>
-          <input
+          <DateTimeInput
             name="startsAt"
-            type="datetime-local"
-            defaultValue={shown?.startsAt}
-            className={`tabular-nums ${fieldClass}`}
+            label="開始顯示"
+            value={times.startsAt}
+            onChange={(startsAt) => setTimes((t) => ({ ...t, startsAt }))}
+            className={fieldClass}
           />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
+        </div>
+        <div className="flex flex-col gap-1.5 text-sm">
           <span>
             結束顯示 <span className="text-zinc-500">（留空為一直顯示，直到刪除）</span>
           </span>
-          <input
+          <DateTimeInput
             name="endsAt"
-            type="datetime-local"
-            defaultValue={shown?.endsAt}
-            className={`tabular-nums ${fieldClass}`}
+            label="結束顯示"
+            value={times.endsAt}
+            onChange={(endsAt) => setTimes((t) => ({ ...t, endsAt }))}
+            className={fieldClass}
           />
-        </label>
+        </div>
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" name="pinned" defaultChecked={shown?.pinned} className="size-4" />

@@ -6,7 +6,7 @@ import { fieldClass, invalidFieldClass } from "@/components/form-styles";
 /**
  * A server error about one field, shown at that field: red border, the message
  * under it, aria-invalid, and the focus moved there. Wrap the fields in an element
- * with `ref={box}`; each field needs its `name`.
+ * with `ref={box}`; each field needs its `name` (or `data-field`, if a hidden input has that).
  */
 export function useFieldErrors<F extends string>(error: { field?: F; message: string } | undefined) {
   const id = useId();
@@ -14,7 +14,7 @@ export function useFieldErrors<F extends string>(error: { field?: F; message: st
 
   useEffect(() => {
     if (!error?.field) return;
-    box.current?.querySelector<HTMLElement>(`[name="${error.field}"]`)?.focus();
+    box.current?.querySelector<HTMLElement>(`[name="${error.field}"]:not([type="hidden"]), [data-field="${error.field}"]`)?.focus();
   }, [error]);
 
   const invalid = (field: F) => error?.field === field;

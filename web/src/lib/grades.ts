@@ -3,13 +3,15 @@ import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assignmentProblems, problems, testcases, type AssignmentKind, type ScoringMode, type Verdict } from "@/db/schema";
 import { countedRule, problemLabel, type CountedRule } from "@/lib/assignments";
-import { formatPoints, pointsFor } from "@/lib/scoring";
+import { formatPoints, pointsFor, type SubtaskTally } from "@/lib/scoring";
+import { subtaskTalliesSql } from "@/lib/subtasks";
 import { isFinal } from "@/lib/verdicts";
 
 // Grading. Each assignment picks how a problem's points are earned (assignments.scoring):
 // - proportional, as in the course's offline grader (grade.py + points.txt): the
-//   points are split evenly among the test cases, so a submission earns score × passed / total;
-// - all_or_nothing: the whole score if every case passed, else 0.
+//   points are split evenly among the test cases, so a submission earns score × passed / total,
+//   or, for a problem with subtasks, by their weights among those that passed whole;
+// - all_or_nothing: the whole score if every case (or subtask) passed, else 0.
 // Which submission counts per problem depends on the assignment's kind (countedRule):
 // - homework: the best one (most points, then the larger share of cases passed, then
 //   the earliest), so trying something new never costs points;
@@ -40,6 +42,7 @@ type SubmissionTally = {
   createdAt: Date;
   passed: number;
   total: number;
+  subtasks: SubtaskTally[];
 };
 
 export async function assignmentProblemsForGrading(assignmentId: number): Promise<GradeProblem[]> {
@@ -73,10 +76,12 @@ async function tallies(assignmentId: number, userId?: number): Promise<Submissio
     created_at: Date | string;
     passed: number;
     total: number;
+    subtasks: SubtaskTally[];
   }>(sql`
     SELECT s.id, s.ref, s.user_id, s.problem_id, s.verdict, s.created_at,
            count(r.position) FILTER (WHERE r.verdict = 'AC')::int AS passed,
-           count(r.position)::int AS total
+           count(r.position)::int AS total,
+           ${subtaskTalliesSql(sql`s.id`, sql`s.problem_id`)} AS subtasks
       FROM submissions s
       JOIN assignments a ON a.id = s.assignment_id
       LEFT JOIN submission_results r ON r.submission_id = s.id
@@ -95,6 +100,7 @@ async function tallies(assignmentId: number, userId?: number): Promise<Submissio
     createdAt: new Date(r.created_at),
     passed: r.passed,
     total: r.total,
+    subtasks: r.subtasks,
   }));
 }
 
@@ -114,7 +120,7 @@ function countedByProblem(list: SubmissionTally[], scoreOf: Map<number, number>,
   const counted = new Map<number, CountedResult>();
   for (const t of list) {
     if (!countsForGrade(t.verdict)) continue;
-    const points = pointsFor(scoreOf.get(t.problemId) ?? 0, t.passed, t.total, mode);
+    const points = pointsFor(scoreOf.get(t.problemId) ?? 0, t, mode);
     const prev = counted.get(t.problemId);
     // Best: strictly better only (more points, or as many with more cases passed), so ties keep the earlier one.
     if (rule === "best" && prev && (points < prev.points || (points === prev.points && share(t) <= share(prev)))) continue;

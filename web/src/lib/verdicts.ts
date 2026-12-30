@@ -34,6 +34,6 @@ export function verdictHint(v: Verdict): string {
   return name ? `${name}：${verdictInfo[v].label}` : verdictInfo[v].label;
 }
 
-/** Seconds a user must wait between submissions, and how many may wait in the queue at once. */
+/** Seconds a user must wait between submissions to one problem, and how many of theirs, of all problems, may be in the queue at once. */
 export const SUBMIT_COOLDOWN_SECONDS = 10;
-export const MAX_QUEUED_PER_USER = 3;
+export const MAX_QUEUED_PER_USER = 5;

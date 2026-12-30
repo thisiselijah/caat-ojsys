@@ -116,6 +116,7 @@ async function world() {
   w.hidden = await problem("未公開題H");
   w.free = await problem("閒置題F");
   await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, 1, 100), ($3, $4, 1, 100), ($5, $2, 1, 100)", [w.hw, w.p, w.soon, w.hidden, w.hwB]);
+  await db.rows("insert into subtasks (problem_id, name, position) values ($1, '另一子題', 1), ($1, '空子題', 2)", [w.p]);
   w.answered = await id("insert into testcases (problem_id, position, input, output) values ($1, 1, 'INPUT_SECRET', 'OUTPUT_SECRET')", [w.p]);
   w.unanswered = await id("insert into testcases (problem_id, position, input) values ($1, 2, 'INPUT_SECRET')", [w.p]);
   const { r } = await db.one("select judge_revision r from problems where id = $1", [w.p]);
@@ -175,6 +176,12 @@ const ACTIONS = {
   // Every teacher and TA: the bank is shared
   createProblem: { who: "staff", url: () => "/dashboard/problems/new", args: () => [undefined, form({ title: "新題", description: "", timeLimitMs: "1000", memoryLimitMb: "256" })] },
   deleteProblem: { who: "staff", url: (w) => `/dashboard/problems/${w.free}`, args: (w) => [w.free] },
+  importTestcases: { who: "staff", url: P, args: (w) => [w.p, form({ input0: new File(["1"], "1.in") })] },
+  addSubtask: { who: "staff", url: P, args: (w) => [w.p, "新子題", 2] },
+  updateSubtask: { who: "staff", url: P, args: (w) => [w.p, "空子題", { name: "空子題", weight: 7 }] },
+  deleteSubtask: { who: "staff", url: P, args: (w) => [w.p, "空子題"] },
+  moveSubtask: { who: "staff", url: P, args: (w) => [w.p, "空子題", true] },
+  setTestcaseSubtask: { who: "staff", url: P, args: (w) => [w.p, w.answered, "空子題"] },
   addTestcase: { who: "staff", url: P, args: (w) => [w.p, undefined, form({ input: "1", output: "1" })] },
   deleteTestcase: { who: "staff", url: P, args: (w) => [w.p, w.answered] },
   setSample: { who: "staff", url: P, args: (w) => [w.p, w.answered, true] },
@@ -379,9 +386,10 @@ describe("pages", () => {
     [() => "/dashboard/accounts", () => "新增帳號", ["teacher"]],
     [() => "/dashboard/monitor", () => "data-state=", ["teacher"]],
     [() => "/dashboard/settings", () => "student_email_domain", ["teacher"]],
-    [() => "/dashboard/courses", (w) => `課程A${w.n}`, ["teacher", "ta"]],
+    // By their dashboard links: the sidebar names the courses and homework of whoever takes them.
+    [() => "/dashboard/courses", (w) => `/dashboard/courses/${w.a}/`, ["teacher", "ta"]],
     [() => "/dashboard/courses", (w) => `課程B${w.n}`, ["teacher", "taB", "both"]],
-    [(w) => `${A(w)}/assignments`, (w) => `作業A${w.n}`, ["teacher", "ta"]],
+    [(w) => `${A(w)}/assignments`, (w) => `${A(w)}/assignments/${w.hw}`, ["teacher", "ta"]],
     [HW, (w) => `題目P${w.n}`, ["teacher", "ta"]],
     [(w) => `${A(w)}/members`, (w) => `INV${w.n}`, ["teacher", "ta"]],
     [() => "/dashboard/problems", (w) => `閒置題F${w.n}`, ["teacher", "ta", "taB", "both"]],

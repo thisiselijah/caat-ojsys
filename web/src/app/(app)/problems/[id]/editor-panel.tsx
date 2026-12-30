@@ -8,11 +8,12 @@ import { SourceEditor } from "@/components/source-editor";
 import { Split } from "@/components/split";
 import type { ProblemMode } from "@/db/schema";
 import type { AssignmentStatus } from "@/lib/assignments";
-import { draftKey } from "@/lib/draft-key";
+import { casesKey, draftKey } from "@/lib/draft-key";
 import { addPending, dismissAnswer, newKey, onPendingChange, readAnswers } from "@/lib/pending-submissions";
 import { DEFAULT_LANGUAGE, MAX_SOURCE_BYTES, getLanguage, languageNames, type LanguageId } from "@/lib/languages";
-import type { TestResult } from "@/lib/test-run";
+import type { CustomCase, TestResult } from "@/lib/test-run";
 import { SUBMIT_COOLDOWN_SECONDS } from "@/lib/verdicts";
+import { CustomCases, parseCases, toSend, whyNotCases, type CaseDraft } from "./custom-cases";
 import { LANG_KEY, load, remove, removeLegacyDrafts, save } from "./draft-storage";
 import { RecentSubmissionsTable, useRecentSubmissions } from "./recent-submissions";
 import { TestPanel, type TestState } from "./test-panel";
@@ -95,6 +96,15 @@ export function EditorPanel({
   });
   const bytes = utf8.encode(code).length;
 
+  // ── The student's own test cases, the same in every language ──────────────
+  const ownCasesKey = casesKey(owner, problemId);
+  const [cases, setCases] = useState<CaseDraft[]>(() => parseCases(load(ownCasesKey)));
+  const editCases = (next: CaseDraft[]) => {
+    setCases(next);
+    if (next.length > 0) save(ownCasesKey, JSON.stringify(next));
+    else remove(ownCasesKey);
+  };
+
   // ── Submitting, testing, and what came back ───────────────────────────────
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const clearOutcome = useCallback(() => setOutcome(null), []);
@@ -109,12 +119,12 @@ export function EditorPanel({
   const { recent, judging, reload, stale } = useRecentSubmissions(problemId);
   const [test, setTest] = useState<TestState>({ status: "idle" });
   const testing = test.status === "running";
-  const [panel, setPanel] = useState<"test" | "submissions">("submissions");
+  const [panel, setPanel] = useState<"test" | "cases" | "submissions">("submissions");
 
   // ── Why the buttons may be off ────────────────────────────────────────────
   const tooLarge = bytes > MAX_SOURCE_BYTES;
   const empty = code.trim() === "";
-  const cantTest = whyNoTest({ sampleCount, tooLarge, empty });
+  const cantTest = whyNoTest({ caseCount: sampleCount + cases.length, tooLarge, empty }) ?? whyNotCases(cases, mode === "function");
   const cantSubmit = whyNoSubmit({
     offered,
     accepted: findTarget(targets, target)?.languages ?? [],
@@ -136,6 +146,7 @@ export function EditorPanel({
   // typing here doesn't overwrite that tab's work with older code (verification/ExamDrafts.tla).
   // Listened for once and never replaced, as takeAnswer below (verification/SubmitAnswer.tla).
   const takeOtherTabsDraft = useEffectEvent((e: StorageEvent) => {
+    if (e.storageArea === localStorage && e.key === ownCasesKey) setCases(parseCases(e.newValue));
     if (e.storageArea !== localStorage || e.key !== keyOf(lang)) return;
     setCode(e.newValue ?? templateFor(lang)); // removed there (back to the template): here too
   });
@@ -169,7 +180,7 @@ export function EditorPanel({
   const runSampleTest = async () => {
     setPanel("test");
     setTest({ status: "running" });
-    setTest(await runTest({ problemId, language: lang, code }));
+    setTest(await runTest({ problemId, language: lang, code, cases: toSend(cases) }));
   };
 
   const submit = () => {
@@ -271,7 +282,7 @@ export function EditorPanel({
                 type="button"
                 onClick={runSampleTest}
                 disabled={testing || cantTest !== null}
-                title={cantTest ?? "檢查範例的答案對不對：不看時間，不算提交"}
+                title={cantTest ?? "檢查範例和自訂測資的答案對不對：不看時間，不算提交"}
                 className={secondaryButton}
               >
                 {testing ? "測試中…" : "測試"}
@@ -301,6 +312,9 @@ export function EditorPanel({
                 <PanelTab active={panel === "test"} onClick={() => setPanel("test")}>
                   測試結果
                 </PanelTab>
+                <PanelTab active={panel === "cases"} onClick={() => setPanel("cases")}>
+                  自訂測資{cases.length > 0 && `（${cases.length}）`}
+                </PanelTab>
               </div>
               {judging && <span className="text-info">Judge 中，自動更新…</span>}
             </div>
@@ -308,7 +322,9 @@ export function EditorPanel({
                 block here it escapes the scroll box and makes the whole page scroll. */}
             <div aria-live="polite" className="relative min-h-0 flex-1 overflow-y-auto text-xs">
               {panel === "test" ? (
-                <TestPanel test={test} code={code} sampleCount={sampleCount} />
+                <TestPanel test={test} code={code} cases={toSend(cases)} sampleCount={sampleCount} />
+              ) : panel === "cases" ? (
+                <CustomCases cases={cases} onChange={editCases} needExpected={mode === "function"} />
               ) : (
                 <RecentSubmissionsTable recent={recent} stale={stale} />
               )}
@@ -353,8 +369,8 @@ function targetOptions(targets: Target[], target: string, practice: boolean): Se
 // ── Why a button is off ─────────────────────────────────────────────────────
 // Testing doesn't depend on where it would be submitted: it works after the deadline, too.
 
-function whyNoTest({ sampleCount, tooLarge, empty }: { sampleCount: number; tooLarge: boolean; empty: boolean }) {
-  if (sampleCount === 0) return "這題沒有範例測資";
+function whyNoTest({ caseCount, tooLarge, empty }: { caseCount: number; tooLarge: boolean; empty: boolean }) {
+  if (caseCount === 0) return "這題沒有範例測資，可以先加自訂測資";
   if (tooLarge) return "程式碼太大";
   if (empty) return "程式碼是空的";
   return null;
@@ -457,7 +473,7 @@ function PanelTab({ active, onClick, children }: { active: boolean; onClick: () 
 
 const utf8 = new TextEncoder();
 
-/** Seconds until the server takes another graded submission (SUBMIT_COOLDOWN_SECONDS), ticking down. */
+/** Seconds until the server takes another graded submission to this problem (SUBMIT_COOLDOWN_SECONDS), ticking down. */
 function useCooldown(): [seconds: number, start: () => void] {
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -477,7 +493,7 @@ function useCooldown(): [seconds: number, start: () => void] {
   return [Math.max(0, Math.ceil((until - now) / 1000)), start];
 }
 
-async function runTest(body: { problemId: number; language: LanguageId; code: string }): Promise<TestState> {
+async function runTest(body: { problemId: number; language: LanguageId; code: string; cases: CustomCase[] }): Promise<TestState> {
   try {
     const res = await fetch("/api/test", {
       method: "POST",
@@ -486,7 +502,7 @@ async function runTest(body: { problemId: number; language: LanguageId; code: st
     });
     const answer = (await res.json().catch(() => null)) as TestResult | { error: string } | null;
     if (!answer || "error" in answer) return { status: "failed", message: answer?.error ?? "連不上伺服器，請稍後再試（程式碼存在這台電腦上，不會遺失）" };
-    return { status: "finished", result: answer, code: body.code };
+    return { status: "finished", result: answer, code: body.code, cases: body.cases };
   } catch {
     return { status: "failed", message: "連不上伺服器，請檢查網路後再試" };
   }

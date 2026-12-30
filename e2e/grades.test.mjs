@@ -147,6 +147,49 @@ describe("grades.csv", () => {
     }
   });
 
+  test("subtasks: a weight only for a whole group, everywhere the same, and past submissions follow", async () => {
+    const { p1 } = w;
+    const csv = async () => {
+      const rows = parseCsv(new TextDecoder().decode(await (await get(w.teacher, `${base()}/grades.csv`)).arrayBuffer())).slice(1);
+      return Object.fromEntries(rows.map((r) => [r[0], r[6]]));
+    };
+    const api = async () => (await (await get(w.s2, `/api/submissions?problemId=${p1.id}`)).json())[0];
+    const group = (i, name) => db.rows("update testcases set group_name = $2 where id = $1", [p1.cases[i], name]);
+    await db.rows("insert into subtasks (problem_id, name, position, weight) values ($1, 'SUB_ONE', 1, 3), ($1, 'SUB_TWO', 2, 1), ($1, 'SUB_EMPTY', 3, 50)", [p1.id]);
+    try {
+      assert.equal((await csv()).S002, "6.67", "no case in any: as before");
+      // S002 passed 1 and 2 of 3; the leaver only 2.
+      await group(0, "SUB_ONE");
+      await group(1, "SUB_ONE");
+      await group(2, "SUB_TWO");
+      assert.deepEqual(await csv(), { S001: "10.00", S002: "7.50", S003: "0.00", S004: "0.00", "'=HYPERLINK(1)": "0.00" });
+      assert.deepEqual((await api()).subtasks, [{ name: "SUB_ONE", weight: 3, passed: 2, total: 2 }, { name: "SUB_TWO", weight: 1, passed: 0, total: 1 }]);
+      const { ref } = await api();
+      const html = (await (await get(w.s2, `/submissions/${ref}`)).text()).replaceAll("<!-- -->", "");
+      assert.match(html, /7\.50／10 分/);
+      assert.ok(html.includes("7.50／7.50") && html.includes("0／2.50") && !html.includes("SUB_EMPTY"));
+      assert.match((await (await get(w.teacher, `${base()}/submissions?student=S002&problem=${p1.id}`)).text()).replaceAll("<!-- -->", ""), />7\.50</);
+
+      // The failed case out of every subtask: it no longer counts, though the verdict stays TLE.
+      await group(2, null);
+      assert.equal((await csv()).S002, "10.00");
+      await db.rows("update assignments set scoring = 'all_or_nothing' where id = $1", [w.assignment]);
+      assert.equal((await csv()).S002, "10.00", "every subtask passed");
+      await group(2, "SUB_TWO");
+      assert.equal((await csv()).S002, "0.00");
+
+      // An exam whose results aren't out: nothing of it.
+      await db.rows("update assignments set kind = 'exam', ends_at = now() - interval '1 second' where id = $1", [w.assignment]);
+      const hidden = await api();
+      assert.deepEqual([hidden.subtasks, hidden.total, hidden.maxPoints], [[], 0, null]);
+      assert.doesNotMatch(await (await get(w.s2, `/submissions/${ref}`)).text(), /SUB_ONE/);
+    } finally {
+      await db.rows("update assignments set kind = 'homework', scoring = 'proportional', ends_at = now() + interval '1 day' where id = $1", [w.assignment]);
+      await db.rows("update testcases set group_name = null where problem_id = $1", [p1.id]);
+      await db.rows("delete from subtasks where problem_id = $1", [p1.id]);
+    }
+  });
+
   test("exams count the last submission, even when worse", async () => {
     await db.rows("update assignments set kind = 'exam' where id = $1", [w.assignment]);
     try {

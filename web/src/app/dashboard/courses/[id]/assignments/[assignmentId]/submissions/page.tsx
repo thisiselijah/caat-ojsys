@@ -11,6 +11,7 @@ import { Select } from "@/components/select";
 import { Table } from "@/components/table";
 import { dateTimeSecondsFormat } from "@/lib/dates";
 import { assignmentProblemsForGrading, formatPoints, pointsFor } from "@/lib/grades";
+import { subtaskTalliesSql } from "@/lib/subtasks";
 import { formatRef } from "@/lib/submission-ref";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
 import { suspiciousCalls } from "@/lib/suspicious-calls";
@@ -73,6 +74,7 @@ async function Submissions({
       late: sql<boolean>`${submissions.createdAt} >= (SELECT ends_at FROM assignments WHERE id = ${a.id})`,
       passed: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id} AND r.verdict = 'AC')`,
       total: sql<number>`(SELECT count(*)::int FROM submission_results r WHERE r.submission_id = ${submissions.id})`,
+      subtasks: subtaskTalliesSql(submissions.id, submissions.problemId),
     })
     .from(submissions)
     .innerJoin(users, eq(users.id, submissions.userId))
@@ -200,7 +202,7 @@ async function Submissions({
                 <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
                   {isFinal(s.verdict) ? (
                     <>
-                      {formatPoints(pointsFor(score, s.passed, s.total, a.scoring))}
+                      {formatPoints(pointsFor(score, s, a.scoring))}
                       <span className="text-zinc-400">／{score}</span>
                     </>
                   ) : (

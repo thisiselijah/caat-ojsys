@@ -741,6 +741,11 @@ describe("function problems and checks", () => {
     };
     await bumps("update problems set title = 't', description = 'd' where id = $1", false);
     await bumps("update testcases set is_sample = true where problem_id = $1", false);
+    // Subtasks: how the cases count, not how they are judged.
+    await bumps("insert into subtasks (problem_id, name, position) values ($1, 'a', 1)", false);
+    await bumps("update testcases set group_name = 'a', name = 'x' where problem_id = $1", false);
+    await bumps("update subtasks set name = 'b', weight = 3 where problem_id = $1", false);
+    assert.deepEqual((await db.rows("select distinct group_name g from testcases where problem_id = $1", [p])).map((r) => r.g), ["b"], "renamed along");
     await bumps("update problems set time_limit_ms = 1500 where id = $1", true);
     await bumps("update problem_languages set driver_code = driver_code || ' ' where problem_id = $1", true);
     await bumps("update problem_languages set starter_code = starter_code || ' ' where problem_id = $1", true);
@@ -758,11 +763,13 @@ describe("function problems and checks", () => {
   test("a problem with test cases can be deleted once its checks are", async () => {
     await worker();
     const p = await fnProblem();
+    await db.rows("insert into subtasks (problem_id, name, position) values ($1, 'a', 1)", [p]);
+    await db.rows("update testcases set group_name = 'a' where problem_id = $1", [p]);
     await judged(await check(p));
     // Submissions never go along silently (ON DELETE RESTRICT); the web app drops checks first.
     await assert.rejects(db.rows("delete from problems where id = $1", [p]), (e) => ["23503", "23001"].includes(e.code));
     await db.rows("delete from submissions where problem_id = $1 and check_revision is not null", [p]);
     await db.rows("delete from problems where id = $1", [p]);
-    assert.equal((await db.rows("select 1 from testcases where problem_id = $1", [p])).length, 0);
+    assert.equal((await db.rows("select 1 from testcases where problem_id = $1 union all select 1 from subtasks where problem_id = $1", [p])).length, 0);
   });
 });

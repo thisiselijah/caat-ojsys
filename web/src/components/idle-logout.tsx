@@ -7,7 +7,9 @@ import { clearDrafts } from "@/lib/draft-key";
 import { idleLogoutHeld } from "@/lib/exam-hold";
 
 /** Without activity for this long, the browser logs out (src/app/actions/auth.ts idleLogout). */
-export const IDLE_LIMIT_MS = 10 * 60 * 1000;
+export const IDLE_LIMIT_MS = 20 * 60 * 1000;
+/** As the screens say it. */
+export const IDLE_LIMIT_MINUTES = IDLE_LIMIT_MS / 60_000;
 /** A warning with a countdown this long before. */
 export const IDLE_WARNING_MS = 30 * 1000;
 /** Last activity in any tab of this browser, so that typing in one keeps the others in. */
@@ -19,12 +21,12 @@ const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel", "scroll", "t
 const RETRY_AFTER_MS = 15 * 1000;
 
 /**
- * Logs out after 10 minutes without mouse, keyboard, scroll or touch, in any tab
+ * Logs out after IDLE_LIMIT_MS without mouse, keyboard, scroll or touch, in any tab
  * of this browser, with a 30-second warning first. Any activity, the warning's
- * button included, starts the 10 minutes again. Rendered for logged-in users only
+ * button included, starts the time again. Rendered for logged-in users only
  * (IdleLogoutGate). Only a browser that is open can do this: one that was closed
  * keeps its session until it expires. Not during an exam (src/lib/exam-hold.ts): the time
- * spent in it counts as activity, so the 10 minutes start again when it ends.
+ * spent in it counts as activity, so the time starts again when it ends.
  *
  * A call to idleLogout that fails (database down, no network: a laptop waking up
  * before its Wi-Fi) or hangs is decided again at the next check, so the session
@@ -111,7 +113,7 @@ export function IdleLogout() {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-background p-6">
         <p role="status" className="text-sm text-zinc-600 dark:text-zinc-300">
-          已經 10 分鐘沒有操作，正在登出…
+          已經 {IDLE_LIMIT_MINUTES} 分鐘沒有操作，正在登出…
         </p>
       </div>
     );
@@ -128,7 +130,7 @@ export function IdleLogout() {
           即將自動登出
         </h2>
         <p id="idle-text" className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
-          已經將近 10 分鐘沒有操作，<span className="font-semibold tabular-nums text-danger">{screen}</span>{" "}
+          已經將近 {IDLE_LIMIT_MINUTES} 分鐘沒有操作，<span className="font-semibold tabular-nums text-danger">{screen}</span>{" "}
           秒後會自動登出。
         </p>
         <button

@@ -3,7 +3,7 @@
 欄位、型別、index 以 `web/src/db/schema.ts` 為準，這裡只寫關係和從程式看不出來的原因。改 schema 的流程見[資料庫](./database#migration-流程)。
 
 ```
-users ─┬─< course_members >── courses ──< assignments ──< assignment_problems >── problems ─┬─< testcases
+users ─┬─< course_members >── courses ──< assignments ──< assignment_problems >── problems ─┬─< testcases >── subtasks
        │                         └──< course_invitations                    │                 └─< problem_languages
        └─< submissions >────────────────────────────────────────────────────┘（作業＋題目）
               └─< submission_results >── testcases
@@ -25,6 +25,8 @@ users ─┬─< course_members >── courses ──< assignments ──< assi
 
 - 題目沒有 `course_id`，透過 `assignment_problems` 給各課程共用；**改題會影響所有用到它的地方**。順序和配分屬於作業，不屬於題目。
 - `judge_revision`：影響評測的東西一改就由 trigger 加 1，驗證只對跑的那一版有效。
+- `subtasks`：子題的比重和順序；`testcases.group_name` 是子題名稱，用（`problem_id`, 名稱）的外鍵對應，所以改名會連動、不會有打錯的組名。
+  計分在讀取時才依目前的分組計算，提交裡不存子題得分，也不影響 `judge_revision`。
 - `testcases.output` 是 NULL 代表還沒有答案，不拿來評學生。
 
 **作業**

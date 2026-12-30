@@ -189,17 +189,22 @@ class Model:
 
     def facts(self, st):
         """What holds in any state: NOT NULL references are never NULL; a composite key's
-        parts are the single keys on the same columns (submissions → assignment_problems)."""
+        parts are the single keys on the same columns (submissions → assignment_problems).
+        A part that is a key on neither side (a subtask's name) is a plain value: the row
+        may have a reference or not, whatever the other parts are."""
         out = []
         for e in self.edges:
             x = z3.Const("x", self.S[e["child"]])
             if not e["nullable"]:
                 out.append(z3.ForAll([x], st["has"][e["name"]](x)))
             if len(e["columns"]) > 1:
-                parts = []
+                parts, plain = [], False
                 for col, pcol in zip(e["columns"], e["parent_columns"]):
                     mine = [f for f in self.edges if f["child"] == e["child"] and f["columns"] == [col]]
                     theirs = [g for g in self.edges if g["child"] == e["parent"] and g["columns"] == [pcol]]
+                    if not mine and not theirs:
+                        plain = True
+                        continue
                     if not mine or not theirs or mine[0]["parent"] != theirs[0]["parent"]:
                         sys.exit(f"{e['name']}: column {col} isn't a single foreign key to the same table")
                     f, g = mine[0], theirs[0]
@@ -207,7 +212,8 @@ class Model:
                         sys.exit(f"{e['name']}: a part set to NULL on delete is not modelled")
                     out.append(z3.ForAll([x], z3.Implies(st["has"][e["name"]](x), g["ref"](e["ref"](x)) == f["ref"](x))))
                     parts.append(st["has"][f["name"]](x))
-                out.append(z3.ForAll([x], st["has"][e["name"]](x) == z3.And(parts)))
+                has = st["has"][e["name"]](x)
+                out.append(z3.ForAll([x], z3.Implies(has, z3.And(parts)) if plain else has == z3.And(parts)))
         return out
 
     def intact(self, st):
@@ -324,6 +330,8 @@ def app_deletes(m):
     u, p, a, c, t = (z3.Const(n, S[k]) for n, k in
                      [("u", "users"), ("p", "problems"), ("a", "assignments"), ("c", "courses"), ("t", "testcases")])
     the_ap = z3.Const("ap", S["assignment_problems"])
+    g, a_case = z3.Const("g", S["subtasks"]), z3.Const("a_case", S["testcases"])
+    t_subtask = E["testcases_subtask_fk"]
     ref = lambda e, x: e["ref"](x)
     has = lambda st, e, x: st["has"][e["name"]](x)
 
@@ -369,6 +377,10 @@ def app_deletes(m):
          None, [subs(lambda st, x: z3.And(has(st, s_assign, x), ref(a_course, ref(s_assign, x)) == c)), {"courses": lambda st, x: x == c}], ("courses", c)),
         ("deleteTestcase (its results keep their place, testcase_id NULL)", (WORKBENCH, "deleteTestcase", ["await tx.delete(testcases)"]),
          None, [{"testcases": lambda st, x: x == t}], ("testcases", t)),
+        ("deleteSubtask (only an empty one)", (WORKBENCH, "deleteSubtask", ["return changeSubtasks(problemId, async (tx) => {", ".from(testcases)", "if (n > 0) return",
+                                                                            "await tx.delete(subtasks).where(subtaskAt(problemId, name));"]),
+         lambda st: z3.ForAll([a_case], z3.Implies(z3.And(st["alive"]["testcases"](a_case), has(st, t_subtask, a_case)), ref(t_subtask, a_case) != g)),
+         [{"subtasks": lambda st, x: x == g}], ("subtasks", g)),
     ]
 
     def no_kept(st, which):
@@ -390,11 +402,13 @@ def app_deletes(m):
     s0 = m.state("app")
     base = [m.intact(s0), *m.facts(s0), z3.ForAll([x], z3.Implies(z3.Not(kept(x)), z3.Not(s0["has"][s_assign["name"]](x))))]
 
+    if "db.transaction(" not in (body(WORKBENCH, "changeSubtasks") or ""):
+        fail("changeSubtasks no longer runs in a transaction")
     missing = []
     for name, (path, fn, needles), guard, statements, (table, target) in ops:
         text = body(path, fn)
         lost = "function" if text is None else in_order(text, needles)
-        if lost is None and "transaction(" not in text and "tx: Tx" not in text:
+        if lost is None and not any(way in text for way in ("transaction(", "tx: Tx", "changeSubtasks(")):
             lost = "a transaction"
         if lost:
             missing.append(f"{path} {fn}: {lost}")

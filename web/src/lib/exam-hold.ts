@@ -1,5 +1,5 @@
-// During an exam the idle logout waits (src/components/idle-logout.tsx): thinking for ten
-// minutes without touching mouse or keyboard is no reason to be logged out, and the logout
+// During an exam the idle logout waits (src/components/idle-logout.tsx): thinking for
+// long without touching mouse or keyboard is no reason to be logged out, and the logout
 // clears every code draft (verification/ExamDrafts.tla). Usable in client components.
 //
 // The exam's end, as the banner's countdown last saw it (src/app/(app)/exam-countdown.tsx),

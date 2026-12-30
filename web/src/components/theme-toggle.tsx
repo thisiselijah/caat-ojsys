@@ -59,7 +59,7 @@ const options: { value: Theme; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-/** 系統／淺色／深色, for every page: footers, the dashboard header, the workbench. */
+/** 系統／淺色／深色, for every page: the sidebar, the workbench. */
 export function ThemeToggle({ className = "" }: { className?: string }) {
   const theme = useTheme();
   return (

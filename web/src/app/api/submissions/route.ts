@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
       verdict: s.verdict,
       passed: s.passed,
       total: s.total,
+      subtasks: s.subtasks,
       maxPoints: s.maxPoints,
       scoring: s.scoring,
       timeMs: s.timeMs,

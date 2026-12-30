@@ -1,7 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { and, count, eq, inArray, isNotNull, isNull, notInArray, or, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, notInArray, or, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { checkTikz } from "@/lib/tikz";
 import {
@@ -9,6 +9,7 @@ import {
   problems,
   submissionResults,
   submissions,
+  subtasks,
   testcases,
   type Language as StoredLanguage,
   type Problem,
@@ -22,12 +23,15 @@ import { MAX_QUEUED_PER_USER } from "@/lib/verdicts";
 import {
   DESCRIPTION_MAX,
   MEMORY_LIMIT_MB,
+  SUBTASK_NAME_MAX,
+  SUBTASK_WEIGHT_MAX,
+  SUBTASKS_MAX,
   TESTCASE_MAX_BYTES,
   TESTCASES_MAX,
   TIME_LIMIT_MS,
   TITLE_MAX,
 } from "@/app/dashboard/problems/constants";
-import { readSide } from "./testcase-input";
+import { readFile, readSide } from "./testcase-input";
 import { fieldLabels, languageField, parseLanguages, toFields, type Edits, type Field, type Fields } from "./fields";
 
 const utf8Length = (s: string) => Buffer.byteLength(s, "utf8");
@@ -402,27 +406,78 @@ export async function addTestcase(
 
   // Under the problem's lock, as every test case change: two adds at once can't both
   // pass the limit or take the same position.
-  const added = await db.transaction(async (tx) => {
+  const added = await appendTestcases(problemId, [{ input, output, isSample }]);
+  if (typeof added === "string") return fail(added);
+
+  refresh();
+  return { status: "success", message: `已新增第 ${added} 筆測資` };
+}
+
+type NewCase = { input: string; output: string; isSample: boolean; name?: string; subtask?: string };
+
+/**
+ * Appends all of `cases` or none; subtasks they name that aren't there yet are made, with
+ * weight 1. Returns how many cases the problem then has, or why not.
+ */
+function appendTestcases(problemId: number, cases: NewCase[]): Promise<number | string> {
+  return db.transaction(async (tx) => {
     if (!(await lockProblem(tx, problemId))) return "題目不存在，可能已被刪除";
     const [{ n, last }] = await tx
       .select({ n: count(), last: sql<number>`coalesce(max(${testcases.position}), 0)::int` })
       .from(testcases)
       .where(eq(testcases.problemId, problemId));
-    if (n >= TESTCASES_MAX) return `每題最多 ${TESTCASES_MAX} 筆測資`;
-    await tx.insert(testcases).values({
-      problemId,
-      input,
-      // Blank = no answer yet: filled from a check of the reference.
-      output: output.trim() === "" ? null : output,
-      isSample,
-      position: last + 1,
-    });
-    return n + 1;
+    if (n + cases.length > TESTCASES_MAX) return `每題最多 ${TESTCASES_MAX} 筆測資`;
+    const refused = await addSubtasks(tx, problemId, cases.flatMap((c) => (c.subtask ? [{ name: c.subtask, weight: 1 }] : [])));
+    if (refused) return refused;
+    await tx.insert(testcases).values(
+      cases.map(({ input, output, isSample, name, subtask }, i) => ({
+        problemId,
+        input,
+        // Blank = no answer yet: filled from a check of the reference.
+        output: output.trim() === "" ? null : output,
+        isSample,
+        name: name || null,
+        groupName: subtask || null,
+        position: last + 1 + i,
+      })),
+    );
+    return n + cases.length;
   });
-  if (typeof added === "string") return fail(added);
+}
 
+/**
+ * One batch of 匯入檔案: files `input0`, `output0` (left out: no answer yet), `input1`…
+ * in order, `name0` and `subtask0` (blank: none) of each, and `sample` with the number of
+ * each case students see. All or nothing.
+ */
+export async function importTestcases(problemId: number, formData: FormData): Promise<SimpleResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId) || !(formData instanceof FormData)) return { error: "參數錯誤" };
+
+  const samples = new Set(formData.getAll("sample"));
+  const cases: NewCase[] = [];
+  for (let i = 0; formData.has(`input${i}`); i++) {
+    if (i >= TESTCASES_MAX) return { error: `每題最多 ${TESTCASES_MAX} 筆測資` };
+    const inputFile = formData.get(`input${i}`);
+    const outputFile = formData.get(`output${i}`);
+    if (!(inputFile instanceof File) || (outputFile !== null && !(outputFile instanceof File))) return { error: "參數錯誤" };
+    const input = await readFile(inputFile, `「${inputFile.name}」`);
+    if (typeof input !== "string") return input;
+    const output = outputFile ? await readFile(outputFile, `「${outputFile.name}」`) : "";
+    if (typeof output !== "string") return output;
+    const name = String(formData.get(`name${i}`) ?? "").trim().slice(0, 100);
+    if (name.includes("\0")) return { error: "參數錯誤" };
+    const subtask = String(formData.get(`subtask${i}`) ?? "").trim();
+    const wrong = subtask ? subtaskNameError(subtask) : null;
+    if (wrong) return { error: wrong };
+    cases.push({ input, output, isSample: samples.has(String(i)), name, subtask });
+  }
+  if (cases.length === 0) return { error: "沒有可匯入的測資" };
+
+  const added = await appendTestcases(problemId, cases);
+  if (typeof added === "string") return { error: added };
   refresh();
-  return { status: "success", message: `已新增第 ${added} 筆測資` };
+  return { message: `已匯入 ${cases.length} 筆測資` };
 }
 
 /** Bound: `deleteTestcase.bind(null, problemId, testcaseId)`. */
@@ -453,4 +508,131 @@ export async function setSample(problemId: number, testcaseId: number, sample: b
     .where(and(eq(testcases.id, testcaseId), eq(testcases.problemId, problemId)));
   refresh();
   return undefined;
+}
+
+// ── Subtasks ────────────────────────────────────────────────────────────────
+// None of these moves the judge revision (its triggers look at what is judged, not at
+// how it counts): the reference needn't be checked again. Past grades follow at once.
+
+const subtaskNameError = (name: string): string | null =>
+  name.length < 1 || name.length > SUBTASK_NAME_MAX || name.includes("\0") ? `子題名稱長度需為 1–${SUBTASK_NAME_MAX} 字` : null;
+
+function subtaskError(name: unknown, weight: unknown): string | null {
+  if (typeof name !== "string") return "參數錯誤";
+  if (!Number.isInteger(weight) || (weight as number) < 1 || (weight as number) > SUBTASK_WEIGHT_MAX) {
+    return `比重需為 1–${SUBTASK_WEIGHT_MAX} 的整數`;
+  }
+  return subtaskNameError(name.trim());
+}
+
+const subtaskAt = (problemId: number, name: string) => and(eq(subtasks.problemId, problemId), eq(subtasks.name, name));
+
+const subtaskNames = async (tx: Tx, problemId: number) =>
+  (
+    await tx
+      .select({ name: subtasks.name })
+      .from(subtasks)
+      .where(eq(subtasks.problemId, problemId))
+      .orderBy(asc(subtasks.position), asc(subtasks.name))
+  ).map((s) => s.name);
+
+/** Adds those that aren't there yet, last, in natural order. Under the problem's lock. Returns why not, if not. */
+async function addSubtasks(tx: Tx, problemId: number, wanted: { name: string; weight: number }[]): Promise<string | null> {
+  if (wanted.length === 0) return null;
+  const has = new Set(await subtaskNames(tx, problemId));
+  const fresh = [...new Map(wanted.filter((s) => !has.has(s.name)).map((s) => [s.name, s])).values()];
+  if (fresh.length === 0) return null;
+  if (has.size + fresh.length > SUBTASKS_MAX) return `每題最多 ${SUBTASKS_MAX} 個子題`;
+  const [{ last }] = await tx
+    .select({ last: sql<number>`coalesce(max(${subtasks.position}), 0)::int` })
+    .from(subtasks)
+    .where(eq(subtasks.problemId, problemId));
+  fresh.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  await tx.insert(subtasks).values(fresh.map((s, i) => ({ problemId, ...s, position: last + 1 + i })));
+  return null;
+}
+
+/** Runs `change` under the problem's lock; it returns why not, or null when done. */
+async function changeSubtasks(problemId: number, change: (tx: Tx) => Promise<string | null>): Promise<DeleteResult> {
+  const error = await db.transaction(async (tx) => {
+    if (!(await lockProblem(tx, problemId))) return "題目不存在，可能已被刪除";
+    return change(tx);
+  });
+  if (error) return { error };
+  refresh();
+  return undefined;
+}
+
+export async function addSubtask(problemId: number, name: string, weight: number): Promise<DeleteResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId)) return { error: "參數錯誤" };
+  const wrong = subtaskError(name, weight);
+  if (wrong) return { error: wrong };
+  const wanted = name.trim();
+  return changeSubtasks(problemId, async (tx) => {
+    if ((await subtaskNames(tx, problemId)).includes(wanted)) return `已經有子題「${wanted}」`;
+    return addSubtasks(tx, problemId, [{ name: wanted, weight }]);
+  });
+}
+
+/** Renames it (its cases follow: the foreign key) and sets its weight. */
+export async function updateSubtask(problemId: number, name: string, to: { name: string; weight: number }): Promise<DeleteResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId) || typeof name !== "string" || typeof to !== "object" || to === null) return { error: "參數錯誤" };
+  const wrong = subtaskError(to.name, to.weight);
+  if (wrong) return { error: wrong };
+  const wanted = to.name.trim();
+  return changeSubtasks(problemId, async (tx) => {
+    const names = await subtaskNames(tx, problemId);
+    if (!names.includes(name)) return `子題「${name}」已被刪除或改名，請重新整理`;
+    if (wanted !== name && names.includes(wanted)) return `已經有子題「${wanted}」`;
+    await tx.update(subtasks).set({ name: wanted, weight: to.weight }).where(subtaskAt(problemId, name));
+    return null;
+  });
+}
+
+/** Bound: `deleteSubtask.bind(null, problemId, name)`. Only an empty one. */
+export async function deleteSubtask(problemId: number, name: string): Promise<DeleteResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId) || typeof name !== "string") return { error: "參數錯誤" };
+  return changeSubtasks(problemId, async (tx) => {
+    const [{ n }] = await tx
+      .select({ n: count() })
+      .from(testcases)
+      .where(and(eq(testcases.problemId, problemId), eq(testcases.groupName, name)));
+    if (n > 0) return `還有 ${n} 筆測資在這個子題，請先移走`;
+    await tx.delete(subtasks).where(subtaskAt(problemId, name));
+    return null;
+  });
+}
+
+/** Swaps it with the one before (`up`) or after it. */
+export async function moveSubtask(problemId: number, name: string, up: boolean): Promise<DeleteResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId) || typeof name !== "string" || typeof up !== "boolean") return { error: "參數錯誤" };
+  return changeSubtasks(problemId, async (tx) => {
+    const names = await subtaskNames(tx, problemId);
+    const from = names.indexOf(name);
+    const to = from + (up ? -1 : 1);
+    if (from < 0 || to < 0 || to >= names.length) return null;
+    [names[from], names[to]] = [names[to], names[from]];
+    for (const [i, each] of names.entries()) {
+      await tx.update(subtasks).set({ position: i + 1 }).where(subtaskAt(problemId, each));
+    }
+    return null;
+  });
+}
+
+/** Puts a case in a subtask, or in none (null). */
+export async function setTestcaseSubtask(problemId: number, testcaseId: number, name: string | null): Promise<DeleteResult> {
+  await requireProblemStaff(problemId);
+  if (!isId(problemId) || !isId(testcaseId) || (name !== null && typeof name !== "string")) return { error: "參數錯誤" };
+  return changeSubtasks(problemId, async (tx) => {
+    if (name !== null && !(await subtaskNames(tx, problemId)).includes(name)) return `子題「${name}」已被刪除或改名，請重新整理`;
+    await tx
+      .update(testcases)
+      .set({ groupName: name })
+      .where(and(eq(testcases.id, testcaseId), eq(testcases.problemId, problemId)));
+    return null;
+  });
 }

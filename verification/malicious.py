@@ -89,7 +89,7 @@ QUEUE_ANCHORS = {
         'inArray(submissions.verdict, ["PENDING", "JUDGING"]),',
         "if (queued >= MAX_QUEUED_PER_USER) return",
     ],
-    "web/src/lib/verdicts.ts": ["export const MAX_QUEUED_PER_USER = 3;"],
+    "web/src/lib/verdicts.ts": ["export const MAX_QUEUED_PER_USER = 5;"],
     # weighted: the oldest first, sent later by the penalty, which has a cap
     "worker/src/db.rs": [
         "s.created_at + make_interval(secs => LEAST($4,\n               $5 * COALESCE(used.seconds, 0)::float8\n               + $6 * (",
@@ -105,8 +105,9 @@ QUEUE_ANCHORS = {
 }
 
 
-def queue(design, claim, attackers='{"m"}', wait=3, slots=1, cap=12, big=3, past=0):
-    return dict(Honest='"h"', Attackers=attackers, MaxQueued=2, Burst=3, MaxSends=4, Slots=slots, Big=big,
+def queue(design, claim, attackers='{"m"}', wait=3, slots=1, cap=12, big=3, past=0,
+          queued=2, burst=3, sends=4):
+    return dict(Honest='"h"', Attackers=attackers, MaxQueued=queued, Burst=burst, MaxSends=sends, Slots=slots, Big=big,
                 Wait=wait, Design=f'"{design}"', Claim=f'"{claim}"', UsageWeight=2, AheadPenalty=4, Cap=cap, HeavyUse=5, Past=past)
 
 
@@ -124,6 +125,11 @@ QUEUE_RUNS = [
      "the code, one slot: at most one slow submission ahead of the honest one"),
     (queue("locked", "limited", '{"m1", "m2"}', 6), QUEUE_RULES, "pass",
      "the code, one slot, two attackers: at most one slow submission per other student ahead"),
+    # The cap of the code (above it is 2, to keep the state space small).
+    (queue("locked", "limited", queued=5, burst=6, sends=6), QUEUE_RULES, "pass",
+     "the code, one slot, the cap as it is (5): still at most one slow submission ahead of the honest one"),
+    (queue("locked", "limited", wait=0, slots=2, past=5, queued=5, burst=5, sends=5), QUEUE_RULES, "pass",
+     "the code, two slots, 5 from one who used much before: a slot is left, the honest one never waits"),
     (queue("now", "fifo"), ["QueueCap"], "QueueCap",
      "before: requests sent together all passed the check before any was inserted: more than the cap queued"),
     (queue("locked", "fifo"), ["HonestWait"], "HonestWait",

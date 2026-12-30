@@ -302,6 +302,55 @@ describe("what it gives away", () => {
   });
 });
 
+describe("the student's own cases", () => {
+  const own = (p, code, cases, language = "cpp") => post(p.student, { problemId: p.id, language, code, cases });
+
+  test("compared with what is expected, or else the output is shown; after the samples", async () => {
+    const p = await problem();
+    const { json } = await own(p, ADD, [{ input: "5 6\r\n", expected: "11\r\n" }, { input: "5 6", expected: "12" }, { input: "7 8", expected: null }]);
+    assert.deepEqual(json.samples, ["pass", "pass"]);
+    assert.deepEqual(json.custom.map((c) => c.verdict), ["pass", "wrong", "ran"]);
+    assert.deepEqual(json.custom.map((c) => c.output), [null, null, { text: "15\n", cut: false }]);
+    assert.deepEqual([json.custom[0].diff, json.custom[1].diff.actual.mark, json.custom[2].diff], [null, "1", null]);
+    assert.equal(proxy.count("case"), 5);
+  });
+
+  test("a long output is cut, and a crash keeps what was printed", async () => {
+    const p = await problem({ samples: [] });
+    const code = main("std::cout<<std::string(a,'y')<<std::flush;if(b)return 3;");
+    const { json } = await own(p, code, [{ input: "5000 0", expected: null }, { input: "2 1", expected: null }]);
+    assert.deepEqual(json.samples, []);
+    assert.deepEqual(json.custom[0], { verdict: "ran", diff: null, output: { text: "y".repeat(4096), cut: true } });
+    assert.deepEqual(json.custom[1], { verdict: "error", diff: null, output: { text: "yy", cut: false } });
+  });
+
+  test("a function problem never shows the output: an expected one is needed", async () => {
+    const p = await problem({ mode: "function" });
+    const spill = "import sys\nprint(open('main.py').read())\ndef add(a, b):\n    return a + b\n";
+    assert.deepEqual([(await own(p, spill, [{ input: "1 2", expected: null }], "python")).status, proxy.count("case")], [400, 0]);
+    const { json } = await own(p, spill, [{ input: "1 2", expected: "3" }], "python");
+    assert.equal(json.custom[0].verdict, "wrong");
+    assert.equal(json.custom[0].output, null);
+    const { actual } = json.custom[0].diff;
+    assert.ok((actual.head + actual.mark + actual.tail).length <= 80);
+  });
+
+  test("one endless program stops them too", async () => {
+    const p = await problem({ samples: [SAMPLES[0]] });
+    const { json } = await own(p, main("for(;a==9;)b++;std::cout<<a+b;"), [{ input: "9 1", expected: null }, { input: "1 1", expected: "2" }]);
+    assert.deepEqual([json.samples, json.custom.map((c) => c.verdict)], [["pass"], ["endless", "skipped"]]);
+  });
+
+  test("too many, too large or malformed ones are refused before anything runs", async () => {
+    const p = await problem();
+    const c = { input: "1 2", expected: "3" };
+    for (const cases of [Array(6).fill(c), [{ ...c, input: "x".repeat(16 * 1024 + 1) }], [{ ...c, expected: "x".repeat(16 * 1024 + 1) }], [{ input: 1, expected: null }], [{ input: "1" }], [null], {}, null]) {
+      assert.equal((await own(p, ADD, cases)).status, 400, JSON.stringify(cases)?.slice(0, 80));
+    }
+    assert.equal(proxy.count("case"), 0);
+  });
+});
+
 describe("where a wrong answer differs", () => {
   const piece = (head, mark, tail = "", cutStart = false, cutEnd = false) => ({ head, mark, tail, cutStart, cutEnd });
   const SUM = [["1 2\n", "sum 3\nok\n"]];
@@ -389,7 +438,7 @@ describe("who may test", () => {
       [{ ...good, code: " " }, 400],
       [{ ...good, code: ["x"] }, 400],
       [{ ...good, code: "x".repeat(64 * 1024 + 1) }, 400],
-      [{ ...good, code: "x".repeat(500_000) }, 413],
+      [{ ...good, code: "x".repeat(1_500_000) }, 413],
       ["null", 400],
       ["{", 400],
     ]) {

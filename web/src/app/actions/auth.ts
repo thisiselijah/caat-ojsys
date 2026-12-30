@@ -60,7 +60,7 @@ export async function logout(): Promise<void> {
   redirect("/"); // the homepage shows the login form when logged out
 }
 
-/** Called by the page after 10 minutes without activity (src/components/idle-logout.tsx). */
+/** Called by the page after a while without activity (src/components/idle-logout.tsx). */
 export async function idleLogout(): Promise<void> {
   await deleteSession();
   redirect("/?idle=1");

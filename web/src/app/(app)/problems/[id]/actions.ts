@@ -174,8 +174,9 @@ async function decide(
 }
 
 /**
- * The limits per student, as a refusal: a short cooldown (not for practice), nothing
- * identical to their latest while that one waits, and a cap on submissions still waiting.
+ * The limits per student, as a refusal: a short cooldown per problem (not for practice),
+ * nothing identical to their latest while that one waits, and a cap on submissions still
+ * waiting, of all problems together.
  * In the transaction that inserts the submission, holding a lock per student until it
  * commits: requests sent together take turns, and each counts the ones before it
  * (verification/SubmitQueue.tla). Only this part, on `tx`: the rest of decide() would
@@ -191,12 +192,13 @@ async function throttled(tx: Tx, { userId, problemId, assignmentId, language, co
       .where(
         and(
           eq(submissions.userId, userId),
+          eq(submissions.problemId, problemId),
           isNull(submissions.checkRevision),
           eq(submissions.practice, false),
           gt(submissions.createdAt, sql`now() - make_interval(secs => ${SUBMIT_COOLDOWN_SECONDS})`),
         ),
       );
-    if (recent > 0) return { ok: false, error: `提交太頻繁，請 ${SUBMIT_COOLDOWN_SECONDS} 秒後再試` };
+    if (recent > 0) return { ok: false, error: `這題提交太頻繁，請 ${SUBMIT_COOLDOWN_SECONDS} 秒後再試` };
   }
   // Only the latest (by id, as grades order them): in an exam the last one counts, so
   // after A and then B, sending A again changes the answer and must be possible.

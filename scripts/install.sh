@@ -354,8 +354,42 @@ check_key() {
     echo "「$1」有密碼保護，Nginx 開機時讀不到：先用 openssl pkey -in 原檔 -out 新檔 去掉密碼"
   elif ! $SUDO openssl pkey -in "$1" -noout 2>/dev/null; then
     echo "「$1」不是 PEM 格式的私鑰（開頭要是 -----BEGIN … PRIVATE KEY-----）"
-  elif [ "$($SUDO openssl pkey -in "$1" -pubout 2>/dev/null)" != "$($SUDO openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" ]; then
+  elif ! is_pair "$cert" "$1"; then
     echo "這把私鑰和憑證 ${cert} 不是一對"
+  fi
+}
+is_pair() { # is_pair CERT KEY
+  local public
+  public="$($SUDO openssl pkey -in "$2" -pubout 2>/dev/null)" && [ -n "$public" ] &&
+    [ "$public" = "$($SUDO openssl x509 -in "$1" -noout -pubkey 2>/dev/null)" ]
+}
+
+# What certbot has for $domain from an earlier install (destroy.sh leaves it). Sets le_state:
+#   none     nothing
+#   ok       good for another day at least, for this domain, with its key: used as it is
+#   expired  certbot renews it
+#   broken   no use to anyone (no key, or another one's): put aside for a new one
+#   other    good, but for other names: maybe another site's, so not touched
+# and le_until (its last day), le_why (what is wrong with it).
+le_state=none le_until="" le_why=""
+look_for_letsencrypt() {
+  local live="/etc/letsencrypt/live/$domain" conf="/etc/letsencrypt/renewal/$domain.conf" end
+  le_state=none le_until="" le_why=""
+  # -L: a link to a file that is gone.
+  if ! $SUDO test -d "$live" && ! $SUDO test -L "$live" && ! $SUDO test -e "$conf"; then return; fi
+  if ! $SUDO openssl x509 -in "$live/fullchain.pem" -noout 2>/dev/null; then
+    le_state=broken le_why="憑證檔不見了或壞了"
+  elif ! is_pair "$live/fullchain.pem" "$live/privkey.pem"; then
+    le_state=broken le_why="私鑰不見了，或和憑證不是一對"
+  elif [[ "$($SUDO openssl x509 -in "$live/fullchain.pem" -noout -checkhost "$domain" 2>&1)" == *"does NOT match"* ]]; then
+    le_state=other
+    le_why="它的名稱是 $($SUDO openssl x509 -in "$live/fullchain.pem" -noout -ext subjectAltName 2>/dev/null | sed -n '2s/^ *//p')"
+  else
+    end="$($SUDO openssl x509 -in "$live/fullchain.pem" -noout -enddate | cut -d= -f2)"
+    le_until="$(date -d "$end" +%Y/%m/%d 2>/dev/null || echo "$end")"
+    if $SUDO openssl x509 -in "$live/fullchain.pem" -noout -checkend 86400 >/dev/null 2>&1; then le_state=ok
+    elif $SUDO test -e "$conf"; then le_state=expired le_why="${le_until} 到期"
+    else le_state=broken le_why="${le_until} 到期，也沒有 certbot 的續期設定"; fi
   fi
 }
 check_any() { :; }
@@ -711,10 +745,22 @@ if [ "$mode" = classroom ]; then
   cert=/etc/ssl/certs/caat-oj.crt
   key=/etc/ssl/private/caat-oj.key
 else
+look_for_letsencrypt
+le_choice="用 Let's Encrypt 免費申請"
+le_note="Let's Encrypt 需要 DNS 已經指到這台、80 port 連得進來；"
+case "$le_state" in
+  ok)
+    le_choice="沿用現有的 Let's Encrypt 憑證（${le_until} 到期）"
+    le_note="這台已經有 ${domain} 的 Let's Encrypt 憑證，可以直接沿用；" ;;
+  expired | broken)
+    le_choice="用 Let's Encrypt 重新申請"
+    le_note="這台有 ${domain} 的 Let's Encrypt 憑證，但不能沿用：
+${le_why}。重新申請需要 DNS 已經指到這台、80 port 連得進來；" ;;
+esac
 ui_menu tls "HTTPS 憑證：網站一定要走 HTTPS，否則登不進去。
-Let's Encrypt 需要 DNS 已經指到這台、80 port 連得進來；
+${le_note}
 跳過的話網站只在本機 127.0.0.1:3000，之後照 docs/deploy/install.md 設定。" \
-  letsencrypt "用 Let's Encrypt 免費申請" \
+  letsencrypt "$le_choice" \
   files "已經有憑證檔（例如學校提供的）" \
   interim "還沒有憑證：先用自簽的，只能用網域連線" \
   skip "先跳過 Nginx"
@@ -723,10 +769,17 @@ certbot_reason="" # why there is no Let's Encrypt certificate, when it was refus
 interim_ip="" # Let's Encrypt without DNS yet: the IP used until it works
 case "$tls" in
   letsencrypt)
+    [ "$le_state" != other ] ||
+      die "/etc/letsencrypt/live/${domain} 是別的網站的憑證：${le_why}。
+不去動它。用 sudo certbot certificates 確認，不需要的話 sudo certbot delete --cert-name ${domain}，再執行一次"
     # A new record can take minutes to hours, and Let's Encrypt validates through it.
     # Until then: a self-signed certificate for the domain and an IP, and Nginx answers
     # that IP as well. The next run, once DNS works, gets the real one.
-    if [ -z "$(resolve "$domain")" ]; then
+    if [ "$le_state" = ok ]; then
+      # Nothing to validate: neither DNS nor an account is needed.
+      cert="/etc/letsencrypt/live/$domain/fullchain.pem"
+      key="/etc/letsencrypt/live/$domain/privkey.pem"
+    elif [ -z "$(resolve "$domain")" ]; then
       host_ips
       ui_msg "還查不到 ${domain} 的 DNS 紀錄，現在申請不到 Let's Encrypt 憑證。
 
@@ -782,7 +835,10 @@ fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 case "$tls" in
-  letsencrypt) tls_label="$([ -n "$interim_ip" ] && echo "DNS 生效前先用自簽憑證（${domain} 與 ${interim_ip}），之後再執行一次換成 Let's Encrypt" || echo "Let's Encrypt")" ;;
+  letsencrypt)
+    if [ -n "$interim_ip" ]; then tls_label="DNS 生效前先用自簽憑證（${domain} 與 ${interim_ip}），之後再執行一次換成 Let's Encrypt"
+    elif [ "$le_state" = ok ]; then tls_label="沿用現有的 Let's Encrypt（${le_until} 到期）"
+    else tls_label="Let's Encrypt"; fi ;;
   files) tls_label="$cert" ;;
   interim) tls_label="先用自簽憑證，只能用 ${domain} 連線，之後再執行一次換成正式憑證" ;;
   selfsigned) tls_label="自簽憑證（自動產生，給 ${domain}）" ;;
@@ -997,7 +1053,7 @@ fi
 # ── HTTPS and Nginx ───────────────────────────────────────────────────────────
 self_signed() { # self_signed SUBJECT_ALT_NAME
   # Kept when it is still good for the same names; made again when the IP changed.
-  if $SUDO test -f "$key" && $SUDO openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null 2>&1 &&
+  if is_pair "$cert" "$key" && $SUDO openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null 2>&1 &&
     [ "$($SUDO openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | sed -n '2s/[ ]//gp' | sed 's/IPAddress:/IP:/g')" = "$1" ]; then
     echo "    沿用現有的自簽憑證（$1）"
     return
@@ -1053,9 +1109,21 @@ explain_certbot() { # explain_certbot LOG
 }
 
 letsencrypt() {
-  if $SUDO openssl x509 -in "$cert" -noout -checkend 86400 >/dev/null 2>&1; then
-    echo "    ${domain} 已經有 Let's Encrypt 憑證"
+  if [ "$le_state" = ok ]; then
+    echo "    沿用現有的 Let's Encrypt 憑證（${domain}，${le_until} 到期）"
   else
+    if [ "$le_state" = broken ]; then
+      # certbot refuses a name whose files are damaged. Moved, not deleted.
+      local aside part
+      aside="/etc/letsencrypt/caat-oj-broken-$(date +%Y%m%d-%H%M%S)"
+      warn "現有的 Let's Encrypt 憑證不能用（${le_why}），移到 ${aside}，重新申請"
+      run $SUDO install -d -m 700 "$aside"
+      for part in live archive renewal; do
+        local from="/etc/letsencrypt/$part/$domain"
+        [ "$part" != renewal ] || from="$from.conf"
+        if $SUDO test -e "$from" || $SUDO test -L "$from"; then run $SUDO mv "$from" "$aside/$part"; fi
+      done
+    fi
     # Validated through /var/www/html on port 80, by a site of its own: whatever is
     # there now (Ubuntu's default, ours for another name or certificate) may not serve it.
     # 00-: read first, so it wins over another site with the same name.

@@ -139,15 +139,41 @@ test("sent all at once, the cooldown and the cap still hold", async () => {
     const answers = await Promise.all(Array.from({ length: 10 }, (_, i) => submit(who, { code: `${AC}// ${i}\n`, ...overrides })));
     return [answers.filter((a) => a.ok).length, [...new Set(answers.filter((a) => !a.ok).map((a) => a.error))]];
   };
-  assert.deepEqual(await burst(students), [1, ["提交太頻繁，請 10 秒後再試"]]);
+  assert.deepEqual(await burst(students), [1, ["這題提交太頻繁，請 10 秒後再試"]]);
   // Practice has no cooldown, only the cap. Kept waiting, so that none makes room for another.
   await db.rows("alter table submissions alter column next_attempt_at set default now() + interval '1 hour'");
   try {
-    assert.deepEqual(await burst(teacher, { assignmentId: null }), [3, ["還有提交在等待 Judge，請稍候"]]);
+    assert.deepEqual(await burst(teacher, { assignmentId: null }), [5, ["還有提交在等待 Judge，請稍候"]]);
   } finally {
     await db.rows("alter table submissions alter column next_attempt_at drop default");
     await db.rows("delete from submit_keys");
     await db.rows("delete from submissions");
+  }
+});
+
+test("the cooldown is per problem, the cap over all of them", async () => {
+  const more = [];
+  for (let i = 0; i < 5; i++) {
+    const { id } = await db.one("insert into problems (title) values ($1) returning id", [`P${i}`]);
+    await db.rows("insert into testcases (problem_id, position, input, output) values ($1, 1, '1 2', '3')", [id]);
+    await db.rows("insert into assignment_problems (assignment_id, problem_id, position, score) values ($1, $2, $3, 10)", [open, id, i + 2]);
+    more.push(id);
+  }
+  await db.rows("alter table submissions alter column next_attempt_at set default now() + interval '1 hour'");
+  try {
+    assert.equal((await submit(students)).ok, true);
+    assert.deepEqual(await submit(students, { code: WA }), { ok: false, error: "這題提交太頻繁，請 10 秒後再試" });
+    // The other problems at once, together: four more fit under the cap, whichever they are.
+    const answers = await Promise.all(more.map((problemId) => submit(students, { problemId })));
+    assert.equal(answers.filter((a) => a.ok).length, 4, JSON.stringify(answers));
+    assert.deepEqual(answers.find((a) => !a.ok), { ok: false, error: "還有提交在等待 Judge，請稍候" });
+    assert.equal((await submit(other, { problemId: more[0] })).ok, false, "not in the course");
+  } finally {
+    await db.rows("alter table submissions alter column next_attempt_at drop default");
+    await db.rows("delete from submit_keys");
+    await db.rows("delete from submissions");
+    await db.rows("delete from assignment_problems where problem_id = any($1)", [more]);
+    await db.rows("delete from problems where id = any($1)", [more]);
   }
 });
 
@@ -184,7 +210,7 @@ test("submit, get judged, see the result", async () => {
   assert.equal(first.submissionId, undefined, "no id: it tells how many submissions there are");
   const wa = await judged(first.ref);
   assert.deepEqual([wa.verdict, wa.score], ["WA", 66]);
-  assert.deepEqual(await submit(students), { ok: false, error: "提交太頻繁，請 10 秒後再試" });
+  assert.deepEqual(await submit(students), { ok: false, error: "這題提交太頻繁，請 10 秒後再試" });
   await skipCooldown();
   const ac = await judged((await submit(students)).ref);
   assert.equal(ac.verdict, "AC");
@@ -223,12 +249,12 @@ test("a compile error reaches the result page", async () => {
   assert.match(await page(students, `/submissions/${ref}`), /was not declared/);
 });
 
-test("at most 3 submissions waiting per student", async () => {
+test("at most 5 submissions waiting per student", async () => {
   await skipCooldown();
   await db.rows(
     `insert into submissions (user_id, problem_id, assignment_id, language, code, verdict, created_at, lease_token, lease_expires_at)
      select $1, $2, $3, 'cpp', 'x', 'JUDGING', now() - interval '1 minute', gen_random_uuid(), now() + interval '10 minutes'
-     from generate_series(1, 3)`,
+     from generate_series(1, 5)`,
     [students.userId, pid, open],
   );
   assert.deepEqual(await submit(students), { ok: false, error: "還有提交在等待 Judge，請稍候" });

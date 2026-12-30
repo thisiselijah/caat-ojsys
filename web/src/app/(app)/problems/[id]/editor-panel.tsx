@@ -473,7 +473,7 @@ function PanelTab({ active, onClick, children }: { active: boolean; onClick: () 
 
 const utf8 = new TextEncoder();
 
-/** Seconds until the server takes another graded submission (SUBMIT_COOLDOWN_SECONDS), ticking down. */
+/** Seconds until the server takes another graded submission to this problem (SUBMIT_COOLDOWN_SECONDS), ticking down. */
 function useCooldown(): [seconds: number, start: () => void] {
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());

@@ -52,19 +52,26 @@ function Cases({ problemId, cases, subtasks }: { problemId: number; cases: Workb
   const [grouping, setGrouping] = useState(subtasks.length > 0);
   const regroup = useAction();
   const [editing, setEditing] = useState<Loaded | null>(null);
+  /** Cases shown whole, not only their start. */
+  const [whole, setWhole] = useState<ReadonlyMap<number, Loaded>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [loading, start] = useTransition();
 
-  const edit = (id: number) =>
+  const load = (id: number, then: (loaded: Loaded) => void) =>
     start(async () => {
       try {
         const row = await loadTestcase(problemId, id);
         setError(row ? null : "這筆測資已被刪除");
-        if (row) setEditing({ id, ...row });
+        if (row) then({ id, ...row });
       } catch {
         setError("無法讀取測資，請再試一次");
       }
     });
+  // It may have changed: back to the start of it, which is always current.
+  const closeEditor = (id: number) => {
+    setEditing(null);
+    setWhole((now) => new Map([...now].filter(([each]) => each !== id)));
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -126,14 +133,26 @@ function Cases({ problemId, cases, subtasks }: { problemId: number; cases: Workb
                       {i + 1}
                       {c.name && <span className="block max-w-20 font-mono text-[10px] break-all">{c.name}</span>}
                     </td>
-                    {[c.input, c.output].map((preview, j) => (
+                    {([[c.input, whole.get(c.id)?.input], [c.output, whole.get(c.id)?.output]] as const).map(([preview, all], j) => (
                       <td key={j} className="max-w-48 py-2 pr-2">
                         {preview === null ? (
                           <span className="text-xs text-warning">尚無答案</span>
                         ) : (
-                          <pre className="max-h-16 overflow-hidden rounded bg-zinc-50 px-2 py-1 font-mono text-xs whitespace-pre-wrap break-all dark:bg-zinc-900">
-                            {preview || "（空）"}
-                          </pre>
+                          <>
+                            <pre className="max-h-40 overflow-auto rounded bg-zinc-50 px-2 py-1 font-mono text-xs whitespace-pre-wrap break-all dark:bg-zinc-900">
+                              {(all ?? preview) || "（空）"}
+                            </pre>
+                            {all === undefined && preview.endsWith("…") && (
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => load(c.id, (row) => setWhole((now) => new Map(now).set(c.id, row)))}
+                                className={`text-xs ${linkButtonClass}`}
+                              >
+                                顯示全部
+                              </button>
+                            )}
+                          </>
                         )}
                       </td>
                     ))}
@@ -170,7 +189,7 @@ function Cases({ problemId, cases, subtasks }: { problemId: number; cases: Workb
                       )}
                     </td>
                     <td className="py-2 text-right whitespace-nowrap">
-                      <button type="button" onClick={() => edit(c.id)} disabled={loading} className={`mr-3 ${linkButtonClass}`}>
+                      <button type="button" onClick={() => load(c.id, setEditing)} disabled={loading} className={`mr-3 ${linkButtonClass}`}>
                         編輯
                       </button>
                       <DeleteButton action={deleteTestcase.bind(null, problemId, c.id)} confirmText={`刪除第 ${i + 1} 筆？`} />
@@ -183,7 +202,7 @@ function Cases({ problemId, cases, subtasks }: { problemId: number; cases: Workb
                           key={editing.version}
                           problemId={problemId}
                           testcase={editing}
-                          onClose={() => setEditing(null)}
+                          onClose={() => closeEditor(c.id)}
                         />
                       </td>
                     </tr>

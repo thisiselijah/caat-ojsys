@@ -57,7 +57,7 @@ export function CustomCases({
 
   return (
     <div className="flex flex-col gap-3 px-3 py-2">
-      <p className="text-zinc-500">按「測試」時和範例一起執行。只存在這個瀏覽器，登出時清除。</p>
+      <p className="text-zinc-500">按「測試」時和範例一起執行。</p>
       {cases.map((c, i) => (
         // Fully controlled, so their place is identity enough.
         <fieldset key={i} className="flex flex-col gap-1">

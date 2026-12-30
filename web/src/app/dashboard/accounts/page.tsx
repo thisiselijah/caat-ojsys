@@ -55,18 +55,10 @@ async function Accounts() {
       <CreateAccountForm />
 
       <AccountSearch
-        head={
-          <>
-            <th className="px-4 py-2 font-medium">ID</th>
-            <th className="px-4 py-2 font-medium">帳號</th>
-            <th className="px-4 py-2 font-medium">身分</th>
-            <th className="px-4 py-2 font-medium">建立時間</th>
-            <th className="px-4 py-2 font-medium">上次登入</th>
-            <th className="px-4 py-2 font-medium">操作</th>
-          </>
-        }
         rows={list.map((u) => ({
           id: u.id,
+          rank: u.identity === "teacher" ? 0 : taCourses.has(u.id) ? 1 : 2,
+          lastLogin: u.lastLoginAt?.getTime() ?? null,
           text: [
             u.account,
             u.identity === "teacher" ? "教師" : taCourses.has(u.id) ? "助教" : "學生",

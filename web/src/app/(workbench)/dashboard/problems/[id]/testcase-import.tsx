@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { Flash } from "@/components/flash";
 import { primaryButtonClass } from "@/components/form-styles";
 import { SUBTASK_NAME_MAX, TESTCASE_MAX_BYTES, TESTCASES_MAX } from "@/app/dashboard/problems/constants";
 import { importTestcases } from "./actions";
-import { batches, pairFiles, suggestSubtask } from "./testcase-files";
-import { formatBytes, linkButtonClass } from "./ui";
+import { batches, chosenSubtask, pairFiles } from "./testcase-files";
+import { linkButtonClass } from "./ui";
 
 /** Per request: under the Server Action body limit (next.config.ts: 8 MB), and room for one largest case. */
 const BATCH_BYTES = 2 * TESTCASE_MAX_BYTES;
@@ -15,15 +15,19 @@ const BATCH_BYTES = 2 * TESTCASE_MAX_BYTES;
 export function TestcaseImport({ problemId, existing, subtasks }: { problemId: number; existing: number; subtasks: string[] }) {
   const [files, setFiles] = useState<File[]>([]);
   const [samples, setSamples] = useState<ReadonlySet<string>>(new Set());
-  /** Typed over what the name suggests, per case. */
+  /** The subtask for every file; blank: what each name suggests. */
+  const [forAll, setForAll] = useState("");
+  /** Typed over that, per case. */
   const [typed, setTyped] = useState<ReadonlyMap<string, string>>(new Map());
+  const subtaskList = useId();
   const [dragging, setDragging] = useState(false);
   const [result, setResult] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [pending, start] = useTransition();
 
   const listed = pairFiles(files, TESTCASE_MAX_BYTES);
   const ready = listed.flatMap((c) => (c.input && !c.problem ? [{ ...c, input: c.input }] : []));
-  const subtaskOf = (name: string) => (typed.get(name) ?? suggestSubtask(name, subtasks)).trim();
+  const shownSubtask = (name: string) => chosenSubtask(name, typed.get(name), forAll, subtasks);
+  const subtaskOf = (name: string) => shownSubtask(name).trim();
   const fresh = [...new Set(ready.map((c) => subtaskOf(c.name)))].filter((s) => s && !subtasks.includes(s));
   const tooMany = existing + ready.length > TESTCASES_MAX;
 
@@ -41,6 +45,7 @@ export function TestcaseImport({ problemId, existing, subtasks }: { problemId: n
     setFiles([]);
     setSamples(new Set());
     setTyped(new Map());
+    setForAll("");
   };
 
   const upload = () =>
@@ -68,6 +73,7 @@ export function TestcaseImport({ problemId, existing, subtasks }: { problemId: n
       }
       setSamples(new Set());
       setTyped(new Map());
+      setForAll("");
       setResult({ tone: "success", text: `已匯入 ${done} 筆測資` });
     });
 
@@ -91,7 +97,7 @@ export function TestcaseImport({ problemId, existing, subtasks }: { problemId: n
       >
         <span className="font-medium">選擇檔案，或拖放到這裡</span>
         <span className="text-xs text-zinc-500">
-          可一次選很多個，依檔名配對：<code>1.in</code> 配 <code>1.out</code> 或 <code>1.ans</code>。UTF-8，各 3 MB 以內。
+          可一次選很多個，依檔名配對：<code>1.in</code> 配 <code>1.out</code> 或 <code>1.ans</code>，UTF-8。
         </span>
         <input
           type="file"
@@ -106,13 +112,34 @@ export function TestcaseImport({ problemId, existing, subtasks }: { problemId: n
         />
       </label>
 
+      <datalist id={subtaskList}>
+        {subtasks.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
+      {listed.length > 0 && (
+        <label className="flex items-center gap-2 text-xs text-zinc-500">
+          全部匯入到子題
+          <input
+            list={subtaskList}
+            placeholder="依檔名判斷"
+            value={forAll}
+            maxLength={SUBTASK_NAME_MAX}
+            disabled={pending}
+            onChange={(e) => {
+              setForAll(e.target.value);
+              setTyped(new Map());
+            }}
+            className="w-32 rounded-md border border-zinc-300 bg-background px-2 py-1 text-foreground dark:border-zinc-700 dark:bg-zinc-900"
+          />
+        </label>
+      )}
       {listed.length > 0 && (
         <div className="max-h-80 overflow-auto">
           <table className="w-full text-left text-xs">
             <thead className="text-zinc-500">
               <tr>
                 <th className="py-1 pr-2 font-medium">名稱</th>
-                <th className="py-1 pr-2 font-medium">輸入</th>
                 <th className="py-1 pr-2 font-medium">答案</th>
                 <th className="py-1 pr-2 font-medium">子題</th>
                 <th className="py-1 pr-2 font-medium">範例</th>
@@ -124,20 +151,20 @@ export function TestcaseImport({ problemId, existing, subtasks }: { problemId: n
                 <tr key={c.name}>
                   <td className="py-1.5 pr-2 font-mono break-all">{c.name}</td>
                   {c.problem ? (
-                    <td colSpan={4} className="py-1.5 pr-2 text-danger">
+                    <td colSpan={3} className="py-1.5 pr-2 text-danger">
                       不會匯入：{c.problem}
                     </td>
                   ) : (
                     <>
-                      <td className="py-1.5 pr-2 tabular-nums">{formatBytes(c.input?.size ?? 0)}</td>
-                      <td className="py-1.5 pr-2 tabular-nums">
-                        {c.output ? formatBytes(c.output.size) : <span className="text-warning">尚無答案</span>}
+                      <td className="py-1.5 pr-2">
+                        {c.output ? "有" : <span className="text-warning">尚無答案</span>}
                       </td>
                       <td className="py-1.5 pr-2">
                         <input
                           aria-label={`${c.name} 的子題`}
                           placeholder="無"
-                          value={typed.get(c.name) ?? suggestSubtask(c.name, subtasks)}
+                          list={subtaskList}
+                          value={shownSubtask(c.name)}
                           maxLength={SUBTASK_NAME_MAX}
                           disabled={pending}
                           onChange={(e) => setTyped(new Map(typed).set(c.name, e.target.value))}

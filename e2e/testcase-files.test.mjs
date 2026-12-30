@@ -2,7 +2,7 @@
 // make a case, and how they are cut into requests. Runs the real functions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { batches, pairFiles, suggestSubtask } from "../web/src/app/(workbench)/dashboard/problems/[id]/testcase-files.ts";
+import { batches, chosenSubtask, pairFiles, suggestSubtask } from "../web/src/app/(workbench)/dashboard/problems/[id]/testcase-files.ts";
 
 const MB = 1024 * 1024;
 const f = (name, size = 1) => ({ name, size });
@@ -36,4 +36,14 @@ test("the subtask a name suggests: a number, or one that is there", () => {
   const all = (names, existing = []) => names.map((n) => suggestSubtask(n, existing));
   assert.deepEqual(all(["1-2", "10-1", "1", "test-1", "1-a-2", "-1", "1-"]), ["1", "10", "", "", "", "", ""]);
   assert.deepEqual(all(["test-1", "1-a-2", "other-1"], ["test", "1-a"]), ["test", "1-a", ""]);
+});
+
+test("the subtask of a case: typed for it, else the one for all, else what its name suggests", () => {
+  const pick = (typed, forAll, name = "1-2") => chosenSubtask(name, typed, forAll, ["a"]);
+  assert.equal(pick(undefined, ""), "1");
+  assert.equal(pick(undefined, "  "), "1", "blank is not set");
+  assert.equal(pick(undefined, " a "), "a");
+  assert.equal(pick(undefined, "a", "x"), "a");
+  assert.equal(pick("b", "a"), "b");
+  assert.equal(pick("", "a"), "", "cleared by hand: in none");
 });

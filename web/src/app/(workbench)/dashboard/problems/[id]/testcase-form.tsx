@@ -87,7 +87,7 @@ export function TestcaseForm({
         )}
       </div>
       <p className="text-xs text-zinc-500">
-        可直接貼上文字，或上傳檔案（例如 <code>1.in</code>／<code>1.out</code>，UTF-8，各 3 MB 以內）；有選檔案時以檔案為準。
+        可直接貼上文字，或上傳檔案（例如 <code>1.in</code>／<code>1.out</code>，UTF-8）；有選檔案時以檔案為準。
       </p>
     </form>
   );

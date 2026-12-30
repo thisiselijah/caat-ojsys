@@ -42,7 +42,7 @@ export function SubtasksPanel({ problemId, subtasks, cases }: { problemId: numbe
   return (
     <div className="flex flex-col gap-2 text-xs">
       <p className="text-zinc-500">
-        同一個子題的測資全部通過，才拿到該子題的比重。沒有子題時，每筆測資平均計分；有子題時，沒分組的測資照樣執行，但不計分。
+        子題內的測資全過才得分，配分依比重分配（不必加總為 100）。
       </p>
       {subtasks.length > 0 && (
         <ul className="flex flex-col divide-y divide-zinc-100 dark:divide-zinc-800/60">

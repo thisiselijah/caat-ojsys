@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/db";
 import {
   assignmentProblems,
@@ -21,22 +21,23 @@ import { toFields } from "./fields";
 const PREVIEW_CHARS = 160;
 const OUTPUT_PREVIEW_CHARS = 2000;
 
+const preview = <T extends string | null>(column: SQLWrapper) =>
+  sql<T>`left(${column}, ${PREVIEW_CHARS}) || CASE WHEN char_length(${column}) > ${PREVIEW_CHARS} THEN '…' ELSE '' END`;
+
 /** Everything the workbench shows. Staff only: the caller checks. */
 export async function getWorkbench(problemId: number) {
   const [problem] = await db.select().from(problems).where(eq(problems.id, problemId)).limit(1);
   if (!problem) return null;
 
-  // Previews and sizes only: test data can be megabytes.
+  // Previews only ("…": there is more): test data can be megabytes.
   const cases = await db
     .select({
       id: testcases.id,
       isSample: testcases.isSample,
       name: testcases.name,
       subtask: testcases.groupName,
-      input: sql<string>`left(${testcases.input}, ${PREVIEW_CHARS})`,
-      output: sql<string | null>`left(${testcases.output}, ${PREVIEW_CHARS})`,
-      inputBytes: sql<number>`octet_length(${testcases.input})`,
-      outputBytes: sql<number | null>`octet_length(${testcases.output})`,
+      input: preview<string>(testcases.input),
+      output: preview<string | null>(testcases.output),
     })
     .from(testcases)
     .where(eq(testcases.problemId, problemId))
@@ -128,7 +129,6 @@ async function withResults(
         input: sql<string | null>`left(${testcases.input}, ${OUTPUT_PREVIEW_CHARS})`,
         expected: sql<string | null>`left(${testcases.output}, ${OUTPUT_PREVIEW_CHARS})`,
         actual: sql<string | null>`left(${submissionResults.actualOutput}, ${OUTPUT_PREVIEW_CHARS})`,
-        actualBytes: sql<number | null>`octet_length(${submissionResults.actualOutput})`,
         actualCut: sql<boolean>`coalesce(char_length(${submissionResults.actualOutput}) > ${OUTPUT_PREVIEW_CHARS}, false)`,
         stderr: submissionResults.stderr,
       })

@@ -16,7 +16,7 @@
 
 | 腳本 | 檢查 | 需要 |
 |--|--|--|
-| `sample_toggle.py`、`limits.py`、`scoring.py` | 設為範例、題目上限、計分 | Z3 |
+| `sample_toggle.py`、`limits.py`、`scoring.py`、`import_subtask.py` | 設為範例、題目上限、計分、匯入時的子題 | Z3 |
 | `lease.py`、`writeback.py` | 資料庫斷線時 worker 的租約與寫回 | Z3 |
 | `outage.py` | `Outage.tla`：停機時的提交（約 3 分鐘；`--quick` 只跑反例） | TLC |
 | `submit_answer.py` | `SubmitAnswer.tla`：回覆送到按下去的分頁 | TLC |

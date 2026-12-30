@@ -10,7 +10,7 @@ import { SubtasksPanel, useAction } from "./subtasks-panel";
 import { TestcaseEditor } from "./testcase-editor";
 import { TestcaseForm } from "./testcase-form";
 import { TestcaseImport } from "./testcase-import";
-import { formatBytes, linkButtonClass } from "./ui";
+import { linkButtonClass } from "./ui";
 import { Flash } from "@/components/flash";
 
 type Loaded = { id: number } & NonNullable<Awaited<ReturnType<typeof loadTestcase>>>;
@@ -70,7 +70,7 @@ function Cases({ problemId, cases, subtasks }: { problemId: number; cases: Workb
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-xs text-zinc-500">
-          依序執行（{cases.length}／{TESTCASES_MAX}）。「範例」學生看得到；沒有答案的測資不會用來 Judge 學生。
+          依序執行（{cases.length}／{TESTCASES_MAX}）。「範例」學生看得到；沒有答案的測資不會用來 Judge。
         </p>
         <span className="flex gap-4">
           <button type="button" onClick={() => setAdding(!adding)} aria-expanded={adding} className={`text-sm ${linkButtonClass}`}>
@@ -126,22 +126,14 @@ function Cases({ problemId, cases, subtasks }: { problemId: number; cases: Workb
                       {i + 1}
                       {c.name && <span className="block max-w-20 font-mono text-[10px] break-all">{c.name}</span>}
                     </td>
-                    {(
-                      [
-                        [c.input, c.inputBytes],
-                        [c.output, c.outputBytes],
-                      ] as const
-                    ).map(([preview, bytes], j) => (
+                    {[c.input, c.output].map((preview, j) => (
                       <td key={j} className="max-w-48 py-2 pr-2">
                         {preview === null ? (
                           <span className="text-xs text-warning">尚無答案</span>
                         ) : (
-                          <>
-                            <pre className="max-h-16 overflow-hidden rounded bg-zinc-50 px-2 py-1 font-mono text-xs whitespace-pre-wrap break-all dark:bg-zinc-900">
-                              {preview || "（空）"}
-                            </pre>
-                            <span className="text-xs tabular-nums text-zinc-400">{formatBytes(bytes ?? 0)}</span>
-                          </>
+                          <pre className="max-h-16 overflow-hidden rounded bg-zinc-50 px-2 py-1 font-mono text-xs whitespace-pre-wrap break-all dark:bg-zinc-900">
+                            {preview || "（空）"}
+                          </pre>
                         )}
                       </td>
                     ))}

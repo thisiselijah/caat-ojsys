@@ -5,7 +5,7 @@ import { primaryButtonClass } from "@/components/form-styles";
 import { isFinal, verdictInfo } from "@/lib/verdicts";
 import { acceptAnswers, loadCheckOutput, type SimpleResult } from "./actions";
 import type { Check } from "./data";
-import { formatBytes, linkButtonClass } from "./ui";
+import { linkButtonClass } from "./ui";
 import { Flash } from "@/components/flash";
 
 type Row = Check["results"][number];
@@ -162,7 +162,6 @@ function CaseRow({
           </span>
           <span className="text-zinc-500">
             {r.timeMs} ms · {(r.memoryKb / 1024).toFixed(1)} MB
-            {r.verdict === null && r.actualBytes !== null && ` · 輸出 ${formatBytes(r.actualBytes)}`}
           </span>
         </summary>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">

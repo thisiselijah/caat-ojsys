@@ -18,7 +18,7 @@ import { keptSubmissionCount } from "@/lib/deletion";
 import { assignmentStatusSql } from "@/lib/assignment-status";
 import { toFields } from "./fields";
 
-const PREVIEW_CHARS = 160;
+const PREVIEW_CHARS = 1000;
 const OUTPUT_PREVIEW_CHARS = 2000;
 
 const preview = <T extends string | null>(column: SQLWrapper) =>

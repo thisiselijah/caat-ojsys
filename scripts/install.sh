@@ -1257,12 +1257,13 @@ stage=""
 # Asks the site through Nginx on this host. Sets problem (nothing when it answers) and
 # verify (OpenSSL's code for the certificate: 0 = trusted here).
 check_site() {
-  local out rc=0 code
+  local rc=0 code
   problem=""
-  out="$(curl -sk -o /dev/null --max-time 20 -w '%{http_code} %{ssl_verify_result}' \
+  code="$(curl -sk -o /dev/null --max-time 20 -w '%{http_code}' \
     --resolve "$domain:443:127.0.0.1" "https://$domain/")" || rc=$?
-  code="${out%% *}"
-  verify="${out##* }"
+  # Asked again without -k: with it curl loads no CAs, and trusts no certificate (20).
+  verify="$(curl -s -o /dev/null --max-time 20 -w '%{ssl_verify_result}' \
+    --resolve "$domain:443:127.0.0.1" "https://$domain/")" || true
   case "$rc" in
     0) ;;
     7) problem="Nginx 沒有在 443 port 接受連線（sudo journalctl -u nginx -n 20）"; return ;;

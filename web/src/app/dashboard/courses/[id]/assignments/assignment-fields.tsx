@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { DateTimeInput } from "@/components/date-time-input";
 import { useFieldErrors } from "@/components/field-errors";
 import { Select } from "@/components/select";
 import {
@@ -80,8 +81,6 @@ export function AssignmentFields({
   released?: boolean;
   autoFocus?: boolean;
 }) {
-  const startRef = useRef<HTMLInputElement>(null);
-  const endRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState(values.kind);
   const [times, setTimes] = useState<Schedule>({ startsAt: values.startsAt, endsAt: values.endsAt });
   // Hints that depend on the clock wait for the browser (null on the server), so both render alike.
@@ -92,13 +91,7 @@ export function AssignmentFields({
     if (defaults && next !== kind && kind in defaults && next in defaults) {
       const from = defaults[kind as AssignmentKind];
       const to = defaults[next as AssignmentKind];
-      const start = startRef.current;
-      const end = endRef.current;
-      if (start && end && start.value === from.startsAt && end.value === from.endsAt) {
-        start.value = to.startsAt;
-        end.value = to.endsAt;
-        setTimes(to);
-      }
+      if (times.startsAt === from.startsAt && times.endsAt === from.endsAt) setTimes(to);
     }
     setKind(next);
   };
@@ -219,40 +212,32 @@ export function AssignmentFields({
           開放時間 <span className="text-zinc-500">（台灣時間，UTC+8）</span>
         </legend>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5">
             <span className="text-xs text-zinc-500 dark:text-zinc-400">開始</span>
-            <input
-              ref={startRef}
+            <DateTimeInput
               name="startsAt"
-              type="datetime-local"
+              label="開始"
               required
-              defaultValue={values.startsAt}
-              onChange={(e) => {
-                const value = e.currentTarget.value; // read now: the event is cleared before the update runs
-                setTimes((t) => ({ ...t, startsAt: value }));
-              }}
-              className={`tabular-nums ${fieldCls("startsAt")}`}
+              value={times.startsAt}
+              onChange={(startsAt) => setTimes((t) => ({ ...t, startsAt }))}
+              className={fieldCls("startsAt")}
               {...fieldProps("startsAt")}
             />
             {errorText("startsAt")}
-          </label>
-          <label className="flex flex-col gap-1.5">
+          </div>
+          <div className="flex flex-col gap-1.5">
             <span className="text-xs text-zinc-500 dark:text-zinc-400">截止</span>
-            <input
-              ref={endRef}
+            <DateTimeInput
               name="endsAt"
-              type="datetime-local"
+              label="截止"
               required
-              defaultValue={values.endsAt}
-              onChange={(e) => {
-                const value = e.currentTarget.value; // read now: the event is cleared before the update runs
-                setTimes((t) => ({ ...t, endsAt: value }));
-              }}
-              className={`tabular-nums ${fieldCls("endsAt")}`}
+              value={times.endsAt}
+              onChange={(endsAt) => setTimes((t) => ({ ...t, endsAt }))}
+              className={fieldCls("endsAt")}
               {...fieldProps("endsAt")}
             />
             {errorText("endsAt")}
-          </label>
+          </div>
         </div>
         {start && end && end <= start && !invalid("endsAt") && (
           <p className="text-xs text-danger">截止時間要晚於開始時間。</p>
